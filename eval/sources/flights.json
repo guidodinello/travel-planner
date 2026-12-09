@@ -1,0 +1,58 @@
+{
+  "_readme": "How each flight source is asked and where the results sit in its answer. `server` is the name in .mcp.json. In `arguments`, {field} is a question field and {field|format} a date that many days from today; an argument whose field the question lacks is left out. `results` is the list of itineraries, `price` the price inside one. Parameter names come from each server's live tool list.",
+  "kiwi": {
+    "server": "kiwi",
+    "vendor_hosted": true,
+    "tool": "search-flight",
+    "arguments": {
+      "flyFrom": "{origin}",
+      "flyTo": "{destination}",
+      "departureDate": "{depart_in_days|%d/%m/%Y}",
+      "returnDate": "{return_in_days|%d/%m/%Y}",
+      "adults": 1,
+      "currency": "USD",
+      "sort": "price"
+    },
+    "results": "itineraries",
+    "price": "price",
+    "root_currency": "currency",
+    "stops": "outbound.stops"
+  },
+  "fli": {
+    "server": "fli",
+    "vendor_hosted": false,
+    "tool": "search_flights",
+    "arguments": {
+      "origin": "{origin}",
+      "destination": "{destination}",
+      "departure_date": "{depart_in_days|%Y-%m-%d}",
+      "return_date": "{return_in_days|%Y-%m-%d}",
+      "currency": "USD",
+      "sort_by": "CHEAPEST"
+    },
+    "results": "flights",
+    "price": "price",
+    "item_currency": "currency",
+    "stops_from_legs": "legs"
+  },
+  "skiplagged": {
+    "server": "skiplagged",
+    "vendor_hosted": true,
+    "tool": "sk_flights_search",
+    "arguments": {
+      "origin": "{origin}",
+      "destination": "{destination}",
+      "departureDate": "{depart_in_days|%Y-%m-%d}",
+      "returnDate": "{return_in_days|%Y-%m-%d}",
+      "adults": 1,
+      "currency": "USD",
+      "sort": "price",
+      "limit": 20,
+      "includeHiddenCity": false
+    },
+    "results": "flights",
+    "price": "price.amount",
+    "item_currency": "price.currency",
+    "stops": "layovers"
+  }
+}

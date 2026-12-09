@@ -62,5 +62,31 @@
     "tool": "wanderlog_list_trips",
     "arguments": {},
     "expect": []
+  },
+  "skiplagged": {
+    "tool": "sk_flights_search",
+    "arguments": {
+      "origin": "LIS",
+      "destination": "MAD",
+      "departureDate": "{today+90|%Y-%m-%d}",
+      "adults": 1,
+      "currency": "USD",
+      "limit": 5,
+      "includeHiddenCity": false
+    },
+    "expect": [
+      {
+        "path": "flights",
+        "min_length": 1
+      },
+      {
+        "path": "flights.0.price.amount",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "flights.0.price.amount",
+      "flights.0.price.currency"
+    ]
   }
 }
