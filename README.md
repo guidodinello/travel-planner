@@ -21,11 +21,26 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 |---|---|---|---|
 | Flights | `kiwi`: Kiwi.com's own MCP server | remote, `https://mcp.kiwi.com`, no key | Works |
 | Flights | `fli`: [fli](https://github.com/punitarani/fli) 0.11.1, Google Flights, unofficial | local, Python | Works |
-| Research | `tavily`: [tavily-mcp](https://github.com/tavily-ai/tavily-mcp) 0.2.22 | local, Node, needs `TAVILY_API_KEY` | Works once the key is set |
-| Itinerary | `wanderlog`: [wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp) 0.3.1, unofficial | local, Node, needs `WANDERLOG_COOKIE` | Not verified yet: needs the cookie |
+| Research | `tavily`: [tavily-mcp](https://github.com/tavily-ai/tavily-mcp) 0.2.22 | local, Node, needs `TAVILY_API_KEY` | **Unverified with a key** (see below) |
+| Itinerary | `wanderlog`: [wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp) 0.3.1, unofficial | local, Node, needs `WANDERLOG_COOKIE` | **Unverified** (see below) |
+| Any other page | `firefox`: a browser, added per machine | local, not in `.mcp.json` | See [Firefox fallback](#firefox-fallback) |
 
 Only Kiwi is run by its vendor. The others can break when a site changes. Each one is
 independent: see [Adding or removing a source](#adding-or-removing-a-source).
+
+### Unverified until the secrets exist
+
+These parts are written but have not run with real credentials. Fix them here if the first real
+run shows a mistake.
+
+- **`tavily`:** one search worked without a key (the server has a keyless mode limited to about
+  one request a minute). The configuration with `TAVILY_API_KEY`, and its smoke case, have not
+  run.
+- **`wanderlog`:** the server exits at startup without a valid cookie, so nothing was run: not
+  the connection, not its smoke case (`wanderlog_list_trips`), not any tool. Its source was
+  read: the cookie is sent only to `wanderlog.com`.
+- **Reddit through Tavily** (`include_domains: ["reddit.com"]`): not run.
+- **The `new-trip` skill:** not run end to end in a fresh session.
 
 ### Sources that do not work (checked 2026-12-09)
 
@@ -91,6 +106,27 @@ server fails, and a configured server with no case counts as a failure.
 
 It calls the real services, so it runs on your machine only, never in CI. CI runs the unit tests
 for the script's own logic (`uv run pytest`).
+
+## Firefox fallback
+
+For pages no server covers (a lodging search page, a forum thread), Claude can drive a real
+browser through Mozilla's [Firefox MCP](https://github.com/mozilla/firefox-mcp). It is added
+at local scope, in your own Claude config, because it carries a path on your machine; it is
+not in `.mcp.json`:
+
+```bash
+claude mcp add -s local firefox -- npx -y @mozilla/firefox-mcp@0.11.1 \
+  --profile-path <path to a new, dedicated Firefox profile> --tool-preset slim
+```
+
+- Give it a brand-new profile directory used for nothing else. Never your main profile: the
+  server controls everything that profile is signed in to.
+- Claude is told never to sign in, enter payment details or submit a booking form with it
+  (see `CLAUDE.md`).
+- Restart Claude Code after adding it.
+- The smoke check only covers the servers in `.mcp.json`, so `firefox` is outside it. Check it
+  with `claude mcp get firefox`.
+- Unlike the other servers, it is started with `npx`, so it is pinned by version only.
 
 ## Adding or removing a source
 
