@@ -38,7 +38,16 @@ CALL_TIMEOUT_S = 150
 
 # A stdio server gets these from the caller's environment plus its own `env` block,
 # and nothing else: a server never sees another server's secret.
-BASE_ENV_NAMES = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "XDG_CACHE_HOME", "XDG_DATA_HOME")
+BASE_ENV_NAMES = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+)
 
 ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 DATE_TOKEN = re.compile(r"\{today\+(\d+)\|([^}]+)\}")
@@ -220,7 +229,9 @@ class HttpSession:
     @staticmethod
     def _json_documents(body: str) -> list[Any]:
         """The response is either one JSON document or a server-sent event stream of them."""
-        texts = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")] or [body]
+        texts = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")] or [
+            body
+        ]
         documents = []
         for text in texts:
             try:
@@ -253,7 +264,9 @@ def lookup(document: Any, path: str) -> Any:
         try:
             current = current[int(part)] if isinstance(current, list) else current[part]
         except (KeyError, IndexError, ValueError, TypeError):
-            raise SmokeFailure(f"`{path}` is missing from the result (stopped at `{part}`)") from None
+            raise SmokeFailure(
+                f"`{path}` is missing from the result (stopped at `{part}`)"
+            ) from None
     return current
 
 
@@ -270,9 +283,15 @@ def check_rule(rule: dict[str, Any], text: str) -> None:
     actual = lookup(document, rule["path"])
     if "equals" in rule and actual != rule["equals"]:
         raise SmokeFailure(f"`{rule['path']}` is {actual!r}, expected {rule['equals']!r}")
-    if "greater_than" in rule and not (isinstance(actual, int | float) and actual > rule["greater_than"]):
-        raise SmokeFailure(f"`{rule['path']}` is {actual!r}, expected more than {rule['greater_than']}")
-    if "min_length" in rule and not (isinstance(actual, list | dict | str) and len(actual) >= rule["min_length"]):
+    if "greater_than" in rule and not (
+        isinstance(actual, int | float) and actual > rule["greater_than"]
+    ):
+        raise SmokeFailure(
+            f"`{rule['path']}` is {actual!r}, expected more than {rule['greater_than']}"
+        )
+    if "min_length" in rule and not (
+        isinstance(actual, list | dict | str) and len(actual) >= rule["min_length"]
+    ):
         raise SmokeFailure(f"`{rule['path']}` has fewer than {rule['min_length']} items")
 
 
@@ -298,7 +317,9 @@ def run_case(config: dict[str, Any], case: dict[str, Any]) -> str:
         reply = session.call(request(2, "tools/list"), STARTUP_TIMEOUT_S)
         tools = [tool["name"] for tool in reply.get("result", {}).get("tools", [])]
         if case["tool"] not in tools:
-            raise SmokeFailure(f"tool `{case['tool']}` not offered; the server has: {', '.join(tools)}")
+            raise SmokeFailure(
+                f"tool `{case['tool']}` not offered; the server has: {', '.join(tools)}"
+            )
 
         arguments = expand_dates(case.get("arguments", {}), date.today())
         reply = session.call(
@@ -332,12 +353,18 @@ def check_server(name: str, servers: dict[str, Any], cases: dict[str, Any]) -> O
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="One real query per MCP server configured in .mcp.json.")
+    parser = argparse.ArgumentParser(
+        description="One real query per MCP server configured in .mcp.json."
+    )
     parser.add_argument("servers", nargs="*", help="server names to check (default: all)")
     selected = parser.parse_args().servers
 
     servers = json.loads(MCP_CONFIG.read_text())["mcpServers"]
-    cases = {name: case for name, case in json.loads(CASES_FILE.read_text()).items() if not name.startswith("_")}
+    cases = {
+        name: case
+        for name, case in json.loads(CASES_FILE.read_text()).items()
+        if not name.startswith("_")
+    }
     names = selected or sorted({*servers, *cases})
 
     outcomes = []
@@ -351,7 +378,10 @@ def main() -> int:
         status = "PASS" if outcome.passed else "FAIL"
         print(f"{outcome.server:<{width}}  {status}  {outcome.seconds:5.1f} s  {outcome.detail}")
     failed = [outcome.server for outcome in outcomes if not outcome.passed]
-    print(f"\n{len(outcomes) - len(failed)} passed, {len(failed)} failed" + (f": {', '.join(failed)}" if failed else ""))
+    print(
+        f"\n{len(outcomes) - len(failed)} passed, {len(failed)} failed"
+        + (f": {', '.join(failed)}" if failed else "")
+    )
     return 1 if failed else 0
 
 
