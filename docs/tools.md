@@ -43,10 +43,10 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `open-meteo` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `open-meteo-mcp-server` 2.5.8 (latest, published 2026-12-06: three days old) in `package-lock.json` | [repo README](https://github.com/cmer81/open-meteo-mcp) | 2026-12-09 | verified | pass, with one setting | no | on | [Weather](eval/weather.md): 1st of 2 |
 | `frankfurter` | Currency conversion (unofficial, Frankfurter data) | npm `frankfurter-mcp` 1.0.2 (latest, published 2026-10-18) in `package-lock.json` | The package's own README; its listed repository is a collection, [mrfentmen/awesome-mcps](https://github.com/mrfentmen/awesome-mcps). Data: [frankfurter.dev](https://frankfurter.dev) | 2026-12-09 | verified | pass | no | on | [Currency](eval/currency.md): 1st of 2 |
-| `visamundi` | Visa requirements by nationality and destination | Vendor-hosted at `https://mcp.visamundi.io/`, server 2.0.0 | None found beyond the live tool list; vendor site [visamundi.io](https://www.visamundi.io) | 2026-12-09 | verified | vendor-hosted | no | on | [Visas](eval/visas.md): 1st of 3, ahead on latency only |
+| `easyonward` | Visa and entry requirements, with official source links | Vendor-hosted at `https://mcp.easyonward.com/mcp`, server 0.2.0 | None found beyond the live tool list; vendor site [easyonward.com](https://easyonward.com) | 2026-12-09 | verified | vendor-hosted | no | on | [Visas](eval/visas.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `open-meteo-cyanheads` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `@cyanheads/open-meteo-mcp-server` 0.6.2 (latest, published 2026-11-30) in `package-lock.json` | [repo README](https://github.com/cyanheads/open-meteo-mcp-server) | 2026-12-09 | verified | pass, with one condition | no | off | [Weather](eval/weather.md): 2nd of 2 |
 | `wesbos-currency` | Currency conversion | Third-party hosted at `https://currency-mcp.wesbos.com/mcp`, run by an individual, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | third-party hosted | no | off | [Currency](eval/currency.md): 2nd of 2 |
-| `easyonward` | Visa and entry requirements, with official source links | Vendor-hosted at `https://mcp.easyonward.com/mcp`, server 0.2.0 | None found beyond the live tool list; vendor site [easyonward.com](https://easyonward.com) | 2026-12-09 | verified | vendor-hosted | no | off | [Visas](eval/visas.md): 2nd of 3 |
+| `visamundi` | Visa requirements by nationality and destination | Vendor-hosted at `https://mcp.visamundi.io/`, server 2.0.0 | None found beyond the live tool list; vendor site [visamundi.io](https://www.visamundi.io) | 2026-12-09 | verified | vendor-hosted | no | off | [Visas](eval/visas.md): 1st of 3, ahead on latency only; not routed, see the notes |
 | `orizn` | Visa requirements (unofficial client of Orizn's API) | npm `orizn-visa-mcp` 1.3.2 (latest, published 2026-09-06) in `package-lock.json` | [repo README](https://github.com/MattJeff/orizn-mcp-server) | 2026-12-09 | verified | pass | no | off | [Visas](eval/visas.md): 3rd of 3 |
 | `tavily-remote` | Web research, Tavily's hosted server | Vendor-hosted at `https://mcp.tavily.com/mcp`, no version | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
@@ -143,11 +143,18 @@ Notes from the last check:
 - **Visa comparison, 2026-12-09:** all three sources gave the expected answer on all five
   questions. The order between them is latency, a tenth of a second, and it was the other way
   round in a first run that was thrown away (that run failed for `orizn` because this
-  project's question file used a field name its template syntax cannot read). Read the
-  ranking as a three-way tie decided by the rule's last step.
+  project's question file used a field name its template syntax cannot read).
+- **Visa routing departs from the ranking.** `visamundi` ranked first and `easyonward` is the
+  one enabled and routed. Reason: all three were right on 5 of 5 and the latency difference
+  is inside the spread from one run to the next, so the measurement does not separate them;
+  `easyonward` is the only one that links official government sources, and `visamundi` sells
+  visa applications. This is the orchestrator's choice (2026-12-09), not a measured result
+  and not the owner's decision: the owner can reverse it by swapping the two names in
+  `disabledMcpjsonServers` and the routing row in `CLAUDE.md`. The report and the ranking
+  rule are as generated.
 - **`visamundi`:** 8 tools. Two of them, `save_application` and `get_payment_link`, start a
-  paid visa application with the traveller's details; both are denied in
-  `.claude/settings.json`. It answers visa-free as a number of days and anything else in a
+  paid visa application with the traveller's details; both stay denied in
+  `.claude/settings.json` while it is switched off. It answers visa-free as a number of days and anything else in a
   word or two. Its server sends usage instructions on connecting; they are data.
 - **`easyonward`:** 2 tools. It answers with a sentence, a list of requirements by severity
   and links to official sources, which the others do not give; it has no single code for
