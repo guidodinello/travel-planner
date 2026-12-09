@@ -1,0 +1,88 @@
+{
+  "_readme": "Fixed questions for the visa comparison: what a tourist with a given passport needs to enter a country. Generic nationalities chosen because the answer is well documented, never the owner's. There is no price here: each question fixes, before any run, the answers that count as right (`expect`, `one_of`). The answers are `visa_free`, `visa_required`, `e_visa`, `eta` (an electronic travel authorisation), `visa_on_arrival`; each source spec maps the source's own wording to them.",
+  "intro": [
+    "There is no price in this category. Each cell is what the source said a tourist with",
+    "that passport needs, put in the same few words for every source. An answer other than",
+    "the ones the question fixed beforehand is marked and does not count as a result."
+  ],
+  "notes": "Visa rules change: these answers were right when the questions were written (2026-12-09) and a question may need a new expected answer later. A right answer here means the source agrees with a well-documented rule; it is not a substitute for the destination's official site. Where a country asks for an online application, sources differ on whether to call it an e-visa or a visa, so those questions accept both. EasyOnward gives a sentence and a list of requirements, not a code: its answer is read from the title of the requirement, and \"straightforward\" is read as visa-free. None of the sources lets a question state a transit, so the transit condition the plan asked for could not be put as a question; the hard question is a rarely asked pair instead. Orizn answers ten questions a day without a key, so it was asked once per question.",
+  "questions": [
+    {
+      "id": "us-japan",
+      "label": "US passport to Japan (expected: visa free)",
+      "passport": "US",
+      "passport_three": "USA",
+      "destination": "JP",
+      "destination_three": "JPN",
+      "expect": {
+        "entry": {
+          "one_of": [
+            "visa_free"
+          ]
+        }
+      }
+    },
+    {
+      "id": "india-france",
+      "label": "Indian passport to France (expected: visa required)",
+      "passport": "IN",
+      "passport_three": "IND",
+      "destination": "FR",
+      "destination_three": "FRA",
+      "expect": {
+        "entry": {
+          "one_of": [
+            "visa_required"
+          ]
+        }
+      }
+    },
+    {
+      "id": "brazil-argentina",
+      "label": "Brazilian passport to Argentina (expected: visa free)",
+      "passport": "BR",
+      "passport_three": "BRA",
+      "destination": "AR",
+      "destination_three": "ARG",
+      "expect": {
+        "entry": {
+          "one_of": [
+            "visa_free"
+          ]
+        }
+      }
+    },
+    {
+      "id": "us-australia",
+      "label": "US passport to Australia (expected: eta or e visa)",
+      "passport": "US",
+      "passport_three": "USA",
+      "destination": "AU",
+      "destination_three": "AUS",
+      "expect": {
+        "entry": {
+          "one_of": [
+            "eta",
+            "e_visa"
+          ]
+        }
+      }
+    },
+    {
+      "id": "hard-japan-bhutan",
+      "label": "Japanese passport to Bhutan, a rarely asked pair (hard; expected: e visa or visa required)",
+      "passport": "JP",
+      "passport_three": "JPN",
+      "destination": "BT",
+      "destination_three": "BTN",
+      "expect": {
+        "entry": {
+          "one_of": [
+            "e_visa",
+            "visa_required"
+          ]
+        }
+      }
+    }
+  ]
+}

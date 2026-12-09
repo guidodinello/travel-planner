@@ -1,0 +1,76 @@
+{
+  "_readme": "Fixed questions for the currency comparison: the rate between two currencies today. There is no price here: each question fixes, before any run, the range a right answer falls in (`expect`). Generic pairs, never the owner's.",
+  "intro": [
+    "There is no price in this category. Each cell is the rate the source gave: how many",
+    "units of the second currency one unit of the first buys. An answer outside the range",
+    "the question fixed beforehand is marked and does not count as a result."
+  ],
+  "notes": "Both sources answer with the same public data, the Frankfurter service, which publishes the European Central Bank's daily reference rates: a reference rate once a day for about thirty currencies, not the rate a bank or a card will charge. The hard question asks for a currency outside that list. The ranges are wide on purpose: they catch a wrong pair or an inverted rate, not a rate that moved.",
+  "questions": [
+    {
+      "id": "usd-eur",
+      "label": "US dollar to euro (expected 0.7 to 1.15)",
+      "from": "USD",
+      "to": "EUR",
+      "amount": 100,
+      "expect": {
+        "rate": [
+          0.7,
+          1.15
+        ]
+      }
+    },
+    {
+      "id": "eur-jpy",
+      "label": "Euro to Japanese yen (expected 120 to 220)",
+      "from": "EUR",
+      "to": "JPY",
+      "amount": 100,
+      "expect": {
+        "rate": [
+          120,
+          220
+        ]
+      }
+    },
+    {
+      "id": "gbp-usd",
+      "label": "Pound sterling to US dollar (expected 1.0 to 1.7)",
+      "from": "GBP",
+      "to": "USD",
+      "amount": 100,
+      "expect": {
+        "rate": [
+          1.0,
+          1.7
+        ]
+      }
+    },
+    {
+      "id": "usd-brl",
+      "label": "US dollar to Brazilian real (expected 3.5 to 8.0)",
+      "from": "USD",
+      "to": "BRL",
+      "amount": 100,
+      "expect": {
+        "rate": [
+          3.5,
+          8.0
+        ]
+      }
+    },
+    {
+      "id": "hard-usd-vnd",
+      "label": "US dollar to Vietnamese dong, outside the central bank's list (hard; expected 20,000 to 33,000)",
+      "from": "USD",
+      "to": "VND",
+      "amount": 100,
+      "expect": {
+        "rate": [
+          20000,
+          33000
+        ]
+      }
+    }
+  ]
+}

@@ -410,7 +410,7 @@ def test_a_cell_shows_its_reading_and_marks_one_outside_the_range():
     outside = Cell(1, (), 0, None, None, None, 1.0, "3 min")
 
     assert money(inside, show_stops=False) == "207 min"
-    assert money(outside, show_stops=False) == "3 min (outside the expected range)"
+    assert money(outside, show_stops=False) == "3 min (not the expected answer)"
 
 
 def test_combine_keeps_the_reading_of_a_run_that_answered():
@@ -512,3 +512,58 @@ def test_every_maps_question_fixes_the_range_of_a_right_answer():
     questions, _, _, _ = load("maps")
 
     assert all(low < high for q in questions for low, high in q["expect"].values())
+
+
+RATE_IN_TEXT = {"values": {"rate": {"pattern": r"rate ([\d.]+)", "digits": 4}}}
+
+
+def test_a_reading_is_found_in_a_sentence_when_the_source_gives_no_data() -> None:
+    values = read_values(
+        RATE_IN_TEXT, None, {"rate": [0.5, 1.5]}, "100 USD = 91.91 EUR (rate 0.91912)"
+    )
+
+    assert (values["count"], values["reading"]) == (1, "0.9191")
+
+
+def test_a_sentence_without_the_reading_is_not_a_result() -> None:
+    assert read_values(RATE_IN_TEXT, None, {"rate": [0.5, 1.5]}, "no rate today")["count"] == 0
+
+
+VISA = {
+    "values": {
+        "entry": {
+            "path": "requirement",
+            "answers": [[r"^\d+$", "visa_free"], ["visa required", "visa_required"]],
+        }
+    }
+}
+
+
+def test_a_source_s_wording_is_put_in_the_comparison_s_words() -> None:
+    expect = {"entry": {"one_of": ["visa_free"]}}
+
+    values = read_values(VISA, {"requirement": "90"}, expect)
+
+    assert (values["count"], values["reading"]) == (1, "visa free")
+
+
+def test_an_answer_other_than_the_expected_one_is_shown_and_does_not_count() -> None:
+    expect = {"entry": {"one_of": ["visa_free"]}}
+
+    values = read_values(VISA, {"requirement": "visa required"}, expect)
+
+    assert (values["count"], values["reading"]) == (0, "visa required")
+
+
+def test_wording_the_source_spec_does_not_list_is_not_an_answer() -> None:
+    expect = {"entry": {"one_of": ["visa_free"]}}
+
+    assert read_values(VISA, {"requirement": "ask the embassy"}, expect)["count"] == 0
+    assert read_values(VISA, {}, expect)["reading"] is None
+
+
+def test_an_answer_is_read_from_the_whole_text_when_the_spec_names_no_path() -> None:
+    spec = {"values": {"entry": {"answers": [["is straightforward", "visa_free"]]}}}
+    expect = {"entry": {"one_of": ["visa_free"]}}
+
+    assert read_values(spec, {"ok": True}, expect, "Travel is straightforward.")["count"] == 1

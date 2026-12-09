@@ -1,0 +1,35 @@
+{
+  "_readme": "How each currency source is asked. `values` names where the rate sits in the answer; `pattern` reads it from a sentence when the source gives no data. Parameter names come from each server's live tool list.",
+  "frankfurter": {
+    "server": "frankfurter",
+    "vendor_hosted": false,
+    "tool": "convert",
+    "arguments": {
+      "from": "{from}",
+      "to": "{to}",
+      "amount": "{amount}"
+    },
+    "values": {
+      "rate": {
+        "pattern": "rate ([\\d.]+)",
+        "digits": 4
+      }
+    }
+  },
+  "wesbos-currency": {
+    "server": "wesbos-currency",
+    "vendor_hosted": false,
+    "tool": "convert_currency",
+    "arguments": {
+      "from": "{from}",
+      "to": "{to}",
+      "amount": "{amount}"
+    },
+    "values": {
+      "rate": {
+        "path": "conversion.rate",
+        "digits": 4
+      }
+    }
+  }
+}

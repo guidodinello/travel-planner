@@ -267,5 +267,128 @@
   },
   "mapbox": {
     "sign_in": "oauth"
+  },
+  "open-meteo": {
+    "tool": "weather_forecast",
+    "arguments": {
+      "latitude": 38.72,
+      "longitude": -9.14,
+      "daily": [
+        "temperature_2m_max"
+      ],
+      "forecast_days": 2,
+      "timezone": "auto"
+    },
+    "expect": [
+      {
+        "path": "daily.temperature_2m_max",
+        "min_length": 2
+      }
+    ],
+    "show": [
+      "daily.temperature_2m_max.1",
+      "daily_units.temperature_2m_max"
+    ]
+  },
+  "open-meteo-cyanheads": {
+    "tool": "openmeteo_get_forecast",
+    "arguments": {
+      "latitude": 38.72,
+      "longitude": -9.14,
+      "daily": [
+        "temperature_2m_max"
+      ],
+      "forecast_days": 2,
+      "timezone": "auto"
+    },
+    "expect": [
+      {
+        "path": "daily",
+        "min_length": 2
+      }
+    ],
+    "show": [
+      "daily.1.temperature_2m_max",
+      "daily_units.temperature_2m_max"
+    ]
+  },
+  "frankfurter": {
+    "tool": "convert",
+    "arguments": {
+      "from": "USD",
+      "to": "EUR",
+      "amount": 100
+    },
+    "expect": [
+      {
+        "text_matches": "rate \\d"
+      }
+    ]
+  },
+  "wesbos-currency": {
+    "tool": "convert_currency",
+    "arguments": {
+      "from": "USD",
+      "to": "EUR",
+      "amount": 100
+    },
+    "expect": [
+      {
+        "path": "conversion.rate",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "conversion.rate",
+      "date"
+    ]
+  },
+  "easyonward": {
+    "tool": "check_visa",
+    "arguments": {
+      "passport_country": "US",
+      "destination_country": "JP"
+    },
+    "expect": [
+      {
+        "path": "requirements",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "verdict"
+    ]
+  },
+  "visamundi": {
+    "tool": "get_visa_requirements",
+    "arguments": {
+      "nationality": "US",
+      "destination": "JP"
+    },
+    "expect": [
+      {
+        "text_matches": "\"requirement\": \"\\w"
+      }
+    ],
+    "show": [
+      "requirement"
+    ]
+  },
+  "tavily-remote": {
+    "sign_in": "oauth"
+  },
+  "orizn": {
+    "tool": "get_coverage_stats",
+    "arguments": {},
+    "expect": [
+      {
+        "path": "coverage.passports",
+        "greater_than": 100
+      }
+    ],
+    "show": [
+      "coverage.passports",
+      "coverage.destinations"
+    ]
   }
 }

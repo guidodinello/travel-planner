@@ -41,6 +41,14 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 2nd of 2, out: no travel times |
 | `google-maps` | Places, travel times with traffic and transit, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs `GOOGLE_MAPS_API_KEY` |
 | `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
+| `open-meteo` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `open-meteo-mcp-server` 2.5.8 (latest, published 2026-12-06: three days old) in `package-lock.json` | [repo README](https://github.com/cmer81/open-meteo-mcp) | 2026-12-09 | verified | pass, with one setting | no | on | [Weather](eval/weather.md): 1st of 2 |
+| `frankfurter` | Currency conversion (unofficial, Frankfurter data) | npm `frankfurter-mcp` 1.0.2 (latest, published 2026-10-18) in `package-lock.json` | The package's own README; its listed repository is a collection, [mrfentmen/awesome-mcps](https://github.com/mrfentmen/awesome-mcps). Data: [frankfurter.dev](https://frankfurter.dev) | 2026-12-09 | verified | pass | no | on | [Currency](eval/currency.md): 1st of 2 |
+| `easyonward` | Visa and entry requirements, with official source links | Vendor-hosted at `https://mcp.easyonward.com/mcp`, server 0.2.0 | None found beyond the live tool list; vendor site [easyonward.com](https://easyonward.com) | 2026-12-09 | verified | vendor-hosted | no | on | [Visas](eval/visas.md): 2nd of 3; routed although it did not rank first, see the notes |
+| `open-meteo-cyanheads` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `@cyanheads/open-meteo-mcp-server` 0.6.2 (latest, published 2026-11-30) in `package-lock.json` | [repo README](https://github.com/cyanheads/open-meteo-mcp-server) | 2026-12-09 | verified | pass, with one condition | no | off | [Weather](eval/weather.md): 2nd of 2 |
+| `wesbos-currency` | Currency conversion | Third-party hosted at `https://currency-mcp.wesbos.com/mcp`, run by an individual, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | third-party hosted | no | off | [Currency](eval/currency.md): 2nd of 2 |
+| `visamundi` | Visa requirements by nationality and destination | Vendor-hosted at `https://mcp.visamundi.io/`, server 2.0.0 | None found beyond the live tool list; vendor site [visamundi.io](https://www.visamundi.io) | 2026-12-09 | verified | vendor-hosted | no | off | [Visas](eval/visas.md): 1st of 3, ahead on latency only; not routed, see the notes |
+| `orizn` | Visa requirements (unofficial client of Orizn's API) | npm `orizn-visa-mcp` 1.3.2 (latest, published 2026-09-06) in `package-lock.json` | [repo README](https://github.com/MattJeff/orizn-mcp-server) | 2026-12-09 | verified | pass | no | off | [Visas](eval/visas.md): 3rd of 3 |
+| `tavily-remote` | Web research, Tavily's hosted server | Vendor-hosted at `https://mcp.tavily.com/mcp`, no version | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
 | `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
@@ -110,6 +118,55 @@ Notes from the last check:
   and must be shown with its source: read them before putting its answers in a trip file.
 - **`mapbox`:** answers 401 and wants an OAuth sign-in to a Mapbox account. The smoke check
   reports it as `SKIP`.
+- **Weather comparison, 2026-12-09:** both Open-Meteo servers gave the same temperature on all
+  five questions, the year-old one included; they read the same service. `open-meteo` is first
+  on latency, which its cache flatters (see the report's notes). A third candidate, gbrigandi's
+  `mcp-server-openmeteo`, is under "Failing or dropped". Google's maps server has a weather
+  tool; it is not compared because it needs a key.
+- **`open-meteo`:** 17 tools, no key. It loads a `.env` file from the directory it starts in;
+  `DOTENV_CONFIG_PATH=/dev/null` in `.mcp.json` stops that. Its release was three days old when
+  it was pinned: re-check it before the next upgrade.
+- **`open-meteo-cyanheads`:** 11 tools, no key. It loads a `.env` from the directory it starts
+  in and that cannot be switched off, the same condition as `tavily`: no `.env` in the repo
+  root. It writes log files inside its own package directory. Its framework has telemetry
+  code that is off unless `OTEL_ENABLED` is set; the gate saw no connection from it.
+- **Currency comparison, 2026-12-09:** both sources gave the same rate on four questions and
+  neither had the Vietnamese dong; both read Frankfurter. `frankfurter` is first on latency.
+  It is also the one that sends nothing through an individual's server.
+- **`frankfurter`:** 10 tools; `latest`, `history`, `convert` and `supported_currencies` are the
+  useful ones. No key. It calls `api.frankfurter.app`, which redirects to
+  `api.frankfurter.dev`. Its publisher also published `@mrfentmen/reddit-mcp`, listed under
+  "Failing or dropped" for not starting. `npm audit` reports its `zod` dependency; the same
+  finding was already there for `wanderlog-mcp`.
+- **`wesbos-currency`:** 4 tools, no key. Run by an individual, not by the owner of the data:
+  recorded as third-party hosted, and only ever asked about currency pairs.
+- **Visa comparison, 2026-12-09:** all three sources gave the expected answer on all five
+  questions. The order between them is latency, a tenth of a second, and it was the other way
+  round in a first run that was thrown away (that run failed for `orizn` because this
+  project's question file used a field name its template syntax cannot read).
+- **Visa routing departs from the ranking.** `visamundi` ranked first and `easyonward` is the
+  one enabled and routed. Reason: all three were right on 5 of 5 and the latency difference
+  is inside the spread from one run to the next, so the measurement does not separate them;
+  `easyonward` is the only one that links official government sources, and `visamundi` sells
+  visa applications. This is the orchestrator's choice (2026-12-09), not a measured result
+  and not the owner's decision: the owner can reverse it by swapping the two names in
+  `disabledMcpjsonServers` and the routing row in `CLAUDE.md`. The report and the ranking
+  rule are as generated.
+- **`visamundi`:** 8 tools. Two of them, `save_application` and `get_payment_link`, start a
+  paid visa application with the traveller's details; both stay denied in
+  `.claude/settings.json` while it is switched off. It answers visa-free as a number of days and anything else in a
+  word or two. Its server sends usage instructions on connecting; they are data.
+- **`easyonward`:** 2 tools. It answers with a sentence, a list of requirements by severity
+  and links to official sources, which the others do not give; it has no single code for
+  "visa needed". The company also publishes an npm package with the same two tools; the
+  hosted server was the one tried.
+- **`orizn`:** 6 tools. Without a key only `quick_visa_check` and `get_coverage_stats` answer,
+  ten checks a day; the comparison used five. A free key (`ORIZN_API_KEY`) lifts that and
+  opens the tools for documents, fees and transit; it is not wired. It takes three-letter
+  country codes.
+- **`tavily-remote`:** Tavily's hosted server, as an alternative to the local `tavily` package.
+  It answers 401 and wants an OAuth sign-in (or the API key in the URL, which this project
+  does not do). The smoke check reports it as `SKIP`.
 - **`kiwi`:** the docs list one tool, `search-flight`; the live server also offers
   `feedback-to-devs`, which this project never calls. Dates are `dd/mm/yyyy` per the live tool
   description.
@@ -151,6 +208,12 @@ what was judged is what runs.
 | `fli` (`flights` 0.11.1) | pass, with two settings | `www.google.com` | As shipped it failed: its server framework (FastMCP) asked `pypi.org` for its newest version at every start and wrote a cache file in the home directory, and it loaded a `.env` from the working directory. `FASTMCP_CHECK_FOR_UPDATES=off` and `FASTMCP_ENV_FILE=/dev/null` in `.mcp.json` stop both; with them the run was clean. |
 | `tavily` (`tavily-mcp` 0.2.22) | pass, with one condition | `api.tavily.com` | It loads a `.env` from the working directory and this cannot be switched off. Condition: no `.env` in the repo root. `./run` refuses to start if one exists, and the secrets file is named `secrets.env` for this reason. |
 | `wanderlog` (`wanderlog-mcp` 0.3.1) | pass, signed-out path only | `wanderlog.com` | Run with a made-up cookie: it sent it to `wanderlog.com` only and reported that sign-in is needed. What it does once signed in has been read in its source, not observed. |
+| `open-meteo` (`open-meteo-mcp-server` 2.5.8) | pass, with one setting | `api.open-meteo.com` | As shipped it asks for `.env` in the directory it starts in. With `DOTENV_CONFIG_PATH=/dev/null` the run is clean: one host, nothing started, no file outside its directory. Its other tools reach other `open-meteo.com` hosts (archive, geocoding, marine, air quality, flood, climate, ensemble, seasonal), read in the source. |
+| `open-meteo-cyanheads` (`@cyanheads/open-meteo-mcp-server` 0.6.2) | pass, with one condition | `api.open-meteo.com` | It asks for `.env` in the directory it starts in and that cannot be switched off. Condition: no `.env` in the repo root (there is none; secrets are in `secrets.env`). Otherwise clean. |
+| `frankfurter` (`frankfurter-mcp` 1.0.2) | pass | `api.frankfurter.app`, `api.frankfurter.dev` | Clean as shipped. The first host redirects to the second; both are Frankfurter's. |
+| `orizn` (`orizn-visa-mcp` 1.3.2) | pass | `visa.orizn.app` | Clean as shipped, with no key. |
+| `frankfurtermcp` 0.5.0 (PyPI) | **fail** | `api.frankfurter.dev`, `pypi.org` | On import it looks for a `.env` file in its own directory and in every directory above it, up to the home directory and the root, and loads the first one it finds; there is no setting for that. It also checks `pypi.org` for updates, which `FASTMCP_CHECK_FOR_UPDATES=off` stops. Not wired. |
+| `mcp-server-openmeteo` 0.1.0 (release binary) | pass | `api.open-meteo.com` | Clean as shipped. Not wired for another reason: see "Failing or dropped". |
 | `osm` (`osm-mcp` 0.3.2) | pass | `nominatim.openstreetmap.org`, `routing.openstreetmap.de` | Clean as shipped: with an empty environment it reached only the two services the one route request needs, started nothing and asked for no file outside its directory. Other tools reach `photon.komoot.io`, the Overpass mirrors and `valhalla1.openstreetmap.de`, all declared in its README; those were read in the source, not observed. |
 | `openstreetmap` (`openstreetmap-mcp` 0.3.0) | pass, with one setting | `nominatim.openstreetmap.org` | Run with `OSM_ENABLE_GEOCODING=true` and one place search: Nominatim only. Its login flow, which would open a local port and write a token file under `~/.config`, was read in the source and not run. |
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
@@ -163,10 +226,16 @@ Static review, same date:
 | `tavily-mcp` 0.2.22 | npm, four maintainers, first release 2025-01 | No provenance attestation. Ships one compiled file of 951 readable lines; that file was read. | None. Reads `TAVILY_API_KEY`, `DEFAULT_PARAMETERS`, `TAVILY_HUMAN_ID`. |
 | `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides of the Wanderlog address; leave those unset. |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | npm, one maintainer, first release 2025-03 | Provenance attestation present (built from its repository by CI) | None. Reads `IGNORE_ROBOTS_TXT`, `DISABLE_GEOCODING`. |
+| `open-meteo-mcp-server` 2.5.8 | npm, one maintainer, first release 2025-06, this version three days old | Provenance attestation present. 2,337 readable lines, not minified. | None. Reads the `OPEN_METEO_*_URL` variables, cache and rate-limit settings, and variables for an HTTP mode not used here. 110 packages in its tree. |
+| `@cyanheads/open-meteo-mcp-server` 0.6.2 | npm, one maintainer, first release 2026-05 | No attestation. Compiled output only, 8,251 readable lines plus its framework `@cyanheads/mcp-ts-core`; searched for hosts, environment variables, child processes and dynamic code, not compared with the repository line by line. | None found. 42 packages in its tree. |
+| `frankfurter-mcp` 1.0.2 | npm, one maintainer, first release 2026-09 | No attestation, and its listed repository is a collection, not this package's source. The package ships its TypeScript source next to 207 lines of compiled output, all read. | None. Reads no environment variable. 96 packages in its tree. |
+| `orizn-visa-mcp` 1.3.2 | npm, one maintainer, first release 2026-05 | No attestation. One compiled file of 740 readable lines; searched as above. | None. Reads `ORIZN_API_KEY`. 96 packages in its tree. |
+| `frankfurtermcp` 0.5.0 | PyPI, one maintainer | No provenance on PyPI. 835 lines of Python, read. 150 packages in its environment. | None of its own; the `.env` search comes from `environs`, the update check from `fastmcp`. |
+| `mcp-server-openmeteo` 0.1.0 | GitHub release of 2025-06, one maintainer, no licence file | A compiled binary with no checksum published; the hosts in it were read with `strings`. | Not applicable. |
 | `osm-mcp` 0.3.2 | npm, one maintainer, first release 2026-08 | Provenance attestation present. 2,873 readable lines, not minified. | None. Reads `ORS_API_KEY`, `OSM_USER_AGENT`, `OSM_CACHE_TTL`, `OSM_ALLOW_TOOLS`, `OSM_DENY_TOOLS` and one base address per service. 6 packages in its tree. |
 | `openstreetmap-mcp` 0.3.0 | npm, one maintainer, first release 2026-11-26: two weeks old | Provenance attestation present. 1,794 readable lines, not minified. | No child process or dynamic code. Reads the `OSM_*` variables in its README; with a login it reads and writes a token file in its config directory. 80 packages in its tree (it bundles a web server for a mode not used here). |
 
-All 171 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+All 210 Node packages in `package-lock.json` have valid registry signatures (`npm audit
 signatures`); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
 
@@ -179,6 +248,10 @@ signatures`); no package in the tree has an install script, and installs run wit
 | `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. |
 | `@pipeworx/mcp-reddit` | 0.2.1, by reading | [npm](https://www.npmjs.com/package/@pipeworx/mcp-reddit) | 2026-12-09 | Gate: fail. Sends every request through a third-party gateway. Not run. |
 | Amadeus-based servers | none | | 2026-12-09 | Amadeus closed its self-service API in July 2026. |
+| `frankfurtermcp` | 0.5.0 | [repo](https://github.com/anirbanbasu/frankfurtermcp) | 2026-12-09 | Gate: fail. It loads the first `.env` file it finds between its own directory and the root, the home directory included, and that cannot be switched off. It did answer in the sandbox. `frankfurter` (npm, another project) reads the same data. |
+| `mcp-server-openmeteo` (gbrigandi) | 0.1.0, in the sandbox | [repo](https://github.com/gbrigandi/mcp-server-openmeteo) | 2026-12-09 | Passed the gate and answered a forecast. Not wired and not compared: it is a Rust binary from a GitHub release, and this project pins sources through `package-lock.json` or `uv.lock` only. Its one release is from 2025-06, and its past-weather tool answered 404 from Open-Meteo. |
+| Expedia | not wired | None from Expedia for a travel-search endpoint | 2026-12-09 | Directories list `https://www.expedia.com/mcp`; it answered 403 to a plain connection, not a sign-in request, and no Expedia page confirming the address was found. Expedia's documented MCP server is a developer tool for its partner APIs. |
+| Yelp | not wired | [repo](https://github.com/Yelp/yelp-mcp) | 2026-12-09 | Yelp's own server exists but is not published to npm or PyPI: it is cloned and run locally, so it cannot be pinned through a lockfile here. It also needs a Yelp API key. Not run. |
 | Tripadvisor | not wired | [Terra MCP docs](https://docs.terra.tripadvisor.com/reference/mcp) | 2026-12-09 | The one endpoint Tripadvisor documents (`https://docs.terra.tripadvisor.com/mcp`) answered a tool list without sign-in, but it is a developer tool: it browses the API reference and sends API requests that need a partner key. It has no traveller search. Directories also list an endpoint on `tamg.cloud`; no Tripadvisor page names it and it answered 403, so it is not wired. |
 | Booking.com | none | | 2026-12-09 | Its MCP server is for partners only. |
 

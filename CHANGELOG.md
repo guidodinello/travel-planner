@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial project bootstrap with dev-standards baseline
 - Lodging sources chosen by measurement: Skiplagged for hotels, Airbnb for homes; Trivago,
   MAQAMI and Google Hotels (through Smithery) configured and switched off
+- Weather, currency and visa sources chosen by measurement: `open-meteo`, `frankfurter` and,
+  for visas, `easyonward` (a tie the measurement did not separate; `visamundi` ranked first);
+  `open-meteo-cyanheads`, `wesbos-currency`, `visamundi`, `orizn` and `tavily-remote`
+  configured and switched off
+- Comparison harness reads a number from a sentence and maps a source's wording to a fixed
+  set of answers
 - Maps and ground transport sources chosen by measurement: `osm` for travel times and places,
   `ferryhopper` for ferries, `virail` for trains and buses; `openstreetmap`, `google-maps` and
   `mapbox` configured and switched off
