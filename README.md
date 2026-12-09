@@ -18,7 +18,7 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 
 ## Sources
 
-Flights come from two servers (`skiplagged`, `kiwi`), research from `tavily`, the itinerary
+Flights come from three servers (`skiplagged`, `kiwi`, `fli`), research from `tavily`, the itinerary
 view from `wanderlog`, and a `firefox` browser is the fallback for pages no server covers.
 Skiplagged and Kiwi are run by their vendors; the others can break when a site changes, and
 each one can be removed without touching the rest.
@@ -107,7 +107,8 @@ The ranking rule is fixed in the script before any run: enough questions answere
 questions with results, then lowest price, then vendor-run before unofficial, then latency.
 Like the smoke check, it calls real services and never runs in CI.
 
-Every source stays in `.mcp.json`. The ones that did not win are switched off in
+Every source stays in `.mcp.json`. The ones that did not win are switched off (none today: `fli`
+ranked third on flights but stays on as the independent cross-check) in
 `.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
 it on. The smoke check and the comparison still run them, so their status stays known.
 

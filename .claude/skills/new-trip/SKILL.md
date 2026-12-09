@@ -20,20 +20,20 @@ throughout (prices, never claim a booking, no document numbers).
    `trips/2027-03-madrid.md`). If the file exists, stop and ask whether to continue that trip
    instead. Fill in "Basics", set `Status: planning` and today's date.
 
-3. **Search flights on both sources.**
-   - Fixed dates: `skiplagged` `sk_flights_search` and `kiwi` `search-flight` for the outbound date, and
+3. **Search flights on all three sources.**
+   - Fixed dates: `skiplagged` `sk_flights_search`, `kiwi` `search-flight` and `fli` `search_flights` for the outbound date, and
      again for the return if there is one.
-   - Flexible dates: `skiplagged` `sk_flex_departure_calendar` around the preferred date first, then both sources on the two or
+   - Flexible dates: `skiplagged` `sk_flex_departure_calendar` around the preferred date first, then all three sources on the two or
      three cheapest dates.
    - Resolve airport codes with `skiplagged` `sk_resolve_iata` when unsure.
 
 4. **Write the results** in the "Flights" table: the three best options per direction at most,
-   each with price, source, search date and link. Where the two sources disagree on the same
+   each with price, source, search date and link. Where the sources disagree on the same
    flight, write both prices.
 
 5. **Report** in a few lines: the file created, the best option on each source with its price
    line, anything that failed, and the open questions. Do not start lodging or the day plan
    unless asked.
 
-If a flight source fails, write the result from the other one, note the failure in the file
+If a flight source fails, write the results from the others, note the failure in the file
 under "Open questions", and suggest `./run scripts/smoke.py`.

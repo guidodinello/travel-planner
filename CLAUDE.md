@@ -11,22 +11,23 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 
 | Question | Tool | Notes |
 |---|---|---|
-| Flights on a date | `skiplagged` `sk_flights_search` **and** `kiwi` `search-flight` | Always both. See "Prices" and "Skiplagged". |
-| Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on both flight sources. |
+| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. See "Prices" and "Skiplagged". |
+| Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on all three flight sources. |
 | Where can I fly from X on a budget | `skiplagged` `sk_destinations_anywhere` | |
-| Airport codes | `skiplagged` `sk_resolve_iata` | Both flight sources take IATA codes (LIS, MAD). |
+| Airport codes | `skiplagged` `sk_resolve_iata` | All three flight sources take IATA codes (LIS, MAD). |
 | Destination research, opening hours, events, lodging ideas | `tavily` `tavily_search`, `tavily_extract` | Give the source URL with every fact. |
 | What travellers say (Reddit) | `tavily_search` with `include_domains: ["reddit.com"]` | No direct Reddit reader works. See the registry. |
 | Places, guides, the visual itinerary | `wanderlog` | Read tools freely. Write tools only as described below. |
 
 | A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback only. See "Firefox". |
 
-`kiwi` dates are `dd/mm/yyyy`. `skiplagged` dates are `yyyy-mm-dd`.
+`kiwi` dates are `dd/mm/yyyy`. `skiplagged` and `fli` dates are `yyyy-mm-dd`.
 
 Which source is enabled for a category was decided by measurement: the tables are in
 `docs/eval/`, and the registry says which sources are configured but switched off and how to
-switch one on. `fli` (Google Flights) is one of those: if the owner wants a price from Google
-Flights, say it is switched off and how to enable it; do not guess the price.
+switch one on. Flights are the exception to "winners only": `fli` ranked third but stays on by
+the owner's decision (2026-12-09), because Skiplagged resells part of Kiwi's inventory and `fli`
+is the only source of Google Flights prices.
 
 If a tool fails, say which tool failed and with what error, then continue with the others.
 Never fill the gap with a price or fact from memory.
@@ -46,7 +47,7 @@ these servers change, and several are unofficial.
 
 ## Prices
 
-- Cross-check every flight on both sources before recommending it. Report both prices. If they
+- Cross-check every flight on all three sources before recommending it. Report each price. If they
   differ by more than about 10%, say so and say why if the results show it (different airline,
   baggage, a self-transfer itinerary on Kiwi).
 - Every price is written with its source, currency and search date:
@@ -60,8 +61,9 @@ these servers change, and several are unofficial.
   the traveller abandons at the layover; it breaks most airlines' conditions and cannot carry
   checked bags. Search them only if the owner asks for them by name, and then explain how each
   one works and its conditions before showing it as an option.
-- Part of what Skiplagged returns comes from Kiwi's inventory. When both sources show the same
-  itinerary at the same price, that is one data point, not a confirmation: say so.
+- Part of what Skiplagged returns comes from Kiwi's inventory. When those two show the same
+  itinerary at the same price, that is one data point, not a confirmation: say so. A matching
+  `fli` price is the independent confirmation.
 - It limits the rate after a couple of searches in a row and says how long to wait. Wait; do
   not retry at once.
 - Use only its search tools. Hotels and cars are not routed to it until they are measured.
