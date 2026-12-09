@@ -9,5 +9,3 @@ node_modules/
 .venv/
 __pycache__/
 
-# Smoke check output
-smoke/last-run.json
