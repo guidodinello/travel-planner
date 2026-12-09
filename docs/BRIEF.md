@@ -40,8 +40,9 @@ real, current results. Planning prose is cheap; a working flight search is not.
 - Secrets (Tavily key, Wanderlog cookie) never go in git and are never printed. `.mcp.json`
   references environment variables; the values come from 1Password (`op run`) or a gitignored
   env file. The owner supplies the values: say exactly which ones are needed and stop there.
-- Trip files hold personal data (dates, companions, budgets). Keep the repo private and keep
-  passport or document numbers out of it entirely.
+- Trip files hold personal data (dates, companions, budgets). The repo is public, so trip files
+  are gitignored (everything under `trips/` except the template) and never pushed. Keep passport
+  or document numbers out of the repo and out of trip files entirely.
 - Read each third-party MCP server's source before wiring it in: it runs on the owner's laptop
   with network access, and one of them receives a session cookie. Pin versions.
 - This laptop sits behind a VPN that breaks IPv6, which makes Node/pnpm hang. If an `npx`
