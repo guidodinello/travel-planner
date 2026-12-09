@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MCP_CONFIG = ROOT / ".mcp.json"
 
 PROTOCOL_VERSION = "2025-06-18"
+USER_AGENT = "mcp-client/1.0"
 STARTUP_TIMEOUT_S = 60
 CALL_TIMEOUT_S = 150
 
@@ -42,10 +43,19 @@ ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 # again, this many times at most and never longer than the cap. Anything else is a failure.
 RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT_S = 60
+HTTP_UNAUTHORIZED = 401
 
 
 class McpFailure(Exception):
     """A server could not be started or did not answer usefully. The message says why."""
+
+
+class MissingSecret(McpFailure):
+    """The configuration names an environment variable that has no value."""
+
+
+class SignInRequired(McpFailure):
+    """A remote server answered 401: it wants a sign-in this client does not do."""
 
 
 def expand_env(value: Any, env: dict[str, str], missing: set[str]) -> Any:
@@ -168,6 +178,8 @@ class HttpSession:
         self._headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            # Says what this is. Some hosts refuse the library's default name outright.
+            "User-Agent": USER_AGENT,
             **headers,
         }
 
@@ -193,6 +205,8 @@ class HttpSession:
                         self._headers["Mcp-Session-Id"] = session_id
                     return response.read().decode()
             except urllib.error.HTTPError as error:
+                if error.code == HTTP_UNAUTHORIZED:
+                    raise SignInRequired(f"HTTP 401 from {self._url}: sign-in needed") from error
                 wait_s = retry_after_seconds(error.code, error.headers.get("Retry-After"))
                 if wait_s is None or attempt == RATE_LIMIT_RETRIES:
                     raise McpFailure(f"HTTP {error.code} from {self._url}") from error
@@ -224,7 +238,7 @@ def open_session(config: dict[str, Any]) -> StdioSession | HttpSession:
     missing: set[str] = set()
     expanded = expand_env(config, env, missing)
     if missing:
-        raise McpFailure(f"environment variable not set: {', '.join(sorted(missing))}")
+        raise MissingSecret(f"environment variable not set: {', '.join(sorted(missing))}")
     if "url" in expanded:
         return HttpSession(expanded["url"], expanded.get("headers", {}))
     server_env = {name: os.environ[name] for name in BASE_ENV_NAMES if name in os.environ}

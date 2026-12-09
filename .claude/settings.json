@@ -1,3 +1,19 @@
 {
-  "disabledMcpjsonServers": []
+  "disabledMcpjsonServers": [
+    "trivago",
+    "maqami",
+    "google-hotels"
+  ],
+  "permissions": {
+    "deny": [
+      "mcp__kiwi__feedback-to-devs",
+      "mcp__maqami__post_rates_prebook",
+      "mcp__maqami__cancel_hotel_booking",
+      "mcp__maqami__put_bookings_bookingid_amend",
+      "mcp__maqami__post_bookings_bookingid_alternative_prebooks",
+      "mcp__maqami__post_flights_verify",
+      "mcp__maqami__post_flights_bookings_bookingid_cancellations",
+      "mcp__maqami__listBookings"
+    ]
+  }
 }

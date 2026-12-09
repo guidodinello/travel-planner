@@ -1,5 +1,5 @@
 {
-  "_readme": "One case per server in .mcp.json, keyed by server name. `expect` rules: {path, equals | greater_than | min_length} on the JSON the tool returns, or {text_matches: regex} on its text. `show` lists JSON fields printed on a pass. {today+N|format} becomes a date N days ahead.",
+  "_readme": "One case per server in .mcp.json, keyed by server name. `expect` rules: {path, equals | greater_than | min_length} on the JSON the tool returns, or {text_matches: regex} on its text. `show` lists JSON fields printed on a pass. {today+N|format} becomes a date N days ahead. A case that is only `{\"sign_in\": \"oauth\"}` is for a server this script cannot sign in to: it is reported as SKIP when the server answers 401 and as FAIL otherwise.",
   "kiwi": {
     "tool": "search-flight",
     "arguments": {
@@ -88,5 +88,91 @@
       "flights.0.price.amount",
       "flights.0.price.currency"
     ]
+  },
+  "trivago": {
+    "tool": "trivago-accommodation-radius-search",
+    "arguments": {
+      "latitude": 38.7223,
+      "longitude": -9.1393,
+      "arrival": "{today+60|%Y-%m-%d}",
+      "departure": "{today+62|%Y-%m-%d}",
+      "adults": 2,
+      "rooms": 1,
+      "country": "US",
+      "currency": "USD",
+      "language": "EN_US"
+    },
+    "expect": [
+      {
+        "path": "accommodations",
+        "min_length": 1
+      },
+      {
+        "path": "accommodations.0.deals.0.price_per_night",
+        "min_length": 2
+      }
+    ],
+    "show": [
+      "accommodations.0.deals.0.price_per_night",
+      "accommodations.0.deals.0.currency"
+    ]
+  },
+  "maqami": {
+    "tool": "post_hotels_rates",
+    "arguments": {
+      "latitude": 38.7223,
+      "longitude": -9.1393,
+      "radius": 5000,
+      "checkin": "{today+60|%Y-%m-%d}",
+      "checkout": "{today+62|%Y-%m-%d}",
+      "occupancies": [
+        {
+          "adults": 2
+        }
+      ],
+      "currency": "USD",
+      "guestNationality": "US",
+      "maxRatesPerHotel": 1,
+      "limit": 5
+    },
+    "expect": [
+      {
+        "path": "data",
+        "min_length": 1
+      },
+      {
+        "path": "data.0.roomTypes.0.offerRetailRate.amount",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "data.0.roomTypes.0.offerRetailRate.amount",
+      "data.0.roomTypes.0.offerRetailRate.currency"
+    ]
+  },
+  "airbnb": {
+    "tool": "airbnb_search",
+    "arguments": {
+      "location": "Lisbon, Portugal",
+      "checkin": "{today+60|%Y-%m-%d}",
+      "checkout": "{today+62|%Y-%m-%d}",
+      "adults": 2
+    },
+    "expect": [
+      {
+        "path": "searchResults",
+        "min_length": 1
+      },
+      {
+        "path": "searchResults.0.url",
+        "min_length": 10
+      }
+    ],
+    "show": [
+      "searchUrl"
+    ]
+  },
+  "google-hotels": {
+    "sign_in": "oauth"
   }
 }

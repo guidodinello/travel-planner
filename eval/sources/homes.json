@@ -1,0 +1,20 @@
+{
+  "_readme": "How each home source is asked. Same fields as eval/sources/lodging.json. `max_runs` caps the runs of a source that is run with robots.txt ignored. `price_private`: results are counted, no price is recorded.",
+  "airbnb": {
+    "server": "airbnb",
+    "vendor_hosted": false,
+    "tool": "airbnb_search",
+    "max_runs": 1,
+    "arguments": {
+      "location": "{location}",
+      "checkin": "{checkin_in_days|%Y-%m-%d}",
+      "checkout": "{checkout_in_days|%Y-%m-%d}",
+      "adults": "{adults}"
+    },
+    "results": "searchResults",
+    "price": "structuredDisplayPrice.primaryLine.accessibilityLabel",
+    "price_is_text": true,
+    "price_covers": "stay",
+    "price_private": true
+  }
+}

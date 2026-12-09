@@ -18,6 +18,10 @@ The ranking rule is fixed here, before any run:
   3. then more questions where it has the lowest price (ties shared);
   4. then a source run by the vendor of its data beats an unofficial one;
   5. then the lower median latency.
+
+A lodging source's price is compared per night: one that prices the whole stay is divided
+by the nights of the question. A source may be capped to fewer runs with `max_runs`.
+A source declared `price_private` has its results counted but no price recorded.
 """
 
 import argparse
@@ -28,6 +32,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
+from enum import StrEnum
 from typing import Any
 
 from mcpclient import (
@@ -52,8 +57,18 @@ MIN_ANSWERED_SHARE = 0.8
 # Two prices closer than this share of the lower one count as the same price.
 PRICE_TIE = 0.01
 
+# A price written as text, such as "$1,234" or "1,234.50 USD": the first number in it.
+PRICE_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
 TOKEN = re.compile(r"\{([a-z_]+)(?:\|([^}]+))?\}")
 OMIT = object()
+
+
+class PriceCovers(StrEnum):
+    """What a lodging source's price is for. Prices are compared per night."""
+
+    NIGHT = "night"
+    STAY = "stay"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,21 +160,74 @@ def optional(document: Any, path: str | None) -> Any:
         return None
 
 
-def extract(spec: dict[str, Any], document: Any) -> dict[str, Any]:
-    """Result count, prices, currency and the stops of the cheapest result, per the source spec."""
+def stay_nights(question: dict[str, Any]) -> int | None:
+    """The nights of a lodging question, or None for a question that is not a stay."""
+    if "checkin_in_days" not in question or "checkout_in_days" not in question:
+        return None
+    return int(question["checkout_in_days"]) - int(question["checkin_in_days"])
+
+
+def as_price(value: Any, spec: dict[str, Any]) -> float | None:
+    """A positive price, or None. Text is read only for a source declared `price_is_text`."""
+    if isinstance(value, str) and spec.get("price_is_text"):
+        found = PRICE_IN_TEXT.search(value)
+        value = float(found[0].replace(",", "")) if found else None
+    if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return None
+
+
+def cheapest_offer(spec: dict[str, Any], item: Any) -> tuple[float, Any] | None:
+    """The lowest price of one result and the object that holds it.
+
+    A source that lists several offers per result (`offers`) is read at its cheapest offer.
+    """
+    holders = optional(item, spec["offers"]) if "offers" in spec else [item]
+    if not isinstance(holders, list):
+        return None
+    priced = [
+        (price, holder)
+        for holder in holders
+        if (price := as_price(optional(holder, spec["price"]), spec)) is not None
+    ]
+    return min(priced, key=lambda pair: pair[0]) if priced else None
+
+
+def extract(spec: dict[str, Any], document: Any, nights: int | None = None) -> dict[str, Any]:
+    """Result count, prices, currency and the stops of the cheapest result, per the source spec.
+
+    A source whose price is for the whole stay (`price_covers`) is divided by `nights`.
+    """
     items = optional(document, spec["results"])
     if not isinstance(items, list):
         raise McpFailure(f"no list at `{spec['results']}` in the answer")
+    divisor = 1
+    if "price_covers" in spec and PriceCovers(spec["price_covers"]) is PriceCovers.STAY:
+        if not nights or nights < 1:
+            raise McpFailure("the source prices a whole stay but the question has no nights")
+        divisor = nights
     priced = []
     for item in items:
-        price = optional(item, spec["price"])
-        if isinstance(price, int | float) and not isinstance(price, bool) and price > 0:
-            priced.append((float(price), item))
+        offer = cheapest_offer(spec, item)
+        if offer is not None:
+            priced.append((offer[0] / divisor, item, offer[1]))
     if not priced:
         return {"count": 0, "lowest": None, "median": None, "currency": None, "lowest_stops": None}
-    lowest, cheapest_item = min(priced, key=lambda pair: pair[0])
-    currency = optional(cheapest_item, spec.get("item_currency")) or optional(
-        document, spec.get("root_currency")
+    if spec.get("price_private"):
+        # The source prices in a currency it picks from where the connection comes from. That
+        # is not comparable and says where the owner is, so only the count is kept.
+        return {
+            "count": len(priced),
+            "lowest": None,
+            "median": None,
+            "currency": None,
+            "lowest_stops": None,
+        }
+    lowest, cheapest_item, holder = min(priced, key=lambda entry: entry[0])
+    currency = (
+        optional(holder, spec.get("item_currency"))
+        or optional(cheapest_item, spec.get("item_currency"))
+        or optional(document, spec.get("root_currency"))
     )
     stops = optional(cheapest_item, spec.get("stops"))
     legs = optional(cheapest_item, spec.get("stops_from_legs"))
@@ -168,7 +236,7 @@ def extract(spec: dict[str, Any], document: Any) -> dict[str, Any]:
     return {
         "count": len(priced),
         "lowest": lowest,
-        "median": statistics.median(price for price, _ in priced),
+        "median": statistics.median(entry[0] for entry in priced),
         "currency": currency if isinstance(currency, str) else None,
         "lowest_stops": stops if isinstance(stops, int) else None,
     }
@@ -214,7 +282,7 @@ def measure(
         started = time.monotonic()  # time the search, not the server start
         result = call_tool_result(session, spec["tool"], arguments)
         seconds = time.monotonic() - started
-        values = extract(spec, result_document(result))
+        values = extract(spec, result_document(result), stay_nights(question))
         return Measurement(source, question["id"], run, seconds, None, **values)
     except McpFailure as failure:
         sessions.drop(spec["server"])
@@ -248,6 +316,21 @@ def combine(measurements: list[Measurement]) -> Cell:
         lowest_stops=best.lowest_stops if best else None,
         seconds=statistics.median(m.seconds for m in good) if good else 0.0,
     )
+
+
+def tabulate(
+    measurements: list[Measurement], questions: list[dict[str, Any]], sources: list[str]
+) -> dict[str, dict[str, Cell]]:
+    """Question id -> source -> cell, from the single measurements."""
+    return {
+        question["id"]: {
+            name: combine(
+                [m for m in measurements if m.source == name and m.question == question["id"]]
+            )
+            for name in sources
+        }
+        for question in questions
+    }
 
 
 def cheapest_shares(cells: dict[str, Cell]) -> dict[str, float]:
@@ -295,6 +378,8 @@ def standings(table: dict[str, dict[str, Cell]], vendor_hosted: dict[str, bool])
 
 
 def money(cell: Cell, show_stops: bool) -> str:
+    if cell.lowest is None and cell.usable:
+        return "price not recorded"
     if cell.lowest is None:
         return "no result" if not cell.failures else "failed"
     stops = f", {cell.lowest_stops} stop(s)" if show_stops and cell.lowest_stops is not None else ""
@@ -308,6 +393,7 @@ def render(
     ranking: list[Standing],
     runs: int,
     today: date,
+    intro: list[str],
 ) -> str:
     sources = [standing.source for standing in ranking]
     lines = [
@@ -316,9 +402,7 @@ def render(
         f"Measured {today.isoformat()} on the owner's machine by `scripts/evaluate.py {category}`,",
         f"{runs} run(s) per question. Do not edit by hand: rerun the script.",
         "",
-        "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
-        "price the source returned (median over the runs), with the stops of that itinerary",
-        "for one-way questions.",
+        *intro,
         "",
         "## Ranking",
         "",
@@ -370,14 +454,22 @@ def render(
     return "\n".join(lines) + "\n"
 
 
-def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
     questions_file = json.loads((QUESTIONS_DIR / f"{category}.json").read_text())
+    # A category may ask another category's questions (`questions_from`) with its own wording.
+    asked = questions_file.get("questions_from", category)
+    questions = json.loads((QUESTIONS_DIR / f"{asked}.json").read_text())["questions"]
     sources = {
         name: spec
         for name, spec in json.loads((SOURCES_DIR / f"{category}.json").read_text()).items()
         if not name.startswith("_")
     }
-    return questions_file["questions"], sources, questions_file.get("notes", "")
+    return (
+        questions,
+        sources,
+        questions_file.get("notes", ""),
+        questions_file["intro"],
+    )
 
 
 def main() -> int:
@@ -387,7 +479,7 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", default=[], help="only these sources")
     options = parser.parse_args()
 
-    questions, sources, notes = load(options.category)
+    questions, sources, notes, intro = load(options.category)
     if options.only:
         sources = {name: spec for name, spec in sources.items() if name in options.only}
     servers = json.loads(MCP_CONFIG.read_text())["mcpServers"]
@@ -402,21 +494,15 @@ def main() -> int:
         for run in range(1, options.runs + 1):
             for question in questions:
                 for name, spec in sources.items():
+                    if run > spec.get("max_runs", options.runs):
+                        continue  # a source capped to fewer runs, e.g. one run with robots ignored
                     print(f"run {run}: {question['id']} on {name} ...", file=sys.stderr, flush=True)
                     measurements.append(measure(name, spec, sessions, question, run))
                     time.sleep(PAUSE_S)
     finally:
         sessions.close()
 
-    table = {
-        question["id"]: {
-            name: combine(
-                [m for m in measurements if m.source == name and m.question == question["id"]]
-            )
-            for name in sources
-        }
-        for question in questions
-    }
+    table = tabulate(measurements, questions, list(sources))
     vendor_hosted = {name: bool(spec.get("vendor_hosted")) for name, spec in sources.items()}
     ranking = standings(table, vendor_hosted)
     today = date.today()
@@ -436,7 +522,7 @@ def main() -> int:
         )
         + "\n"
     )
-    report = render(options.category, questions, table, ranking, options.runs, today)
+    report = render(options.category, questions, table, ranking, options.runs, today, intro)
     if notes:
         report += f"\n## Notes\n\n{notes}\n"
     (DOCS_DIR / f"{options.category}.md").write_text(report)

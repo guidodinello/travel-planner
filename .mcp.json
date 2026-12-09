@@ -39,6 +39,28 @@
     "skiplagged": {
       "type": "http",
       "url": "https://mcp.skiplagged.com/mcp"
+    },
+    "trivago": {
+      "type": "http",
+      "url": "https://mcp.trivago.com/mcp"
+    },
+    "airbnb": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/@openbnb/mcp-server-airbnb/dist/index.js",
+        "--ignore-robots-txt"
+      ],
+      "env": {
+        "DISABLE_GEOCODING": "true"
+      }
+    },
+    "maqami": {
+      "type": "http",
+      "url": "https://mcp.maqami.co/mcp"
+    },
+    "google-hotels": {
+      "type": "http",
+      "url": "https://server.smithery.ai/google/hotels/mcp"
     }
   }
 }
