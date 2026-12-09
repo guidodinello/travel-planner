@@ -1,0 +1,46 @@
+{
+  "_readme": "Fixed questions for the trains and buses comparison. Public routes and relative dates only. `depart_in_days` is days from the day the script runs.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "price the source returned for one adult (median over the runs), with the changes of",
+    "that connection."
+  ],
+  "notes": "Virail was asked for one adult, prices in EUR. It searches trains, buses, flights, ferries and carpools together, so the lowest price can be a bus or a flight and not a train: read the connection before quoting it. With one source in the category the ranking decides nothing; the source is kept if it answers at least four of the five questions.",
+  "questions": [
+    {
+      "id": "high-speed-line",
+      "label": "Madrid to Barcelona, in 30 days",
+      "origin": "Madrid",
+      "destination": "Barcelona",
+      "depart_in_days": 30
+    },
+    {
+      "id": "domestic",
+      "label": "Paris to Lyon, in 21 days",
+      "origin": "Paris",
+      "destination": "Lyon",
+      "depart_in_days": 21
+    },
+    {
+      "id": "short-notice",
+      "label": "Rome to Florence, in 14 days",
+      "origin": "Rome",
+      "destination": "Florence",
+      "depart_in_days": 14
+    },
+    {
+      "id": "cross-border",
+      "label": "Berlin to Prague, in 45 days",
+      "origin": "Berlin",
+      "destination": "Prague",
+      "depart_in_days": 45
+    },
+    {
+      "id": "hard-no-direct-train",
+      "label": "Lisbon to Madrid, in 60 days (hard: no direct train)",
+      "origin": "Lisbon",
+      "destination": "Madrid",
+      "depart_in_days": 60
+    }
+  ]
+}

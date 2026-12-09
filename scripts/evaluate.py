@@ -22,6 +22,10 @@ The ranking rule is fixed here, before any run:
 A lodging source's price is compared per night: one that prices the whole stay is divided
 by the nights of the question. A source may be capped to fewer runs with `max_runs`.
 A source declared `price_private` has its results counted but no price recorded.
+
+A category without prices (travel times, places) is answered with a reading: the source spec
+names the values (`values`) and each question fixes the range a right answer falls in
+(`expect`). A reading outside its range is not a usable result.
 """
 
 import argparse
@@ -85,6 +89,8 @@ class Measurement:
     median: float | None
     currency: str | None
     lowest_stops: int | None
+    # For a question answered with a reading (minutes, coordinates) instead of a price.
+    reading: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +104,7 @@ class Cell:
     currency: str | None
     lowest_stops: int | None
     seconds: float
+    reading: str | None = None
 
     @property
     def usable(self) -> bool:
@@ -151,9 +158,14 @@ def fill(template: Any, question: dict[str, Any], today: date) -> Any:
     return OMIT if missing else text
 
 
+ROOT_PATH = "."
+
+
 def optional(document: Any, path: str | None) -> Any:
     if not path:
         return None
+    if path == ROOT_PATH:
+        return document
     try:
         return lookup(document, path)
     except McpFailure:
@@ -168,13 +180,73 @@ def stay_nights(question: dict[str, Any]) -> int | None:
 
 
 def as_price(value: Any, spec: dict[str, Any]) -> float | None:
-    """A positive price, or None. Text is read only for a source declared `price_is_text`."""
+    """A positive price, or None. Text is read only for a source declared `price_is_text`.
+
+    `price_scale` turns the source's unit into the currency's: 0.01 for a price in cents.
+    """
     if isinstance(value, str) and spec.get("price_is_text"):
         found = PRICE_IN_TEXT.search(value)
         value = float(found[0].replace(",", "")) if found else None
     if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
-        return float(value)
+        return float(value) * spec.get("price_scale", 1)
     return None
+
+
+def in_source_words(question: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+    """The question with the values a source names differently put in its words.
+
+    `translate` in the source spec maps a field's neutral value to the source's own, e.g.
+    {"mode": {"drive": "car"}}. A value with no translation is passed as it is.
+    """
+    words = spec.get("translate", {})
+    return {
+        field: words.get(field, {}).get(value, value) if isinstance(value, str) else value
+        for field, value in question.items()
+    }
+
+
+def for_question(spec: dict[str, Any], question: dict[str, Any]) -> dict[str, Any]:
+    """The source spec that applies to one question.
+
+    A source that answers different kinds of question with different tools lists them under
+    `by_kind`. A kind it has no tool for is a question it cannot answer: a failure.
+    """
+    if "by_kind" not in spec:
+        return spec
+    kind = question["kind"]
+    if kind not in spec["by_kind"]:
+        raise McpFailure(f"the source has no tool for a `{kind}` question")
+    return {**spec, **spec["by_kind"][kind]}
+
+
+def read_values(
+    spec: dict[str, Any], document: Any, expect: dict[str, list[float]]
+) -> dict[str, Any]:
+    """A reading instead of a price: the values the source spec names, checked against the
+    range the question fixed for each before any run.
+
+    The result is usable (`count` 1) only when every expected value is a number inside its
+    range. The reading is kept as text either way, so a wrong answer shows in the report.
+    """
+    shown = []
+    inside = True
+    for name, (low, high) in expect.items():
+        how = spec["values"].get(name)
+        value = optional(document, how["path"]) if how else None
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            inside = False
+            continue
+        value = value * how.get("scale", 1)
+        inside = inside and low <= value <= high
+        shown.append(f"{value:.{how.get('digits', 0)}f}{how.get('unit', '')}")
+    return {
+        "count": 1 if inside and shown else 0,
+        "lowest": None,
+        "median": None,
+        "currency": None,
+        "lowest_stops": None,
+        "reading": ", ".join(shown) or None,
+    }
 
 
 def cheapest_offer(spec: dict[str, Any], item: Any) -> tuple[float, Any] | None:
@@ -273,16 +345,21 @@ def measure(
     source: str, spec: dict[str, Any], sessions: Sessions, question: dict[str, Any], run: int
 ) -> Measurement:
     """One real call. Failures are recorded, never raised: a failure is a measurement."""
-    arguments = fill(spec["arguments"], question, date.today())
     started = time.monotonic()
     try:
+        spec = for_question(spec, question)
+        arguments = fill(spec["arguments"], in_source_words(question, spec), date.today())
         session, tools = sessions.get(spec["server"])
         if spec["tool"] not in tools:
             raise McpFailure(f"tool `{spec['tool']}` not offered")
         started = time.monotonic()  # time the search, not the server start
         result = call_tool_result(session, spec["tool"], arguments)
         seconds = time.monotonic() - started
-        values = extract(spec, result_document(result), stay_nights(question))
+        document = result_document(result)
+        if "values" in spec:
+            values = read_values(spec, document, question["expect"])
+        else:
+            values = extract(spec, document, stay_nights(question))
         return Measurement(source, question["id"], run, seconds, None, **values)
     except McpFailure as failure:
         sessions.drop(spec["server"])
@@ -315,6 +392,7 @@ def combine(measurements: list[Measurement]) -> Cell:
         currency=best.currency if best else None,
         lowest_stops=best.lowest_stops if best else None,
         seconds=statistics.median(m.seconds for m in good) if good else 0.0,
+        reading=next((m.reading for m in good if m.reading), None),
     )
 
 
@@ -378,12 +456,14 @@ def standings(table: dict[str, dict[str, Cell]], vendor_hosted: dict[str, bool])
 
 
 def money(cell: Cell, show_stops: bool) -> str:
+    if cell.reading:
+        return cell.reading + ("" if cell.usable else " (outside the expected range)")
     if cell.lowest is None and cell.usable:
         return "price not recorded"
     if cell.lowest is None:
         return "no result" if not cell.failures else "failed"
     stops = f", {cell.lowest_stops} stop(s)" if show_stops and cell.lowest_stops is not None else ""
-    return f"{cell.lowest:,.0f} {cell.currency or '?'}{stops}"
+    return f"{cell.lowest:,.0f} {cell.currency or '(currency not stated)'}{stops}"
 
 
 def render(

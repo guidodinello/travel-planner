@@ -1,0 +1,71 @@
+{
+  "_readme": "How each maps source is asked. `by_kind` gives the tool for each kind of question (`route`, `place`); a kind that is missing is a question the source cannot answer. `values` names where each reading sits in the answer, with `scale` to turn it into the question's unit. `translate` puts a question's neutral value in the source's words. Parameter names come from each server's live tool list.",
+  "osm": {
+    "server": "osm",
+    "vendor_hosted": false,
+    "translate": {
+      "mode": {
+        "drive": "car",
+        "walk": "foot"
+      }
+    },
+    "by_kind": {
+      "route": {
+        "tool": "route",
+        "arguments": {
+          "waypoints": [
+            "{origin}",
+            "{destination}"
+          ],
+          "profile": "{mode}"
+        },
+        "values": {
+          "minutes": {
+            "path": "duration_s",
+            "scale": 0.016666666666666666,
+            "unit": " min"
+          }
+        }
+      },
+      "place": {
+        "tool": "geocode",
+        "arguments": {
+          "query": "{place}"
+        },
+        "values": {
+          "latitude": {
+            "path": "results.0.lat",
+            "digits": 4
+          },
+          "longitude": {
+            "path": "results.0.lon",
+            "digits": 4
+          }
+        }
+      }
+    }
+  },
+  "openstreetmap": {
+    "server": "openstreetmap",
+    "vendor_hosted": false,
+    "by_kind": {
+      "place": {
+        "tool": "osm_geocode",
+        "arguments": {
+          "query": "{place}",
+          "limit": 1
+        },
+        "values": {
+          "latitude": {
+            "path": "results.0.lat",
+            "digits": 4
+          },
+          "longitude": {
+            "path": "results.0.lon",
+            "digits": 4
+          }
+        }
+      }
+    }
+  }
+}

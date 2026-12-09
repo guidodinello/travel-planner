@@ -1,0 +1,83 @@
+{
+  "_readme": "Fixed questions for the maps comparison: travel times and one place lookup. Public places only. There is no price here: each question fixes, before any run, the range a right answer falls in (`expect`), and an answer outside it is not a usable result. `mode` is `drive` or `walk`; a source spec translates it.",
+  "intro": [
+    "There is no price in this category. Each cell is what the source answered: minutes of",
+    "travel, or the coordinates of the place. An answer outside the range the question fixed",
+    "beforehand is marked and does not count as a result."
+  ],
+  "notes": "Travel times are without live traffic and without a departure time. The expected ranges are wide on purpose: they catch a wrong place or a wrong unit, not a difference between routing engines. Each source was asked with place names, not coordinates, so finding the place is part of the question. A source with no tool for a kind of question fails that question. Sources that need a key nobody supplied (Google's maps server, Mapbox) are not in this table. The `osm` server keeps an answer it already gave for an hour, and the comparison keeps one session open, so its second and third runs return at once and pull its median latency to near zero; a first answer took about two seconds for a route.",
+  "questions": [
+    {
+      "id": "drive-between-cities",
+      "kind": "route",
+      "label": "Lisbon to Porto by car (expected 160 to 240 min)",
+      "origin": "Lisbon, Portugal",
+      "destination": "Porto, Portugal",
+      "mode": "drive",
+      "expect": {
+        "minutes": [
+          160,
+          240
+        ]
+      }
+    },
+    {
+      "id": "walk-inside-a-city",
+      "kind": "route",
+      "label": "Eiffel Tower to the Louvre Museum on foot (expected 40 to 75 min)",
+      "origin": "Eiffel Tower, Paris, France",
+      "destination": "Louvre Museum, Paris, France",
+      "mode": "walk",
+      "expect": {
+        "minutes": [
+          40,
+          75
+        ]
+      }
+    },
+    {
+      "id": "drive-across-a-border",
+      "kind": "route",
+      "label": "Munich to Salzburg by car (expected 80 to 140 min)",
+      "origin": "Munich, Germany",
+      "destination": "Salzburg, Austria",
+      "mode": "drive",
+      "expect": {
+        "minutes": [
+          80,
+          140
+        ]
+      }
+    },
+    {
+      "id": "find-a-place",
+      "kind": "place",
+      "label": "Where is the Sagrada Família, Barcelona (expected 41.39 to 41.42, 2.16 to 2.19)",
+      "place": "Sagrada Família, Barcelona, Spain",
+      "expect": {
+        "latitude": [
+          41.39,
+          41.42
+        ],
+        "longitude": [
+          2.16,
+          2.19
+        ]
+      }
+    },
+    {
+      "id": "hard-drive-with-a-ferry",
+      "kind": "route",
+      "label": "Ushuaia to Punta Arenas by car (hard: a border and a ferry crossing; expected 420 to 900 min)",
+      "origin": "Ushuaia, Argentina",
+      "destination": "Punta Arenas, Chile",
+      "mode": "drive",
+      "expect": {
+        "minutes": [
+          420,
+          900
+        ]
+      }
+    }
+  ]
+}

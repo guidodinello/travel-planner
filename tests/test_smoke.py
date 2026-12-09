@@ -4,11 +4,12 @@ Nothing here starts a server or opens a connection: the live check calls third-p
 services and runs on the owner's machine only (`./run scripts/smoke.py`).
 """
 
+import http.client
 import json
 from datetime import date
 
 import pytest
-from mcpclient import MissingSecret, SignInRequired, expand_env, lookup
+from mcpclient import MissingSecret, SignInRequired, expand_env, lookup, read_body
 
 from smoke import Outcome, SmokeFailure, Status, check_rule, expand_dates, judge, summarise, summary
 
@@ -168,3 +169,18 @@ def test_the_summary_counts_skips_apart_and_names_the_failures():
 
     assert summary(outcomes) == "1 passed, 1 skipped, 1 failed: fli"
     assert summary(outcomes[:2]) == "1 passed, 1 skipped, 0 failed"
+
+
+class CutShort:
+    """A response whose chunked body ends without its closing chunk."""
+
+    def __init__(self, partial: bytes) -> None:
+        self._partial = partial
+
+    def read(self) -> bytes:
+        raise http.client.IncompleteRead(self._partial)
+
+
+def test_a_body_the_server_cut_short_is_read_as_far_as_it_came():
+    assert read_body(CutShort(b"")) == ""
+    assert read_body(CutShort(b'data: {"id": 1}')) == 'data: {"id": 1}'

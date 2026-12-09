@@ -1,0 +1,19 @@
+{
+  "_readme": "How each train and bus source is asked. Same fields as eval/sources/flights.json.",
+  "virail": {
+    "server": "virail",
+    "vendor_hosted": true,
+    "tool": "search_transport",
+    "arguments": {
+      "departure": "{origin}",
+      "arrival": "{destination}",
+      "date": "{depart_in_days|%Y-%m-%d}",
+      "adults": 1,
+      "currency": "EUR"
+    },
+    "results": "trips",
+    "price": "price",
+    "item_currency": "currency",
+    "stops": "transfers"
+  }
+}

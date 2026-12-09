@@ -7,6 +7,8 @@
   },
   "dependencies": {
     "@openbnb/mcp-server-airbnb": "0.4.0",
+    "openstreetmap-mcp": "0.3.0",
+    "osm-mcp": "0.3.2",
     "tavily-mcp": "0.2.22",
     "wanderlog-mcp": "0.3.1"
   }

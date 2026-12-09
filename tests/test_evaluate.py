@@ -16,8 +16,11 @@ from evaluate import (
     combine,
     extract,
     fill,
+    for_question,
+    in_source_words,
     load,
     money,
+    read_values,
     render,
     standings,
     stay_nights,
@@ -368,3 +371,144 @@ def test_every_lodging_question_is_a_stay_of_at_least_one_night():
 
     assert len(questions) == 5
     assert all((stay_nights(question) or 0) >= 1 for question in questions)
+
+
+MINUTES = {"values": {"minutes": {"path": "duration_s", "scale": 1 / 60, "unit": " min"}}}
+
+
+def test_a_reading_inside_its_range_is_a_usable_result():
+    values = read_values(MINUTES, {"duration_s": 12412}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"], values["lowest"]) == (1, "207 min", None)
+
+
+def test_a_reading_outside_its_range_is_kept_as_text_and_is_not_usable():
+    values = read_values(MINUTES, {"duration_s": 207}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (0, "3 min")
+
+
+def test_every_expected_value_must_be_inside_its_range():
+    spec = {
+        "values": {"lat": {"path": "0.lat", "digits": 2}, "lon": {"path": "0.lon", "digits": 2}}
+    }
+    expect = {"lat": [41.39, 41.42], "lon": [2.16, 2.19]}
+
+    assert read_values(spec, [{"lat": 41.4, "lon": 2.17}], expect)["count"] == 1
+    assert read_values(spec, [{"lat": 41.4, "lon": 9.0}], expect)["count"] == 0
+    assert read_values(spec, [{"lat": 41.4, "lon": 9.0}], expect)["reading"] == "41.40, 9.00"
+
+
+def test_a_missing_or_non_numeric_reading_is_not_usable():
+    assert read_values(MINUTES, {}, {"minutes": [1, 2]})["count"] == 0
+    assert read_values(MINUTES, {"duration_s": "3 h"}, {"minutes": [1, 2]})["reading"] is None
+    assert read_values({"values": {}}, {"duration_s": 90}, {"minutes": [1, 2]})["count"] == 0
+
+
+def test_a_cell_shows_its_reading_and_marks_one_outside_the_range():
+    inside = Cell(1, (), 1, None, None, None, 1.0, "207 min")
+    outside = Cell(1, (), 0, None, None, None, 1.0, "3 min")
+
+    assert money(inside, show_stops=False) == "207 min"
+    assert money(outside, show_stops=False) == "3 min (outside the expected range)"
+
+
+def test_combine_keeps_the_reading_of_a_run_that_answered():
+    runs = [
+        Measurement("osm", "q", 1, 1.0, "fetch failed", 0, None, None, None, None),
+        Measurement("osm", "q", 2, 2.0, None, 1, None, None, None, None, "207 min"),
+    ]
+
+    combined = combine(runs)
+
+    assert (combined.reading, combined.usable, combined.failures) == (
+        "207 min",
+        True,
+        ("fetch failed",),
+    )
+
+
+BY_KIND = {
+    "server": "osm",
+    "by_kind": {"route": {"tool": "route"}, "place": {"tool": "geocode"}},
+}
+
+
+def test_a_source_uses_the_tool_for_the_kind_of_question():
+    assert for_question(BY_KIND, {"kind": "place"})["tool"] == "geocode"
+    assert for_question(BY_KIND, {"kind": "route"})["server"] == "osm"
+
+
+def test_a_kind_the_source_has_no_tool_for_is_a_failure():
+    with pytest.raises(McpFailure, match="no tool for a `transit` question"):
+        for_question(BY_KIND, {"kind": "transit"})
+
+
+def test_a_source_with_one_tool_is_used_as_it_is():
+    spec = {"server": "kiwi", "tool": "search-flight"}
+
+    assert for_question(spec, ONE_WAY) is spec
+
+
+def test_a_question_is_put_in_the_words_of_the_source():
+    spec = {"translate": {"mode": {"drive": "car"}}}
+
+    assert in_source_words({"mode": "drive", "origin": "Lisbon"}, spec) == {
+        "mode": "car",
+        "origin": "Lisbon",
+    }
+    assert in_source_words({"mode": "walk", "expect": {"minutes": [1, 2]}}, spec) == {
+        "mode": "walk",
+        "expect": {"minutes": [1, 2]},
+    }
+
+
+def test_a_price_in_cents_is_scaled_and_read_through_a_nested_offer_list():
+    spec = {
+        "results": "legs.0.options",
+        "offers": "segments.0.accommodations",
+        "price": "expectedPrice.totalPriceInCents",
+        "price_scale": 0.01,
+    }
+    seats = [
+        {"expectedPrice": {"totalPriceInCents": 6400}},
+        {"expectedPrice": {"totalPriceInCents": 5900}},
+    ]
+    document = {"legs": [{"options": [{"segments": [{"accommodations": seats}]}]}]}
+
+    assert extract(spec, document)["lowest"] == 59.0
+
+
+def test_the_answer_itself_can_be_the_list_of_results():
+    spec = {"results": ".", "price": "price", "item_currency": "currency", "stops": "transfers"}
+
+    values = extract(spec, [{"price": 25, "currency": "EUR", "transfers": 0}, {"price": 40}])
+
+    assert (values["lowest"], values["currency"], values["lowest_stops"]) == (25.0, "EUR", 0)
+
+
+def test_a_price_without_a_stated_currency_says_so():
+    assert money(Cell(3, (), 4, 59.0, None, None, 1.0), show_stops=False) == (
+        "59 (currency not stated)"
+    )
+
+
+def test_result_document_reads_json_that_follows_a_sentence():
+    result = {"content": [{"type": "text", "text": 'Found 2 option(s) [here]:\n\n[{"price": 25}]'}]}
+
+    assert result_document(result) == [{"price": 25}]
+
+
+@pytest.mark.parametrize("category", ["maps", "ferries", "rail-bus"])
+def test_every_ground_category_has_five_questions_and_a_source(category):
+    questions, sources, _, intro = load(category)
+
+    assert len(questions) == 5
+    assert sources
+    assert intro
+
+
+def test_every_maps_question_fixes_the_range_of_a_right_answer():
+    questions, _, _, _ = load("maps")
+
+    assert all(low < high for q in questions for low, high in q["expect"].values())

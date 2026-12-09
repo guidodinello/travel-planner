@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial project bootstrap with dev-standards baseline
 - Lodging sources chosen by measurement: Skiplagged for hotels, Airbnb for homes; Trivago,
   MAQAMI and Google Hotels (through Smithery) configured and switched off
+- Maps and ground transport sources chosen by measurement: `osm` for travel times and places,
+  `ferryhopper` for ferries, `virail` for trains and buses; `openstreetmap`, `google-maps` and
+  `mapbox` configured and switched off
+- Comparison harness answers a category without prices with a reading checked against a range
+  fixed in the question, and lets a source use a different tool per kind of question
 - Smoke check reports `SKIP` for a server whose secret is not set or that needs an OAuth sign-in
 - Comparison harness reads several offers per result, prices written as text and whole-stay
   prices, and can cap the runs of one source

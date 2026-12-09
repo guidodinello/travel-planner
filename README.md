@@ -19,7 +19,8 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 ## Sources
 
 Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
-from `airbnb`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
+from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains and buses
+from `virail`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
 browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
 vendors; the others can break when a site changes, and each one can be removed without
 touching the rest.
@@ -56,12 +57,13 @@ a network that breaks IPv6, that is the first thing to check.
 
 ## Secrets
 
-Two values, supplied by you. They are never committed and Claude is told never to read them.
+Two values and an optional third, supplied by you. They are never committed and Claude is told never to read them.
 
 | Variable | What it is | Where to get it |
 |---|---|---|
 | `TAVILY_API_KEY` | Tavily API key | [app.tavily.com](https://app.tavily.com) |
 | `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
+| `GOOGLE_MAPS_API_KEY` | Optional. A Google Maps demo key or API key, for the `google-maps` server, which is switched off until it is verified. | [Maps Demo Key](https://developers.google.com/maps/ai/grounding-lite): free, personal Google account, 100 requests a day. Read its terms first: Google does not allow its Maps content to be stored. |
 
 `.mcp.json` only references the variables. `./run <command>` puts the values in the command's
 environment, from the first of these that exists:
@@ -104,6 +106,9 @@ unit tests for the script's own logic (`uv run pytest`).
 ./run scripts/evaluate.py flights --runs 1   # a quick look
 ./run scripts/evaluate.py lodging            # hotel sources
 ./run scripts/evaluate.py homes --runs 1     # home sources, on the lodging questions
+./run scripts/evaluate.py maps               # travel times and a place lookup
+./run scripts/evaluate.py ferries
+./run scripts/evaluate.py rail-bus
 ```
 
 Each category has a fixed set of questions (`eval/questions/<category>.json`: generic routes,
@@ -115,6 +120,10 @@ writes the raw numbers to `eval/results/` and the table to `docs/eval/<category>
 The ranking rule is fixed in the script before any run: enough questions answered, then
 questions with results, then lowest price, then vendor-run before unofficial, then latency.
 Like the smoke check, it calls real services and never runs in CI.
+
+A category without prices (maps) is answered with a reading, minutes or coordinates. Each of
+its questions fixes beforehand the range a right answer falls in; an answer outside it does
+not count as a result.
 
 Lodging prices are compared per night. A source run with robots.txt ignored is capped to one
 run per question, and a source that prices in a currency it picks from the connection's
@@ -198,5 +207,5 @@ The owner runs `./init.py travel-planner --apply` from the dev-standards checkou
 
 ## Next candidates
 
-Not built yet: maps and travel times, ground transport, weather, visa rules, currency
+Not built yet: public transport inside a city, weather, visa rules, currency
 conversion, price tracking over time, reading airline miles balances.
