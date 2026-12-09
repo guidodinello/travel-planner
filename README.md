@@ -18,10 +18,11 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 
 ## Sources
 
-Flights come from three servers (`skiplagged`, `kiwi`, `fli`), research from `tavily`, the itinerary
-view from `wanderlog`, and a `firefox` browser is the fallback for pages no server covers.
-Skiplagged and Kiwi are run by their vendors; the others can break when a site changes, and
-each one can be removed without touching the rest.
+Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
+from `airbnb`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
+browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
+vendors; the others can break when a site changes, and each one can be removed without
+touching the rest.
 
 Which source is enabled in a category is decided by measurement, not by reading: see
 [Comparing sources](#comparing-sources).
@@ -72,7 +73,8 @@ environment, from the first of these that exists:
 Do not name the file `.env`: `tavily-mcp` loads `.env` from the working directory and would
 receive the Wanderlog cookie too.
 
-A server whose variable is missing fails on its own; the others keep working. When Wanderlog
+A server whose variable is missing does not start; the others keep working, and the smoke
+check reports it as `SKIP`. When Wanderlog
 logs you out, the cookie changes: copy the new one.
 
 ## Smoke check
@@ -87,6 +89,11 @@ It starts each server exactly as `.mcp.json` configures it, sends the one call t
 Madrid search returns at least one itinerary with a price above zero). It exits non-zero if any
 server fails, and a configured server with no case counts as a failure.
 
+Each server ends as `PASS`, `FAIL` or `SKIP`. `SKIP` means "not checked", in two situations
+only: the server's secret is not set (the line names the variable), or the server needs an
+OAuth sign-in the script cannot do, its case says so, and the endpoint answered 401 as expected.
+A skip does not fail the run. A server that should ask for a sign-in and no longer does fails.
+
 It calls the real services, so it runs on your machine only, never in CI. CI runs lint and the
 unit tests for the script's own logic (`uv run pytest`).
 
@@ -95,6 +102,8 @@ unit tests for the script's own logic (`uv run pytest`).
 ```bash
 ./run scripts/evaluate.py flights            # three runs of every question on every source
 ./run scripts/evaluate.py flights --runs 1   # a quick look
+./run scripts/evaluate.py lodging            # hotel sources
+./run scripts/evaluate.py homes --runs 1     # home sources, on the lodging questions
 ```
 
 Each category has a fixed set of questions (`eval/questions/<category>.json`: generic routes,
@@ -107,10 +116,15 @@ The ranking rule is fixed in the script before any run: enough questions answere
 questions with results, then lowest price, then vendor-run before unofficial, then latency.
 Like the smoke check, it calls real services and never runs in CI.
 
-Every source stays in `.mcp.json`. The ones that did not win are switched off (none today: `fli`
-ranked third on flights but stays on as the independent cross-check) in
+Lodging prices are compared per night. A source run with robots.txt ignored is capped to one
+run per question, and a source that prices in a currency it picks from the connection's
+location has its results counted and no price recorded.
+
+Every source stays in `.mcp.json`. The ones that did not win are switched off in
 `.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
-it on. The smoke check and the comparison still run them, so their status stays known.
+it on. Two sources are on by the owner's decision and not by rank: `fli`, third on flights, as
+the independent cross-check, and `airbnb`, which lists homes where the hotel winner does not.
+A source that needs a sign-in or a key nobody supplied is left out of the comparison. The smoke check and the comparison still run them, so their status stays known.
 
 ## Firefox fallback
 
@@ -185,4 +199,4 @@ The owner runs `./init.py travel-planner --apply` from the dev-standards checkou
 ## Next candidates
 
 Not built yet: maps and travel times, ground transport, weather, visa rules, currency
-conversion, price tracking over time, reading airline miles balances, a working lodging search.
+conversion, price tracking over time, reading airline miles balances.

@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@openbnb/mcp-server-airbnb": "0.4.0",
     "tavily-mcp": "0.2.22",
     "wanderlog-mcp": "0.3.1"
   }

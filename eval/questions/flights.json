@@ -1,5 +1,10 @@
 {
   "_readme": "Fixed questions for the flights comparison. Generic routes and relative dates only: no personal data. `depart_in_days` and `return_in_days` are days from the day the script runs.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "price the source returned (median over the runs), with the stops of that itinerary",
+    "for one-way questions."
+  ],
   "notes": "All sources were asked for one adult, economy, prices in USD, cheapest first. Skiplagged was asked without hidden-city fares, because those are not a ticket to the destination asked for. Self-transfer itineraries (separate tickets) are allowed on Kiwi and Skiplagged, which is their default. Baggage differs by source and fare and is not normalised here: check it before comparing two specific flights. Latency is the time one search took as a session would feel it, including any wait a server asked for when it limited the rate; Skiplagged does that after a couple of searches in a row.",
   "questions": [
     {

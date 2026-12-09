@@ -1,0 +1,9 @@
+{
+  "_readme": "The homes category asks the lodging questions of the sources that list homes, not hotel rooms. They are measured apart because they are different inventory: a home source is not ranked against a hotel source.",
+  "questions_from": "lodging",
+  "intro": [
+    "No price is recorded for a source that prices in a currency it picks from where the",
+    "connection comes from: such a price cannot be compared and is not published."
+  ],
+  "notes": "Airbnb was asked for the adults of the question and the dates, by place name, with robots.txt ignored and one run per question (five searches in all), as the project's rule for such sources asks. It has no currency setting: it prices the whole stay in a currency chosen from the connection's location, so the report keeps only how many priced listings came back. With one source in the category the ranking decides nothing; the source is kept if it answers at least four of the five questions."
+}

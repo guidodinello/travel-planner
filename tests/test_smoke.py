@@ -8,9 +8,9 @@ import json
 from datetime import date
 
 import pytest
-from mcpclient import expand_env, lookup
+from mcpclient import MissingSecret, SignInRequired, expand_env, lookup
 
-from smoke import SmokeFailure, check_rule, expand_dates, summarise
+from smoke import Outcome, SmokeFailure, Status, check_rule, expand_dates, judge, summarise, summary
 
 FLIGHTS = json.dumps({"success": True, "flights": [{"price": 664.0, "currency": "USD"}]})
 
@@ -114,3 +114,57 @@ def test_summarise_shows_the_fields_the_case_asks_for():
 def test_summarise_falls_back_to_the_output_size_when_nothing_can_be_shown():
     assert summarise({"show": ["missing.field"]}, FLIGHTS) == f"{len(FLIGHTS)} characters returned"
     assert summarise({}, "plain text") == "10 characters returned"
+
+
+def raising(failure: Exception):
+    def run() -> str:
+        raise failure
+
+    return run
+
+
+def test_a_case_that_runs_clean_passes_with_its_detail():
+    assert judge({"tool": "search"}, lambda: "resultsCount=3") == (Status.PASS, "resultsCount=3")
+
+
+def test_a_missing_secret_is_a_skip_that_names_the_variable():
+    status, detail = judge({"tool": "search"}, raising(MissingSecret("not set: TAVILY_API_KEY")))
+
+    assert status is Status.SKIP
+    assert "TAVILY_API_KEY" in detail
+
+
+def test_a_401_is_a_skip_only_for_a_case_that_declares_the_sign_in():
+    wanted = SignInRequired("HTTP 401 from https://example.test/mcp")
+
+    assert judge({"sign_in": "oauth"}, raising(wanted))[0] is Status.SKIP
+    assert judge({"tool": "search"}, raising(wanted))[0] is Status.FAIL
+
+
+def test_a_declared_sign_in_that_is_no_longer_asked_for_fails():
+    status, detail = judge({"sign_in": "oauth"}, lambda: "answered")
+
+    assert status is Status.FAIL
+    assert "without one" in detail
+
+
+def test_a_declared_sign_in_does_not_excuse_another_failure():
+    status, _ = judge({"sign_in": "oauth"}, raising(SmokeFailure("HTTP 500 from the server")))
+
+    assert status is Status.FAIL
+
+
+def test_an_unknown_sign_in_kind_is_rejected():
+    with pytest.raises(ValueError, match="password"):
+        judge({"sign_in": "password"}, lambda: "answered")
+
+
+def test_the_summary_counts_skips_apart_and_names_the_failures():
+    outcomes = [
+        Outcome("kiwi", Status.PASS, "", 1.0),
+        Outcome("tavily", Status.SKIP, "", 0.0),
+        Outcome("fli", Status.FAIL, "", 2.0),
+    ]
+
+    assert summary(outcomes) == "1 passed, 1 skipped, 1 failed: fli"
+    assert summary(outcomes[:2]) == "1 passed, 1 skipped, 0 failed"

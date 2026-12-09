@@ -9,7 +9,12 @@ Each server is started exactly as .mcp.json configures it (same command, argumen
 holds for it. The call passes when it is not an error and every `expect` rule holds.
 A configured server with no case fails: a source cannot be wired in without a check.
 
-Exit status is 0 only when every checked server passes. Standard library only.
+A server is skipped, not failed, in two situations only: its configuration names an
+environment variable that has no value, or its case declares `"sign_in": "oauth"` and the
+server answers 401. A skip means "not checked", so it never hides a broken source: a server
+that declares a sign-in and answers anything else fails.
+
+Exit status is 0 when no checked server fails. Standard library only.
 """
 
 import argparse
@@ -17,13 +22,18 @@ import json
 import re
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from enum import StrEnum
+from functools import partial
 from typing import Any
 
 from mcpclient import (
     MCP_CONFIG,
     ROOT,
+    MissingSecret,
+    SignInRequired,
     call_tool_result,
     handshake,
     lookup,
@@ -37,10 +47,22 @@ CASES_FILE = ROOT / "smoke" / "cases.json"
 DATE_TOKEN = re.compile(r"\{today\+(\d+)\|([^}]+)\}")
 
 
+class Status(StrEnum):
+    PASS = "PASS"
+    SKIP = "SKIP"
+    FAIL = "FAIL"
+
+
+class SignIn(StrEnum):
+    """What a case may declare under `sign_in`: a sign-in this script cannot do."""
+
+    OAUTH = "oauth"
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome:
     server: str
-    passed: bool
+    status: Status
     detail: str
     seconds: float
 
@@ -114,18 +136,54 @@ def run_case(config: dict[str, Any], case: dict[str, Any]) -> str:
         session.close()
 
 
+def answers_without_sign_in(config: dict[str, Any]) -> str:
+    """For a case that declares a sign-in: only knock. Raises SignInRequired when it holds."""
+    session = open_session(config)
+    try:
+        handshake(session)
+        return "answered"
+    finally:
+        session.close()
+
+
+def judge(case: dict[str, Any], run: Callable[[], str]) -> tuple[Status, str]:
+    """Run one case and decide its status. `run` returns the detail of a pass or raises."""
+    declares_sign_in = "sign_in" in case and SignIn(case["sign_in"]) is SignIn.OAUTH
+    try:
+        detail = run()
+    except MissingSecret as skipped:
+        return Status.SKIP, str(skipped)
+    except SignInRequired as wanted:
+        if declares_sign_in:
+            return Status.SKIP, "needs an OAuth sign-in; the endpoint answered 401 as expected"
+        return Status.FAIL, str(wanted)
+    except SmokeFailure as failure:
+        return Status.FAIL, str(failure)
+    if declares_sign_in:
+        return Status.FAIL, "the case declares a sign-in but the server answered without one"
+    return Status.PASS, detail
+
+
 def check_server(name: str, servers: dict[str, Any], cases: dict[str, Any]) -> Outcome:
     started = time.monotonic()
-    try:
-        if name not in servers:
-            raise SmokeFailure("has a smoke case but is not configured in .mcp.json")
-        if name not in cases:
-            raise SmokeFailure("configured in .mcp.json but has no case in smoke/cases.json")
-        detail = run_case(servers[name], cases[name])
-        passed = True
-    except SmokeFailure as failure:
-        detail, passed = str(failure), False
-    return Outcome(name, passed, detail, time.monotonic() - started)
+    if name not in servers:
+        status, detail = Status.FAIL, "has a smoke case but is not configured in .mcp.json"
+    elif name not in cases:
+        status, detail = Status.FAIL, "configured in .mcp.json but has no case in smoke/cases.json"
+    else:
+        case = cases[name]
+        run = answers_without_sign_in if "sign_in" in case else partial(run_case, case=case)
+        status, detail = judge(case, partial(run, servers[name]))
+    return Outcome(name, status, detail, time.monotonic() - started)
+
+
+def summary(outcomes: list[Outcome]) -> str:
+    counts = {status: [o.server for o in outcomes if o.status is status] for status in Status}
+    text = (
+        f"{len(counts[Status.PASS])} passed, {len(counts[Status.SKIP])} skipped, "
+        f"{len(counts[Status.FAIL])} failed"
+    )
+    return text + (f": {', '.join(counts[Status.FAIL])}" if counts[Status.FAIL] else "")
 
 
 def main() -> int:
@@ -151,14 +209,12 @@ def main() -> int:
     width = max(len(outcome.server) for outcome in outcomes)
     print(f"\nSmoke check, {date.today().isoformat()}\n")
     for outcome in outcomes:
-        status = "PASS" if outcome.passed else "FAIL"
-        print(f"{outcome.server:<{width}}  {status}  {outcome.seconds:5.1f} s  {outcome.detail}")
-    failed = [outcome.server for outcome in outcomes if not outcome.passed]
-    print(
-        f"\n{len(outcomes) - len(failed)} passed, {len(failed)} failed"
-        + (f": {', '.join(failed)}" if failed else "")
-    )
-    return 1 if failed else 0
+        print(
+            f"{outcome.server:<{width}}  {outcome.status}  "
+            f"{outcome.seconds:5.1f} s  {outcome.detail}"
+        )
+    print(f"\n{summary(outcomes)}")
+    return 1 if any(outcome.status is Status.FAIL for outcome in outcomes) else 0
 
 
 if __name__ == "__main__":

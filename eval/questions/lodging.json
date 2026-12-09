@@ -1,0 +1,65 @@
+{
+  "_readme": "Fixed questions for the lodging comparison, also asked of the homes category. Public places and relative dates only: no personal data. `checkin_in_days` and `checkout_in_days` are days from the day the script runs. The coordinates are the public centre of each place.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "price per night the source returned (median over the runs)."
+  ],
+  "notes": "Every source was asked for the same stay: the adults of the question in one room, prices in USD, for a traveller browsing from the United States (a fixed generic market, not the owner's). Prices are per night for the whole room; a source that prices the whole stay is divided by the nights. Taxes and fees are not normalised: sources differ on whether a city tax is in the price, so check before comparing two specific offers. The lowest price is the cheapest thing a source returned, which can be a bed in a shared room on one source and a private room on another. Trivago takes coordinates and has no price sort, so it is read at the cheapest offer among the results it chose to return; Skiplagged and MAQAMI were asked cheapest first. Trivago and MAQAMI were asked around the city centre coordinates, MAQAMI within 5 km; Skiplagged takes a city name. Latency includes any wait a server asked for when it limited the rate.",
+  "questions": [
+    {
+      "id": "big-city",
+      "label": "Lisbon, 2 adults, 3 nights, in 60 days",
+      "city": "Lisbon",
+      "location": "Lisbon, Portugal",
+      "latitude": 38.7223,
+      "longitude": -9.1393,
+      "checkin_in_days": 60,
+      "checkout_in_days": 63,
+      "adults": 2
+    },
+    {
+      "id": "far-ahead-long-stay",
+      "label": "Tokyo, 2 adults, 5 nights, in 120 days",
+      "city": "Tokyo",
+      "location": "Tokyo, Japan",
+      "latitude": 35.6812,
+      "longitude": 139.7671,
+      "checkin_in_days": 120,
+      "checkout_in_days": 125,
+      "adults": 2
+    },
+    {
+      "id": "short-notice-solo",
+      "label": "Buenos Aires, 1 adult, 2 nights, in 14 days",
+      "city": "Buenos Aires",
+      "location": "Buenos Aires, Argentina",
+      "latitude": -34.6037,
+      "longitude": -58.3816,
+      "checkin_in_days": 14,
+      "checkout_in_days": 16,
+      "adults": 1
+    },
+    {
+      "id": "village",
+      "label": "Hallstatt, 2 adults, 2 nights, in 45 days (a village)",
+      "city": "Hallstatt",
+      "location": "Hallstatt, Austria",
+      "latitude": 47.5622,
+      "longitude": 13.6493,
+      "checkin_in_days": 45,
+      "checkout_in_days": 47,
+      "adults": 2
+    },
+    {
+      "id": "hard-remote-group-far-future",
+      "label": "Ushuaia, 4 adults in one room, 7 nights, in 300 days (hard: remote, far ahead, a group)",
+      "city": "Ushuaia",
+      "location": "Ushuaia, Argentina",
+      "latitude": -54.8019,
+      "longitude": -68.303,
+      "checkin_in_days": 300,
+      "checkout_in_days": 307,
+      "adults": 4
+    }
+  ]
+}

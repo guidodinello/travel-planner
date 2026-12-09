@@ -3,10 +3,26 @@
 No test calls a server. The comparison itself runs on the owner's machine only
 (`./run scripts/evaluate.py <category>`)."""
 
+import json
 from datetime import date
 
 import pytest
-from evaluate import Cell, Measurement, cheapest_shares, combine, extract, fill, standings
+from evaluate import (
+    DOCS_DIR,
+    RESULTS_DIR,
+    Cell,
+    Measurement,
+    cheapest_shares,
+    combine,
+    extract,
+    fill,
+    load,
+    money,
+    render,
+    standings,
+    stay_nights,
+    tabulate,
+)
 from mcpclient import McpFailure, result_document, retry_after_seconds
 
 TODAY = date(2027, 1, 10)
@@ -231,3 +247,124 @@ def test_result_document_falls_back_to_json_text():
 def test_result_document_rejects_plain_text():
     with pytest.raises(McpFailure, match="not JSON"):
         result_document({"content": [{"type": "text", "text": "Sorry, try later"}]})
+
+
+HOTELS = {
+    "results": "hotels",
+    "offers": "deals",
+    "price": "per_night",
+    "price_is_text": True,
+    "item_currency": "currency",
+}
+
+
+def test_extract_reads_a_result_at_its_cheapest_offer_and_takes_the_currency_from_it():
+    document = {
+        "hotels": [
+            {"deals": [{"per_night": "$120", "currency": "USD"}, {"per_night": "$95"}]},
+            {"deals": [{"per_night": "$1,240.50", "currency": "USD"}]},
+            {"deals": []},
+        ]
+    }
+
+    values = extract(HOTELS, document)
+
+    assert (values["count"], values["lowest"], values["median"]) == (2, 95.0, 667.75)
+    assert values["currency"] is None  # the cheapest offer names none, and nothing else does
+
+
+def test_extract_reads_text_prices_only_for_a_source_that_declares_them():
+    document = {"hotels": [{"price": "$80"}]}
+
+    assert extract({"results": "hotels", "price": "price"}, document)["count"] == 0
+    declared = {"results": "hotels", "price": "price", "price_is_text": True}
+    assert extract(declared, document)["lowest"] == 80.0
+
+
+def test_extract_ignores_text_without_a_number():
+    spec = {"results": "hotels", "price": "price", "price_is_text": True}
+
+    assert extract(spec, {"hotels": [{"price": "sold out"}]})["count"] == 0
+
+
+def test_a_price_for_the_whole_stay_is_compared_per_night():
+    spec = {"results": "hotels", "price": "total", "price_covers": "stay"}
+
+    assert extract(spec, {"hotels": [{"total": 300}]}, nights=3)["lowest"] == 100.0
+
+
+def test_a_price_per_night_is_left_as_it_is():
+    spec = {"results": "hotels", "price": "rate", "price_covers": "night"}
+
+    assert extract(spec, {"hotels": [{"rate": 90}]}, nights=3)["lowest"] == 90.0
+
+
+def test_a_whole_stay_price_without_nights_is_a_failure_not_a_guess():
+    spec = {"results": "hotels", "price": "total", "price_covers": "stay"}
+
+    with pytest.raises(McpFailure, match="no nights"):
+        extract(spec, {"hotels": [{"total": 300}]})
+
+
+def test_an_unknown_price_covers_value_is_rejected():
+    spec = {"results": "hotels", "price": "total", "price_covers": "week"}
+
+    with pytest.raises(ValueError, match="week"):
+        extract(spec, {"hotels": [{"total": 300}]}, nights=3)
+
+
+def test_stay_nights_is_the_gap_between_check_in_and_check_out():
+    assert stay_nights({"checkin_in_days": 60, "checkout_in_days": 63}) == 3
+    assert stay_nights(ONE_WAY) is None
+
+
+def test_the_flights_report_still_renders_exactly_as_published():
+    """The flight wording moved from the script to the questions file: same report."""
+    questions, sources, notes, intro = load("flights")
+    raw = json.loads((RESULTS_DIR / "flights-2026-12-09.json").read_text())
+    measurements = [Measurement(**m) for m in raw["measurements"]]
+    table = tabulate(measurements, questions, list(sources))
+    vendor_hosted = {name: bool(spec.get("vendor_hosted")) for name, spec in sources.items()}
+
+    report = render(
+        "flights",
+        questions,
+        table,
+        standings(table, vendor_hosted),
+        raw["runs"],
+        date.fromisoformat(raw["date"]),
+        intro,
+    )
+
+    assert report + f"\n## Notes\n\n{notes}\n" == (DOCS_DIR / "flights.md").read_text()
+
+
+def test_a_private_price_counts_the_priced_results_and_records_no_amount():
+    spec = {"results": "homes", "price": "label", "price_is_text": True, "price_private": True}
+    document = {"homes": [{"label": "21,833 for 5 nights"}, {"label": "no price"}, {"label": "9"}]}
+
+    values = extract(spec, document)
+
+    assert values["count"] == 2
+    assert (values["lowest"], values["median"], values["currency"]) == (None, None, None)
+
+
+def test_a_cell_with_results_and_no_recorded_price_says_so():
+    assert money(cell(count=18), show_stops=False) == "price not recorded"
+    assert money(cell(count=0), show_stops=False) == "no result"
+
+
+def test_homes_asks_the_lodging_questions_with_its_own_sources_and_wording():
+    lodging_questions, lodging_sources, _, lodging_intro = load("lodging")
+    questions, sources, _, intro = load("homes")
+
+    assert questions == lodging_questions
+    assert set(sources).isdisjoint(lodging_sources)
+    assert intro != lodging_intro
+
+
+def test_every_lodging_question_is_a_stay_of_at_least_one_night():
+    questions, _, _, _ = load("lodging")
+
+    assert len(questions) == 5
+    assert all((stay_nights(question) or 0) >= 1 for question in questions)

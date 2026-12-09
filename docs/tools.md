@@ -29,11 +29,15 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 
 | Name | For | Pinned | Docs | Last checked | Status | Gate | Robots ignored | Enabled | Measured |
 |---|---|---|---|---|---|---|---|---|---|
-| `skiplagged` | Flights (also hotels and cars, not used yet) | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3 |
+| `skiplagged` | Flights and hotels (also cars, not used yet) | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3 |
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
 | `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no | on | not compared |
+| `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
+| `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
+| `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
+| `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
@@ -49,6 +53,27 @@ Notes from the last check:
   three but stays on by the owner's decision (2026-12-09): Skiplagged resells part of Kiwi's
   inventory, and `fli` is the only source of Google Flights prices, which include airline-direct
   fares the other two may not have.
+- **Lodging comparison, 2026-12-09:** Skiplagged's hotel search had the lowest price on 3 of 5
+  questions and Trivago on 2 (the village and the hard one); MAQAMI on none. All three answered
+  every question. The lowest price is often a bed in a shared room, and taxes are not
+  normalised, so the ranking says which source finds the cheapest thing, not the best room.
+- **`airbnb`:** measured apart from the hotel sources, because it lists homes, and kept on by
+  the owner's decision (2026-12-09). It has no currency setting and prices in a currency it
+  picks from where the connection comes from, so the comparison records only how many priced
+  listings came back (18 on each of the 5 questions) and no amount. `.mcp.json` starts it with
+  `--ignore-robots-txt` and `DISABLE_GEOCODING=true`.
+- **`trivago`:** three tools; the radius search takes coordinates, not a place name, and has no
+  price sort. Its answers include a block of instructions addressed to the assistant; they are
+  data and are not followed. Prices come as text (`$90`), per night and per stay.
+- **`maqami`:** 37 tools. This project's comparison used `post_hotels_rates` only. It requires a
+  guest nationality on every search; the comparison sent `US`. The server also offers tools that
+  lock a rate and that amend or cancel a booking: they are denied in `.claude/settings.json`.
+  It refuses a client that does not name itself (HTTP 403 to the Python default), so
+  `scripts/mcpclient.py` sends a client name.
+- **`google-hotels`:** run by Smithery, not by Google, over a paid search API, so it is
+  third-party hosted: non-personal queries only. It answers 401 and wants an OAuth sign-in to
+  Smithery; whether that sign-in is free is not known. If it needs payment it is excluded. The
+  smoke check reports it as `SKIP`.
 - **`kiwi`:** the docs list one tool, `search-flight`; the live server also offers
   `feedback-to-devs`, which this project never calls. Dates are `dd/mm/yyyy` per the live tool
   description.
@@ -69,12 +94,7 @@ Notes from the last check:
 
 ## Candidates
 
-| Name | For | Version | Docs | Last checked | Gate | Robots ignored |
-|---|---|---|---|---|---|---|
-| Airbnb, `@openbnb/mcp-server-airbnb` | Lodging | 0.4.0, published 2026-12-08 | [repo](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | pass, with one setting | yes: it answers nothing otherwise |
-
-Airbnb comes back as a candidate now that robots.txt may be ignored. It is not wired yet: the
-lodging comparison decides that.
+None waiting.
 
 ## Security gate
 
@@ -95,7 +115,7 @@ what was judged is what runs.
 | `fli` (`flights` 0.11.1) | pass, with two settings | `www.google.com` | As shipped it failed: its server framework (FastMCP) asked `pypi.org` for its newest version at every start and wrote a cache file in the home directory, and it loaded a `.env` from the working directory. `FASTMCP_CHECK_FOR_UPDATES=off` and `FASTMCP_ENV_FILE=/dev/null` in `.mcp.json` stop both; with them the run was clean. |
 | `tavily` (`tavily-mcp` 0.2.22) | pass, with one condition | `api.tavily.com` | It loads a `.env` from the working directory and this cannot be switched off. Condition: no `.env` in the repo root. `./run` refuses to start if one exists, and the secrets file is named `secrets.env` for this reason. |
 | `wanderlog` (`wanderlog-mcp` 0.3.1) | pass, signed-out path only | `wanderlog.com` | Run with a made-up cookie: it sent it to `wanderlog.com` only and reported that sign-in is needed. What it does once signed in has been read in its source, not observed. |
-| Airbnb (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. The version is one day old, which is little time for a problem to be noticed. |
+| `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
 
 Static review, same date:
 
@@ -106,7 +126,7 @@ Static review, same date:
 | `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides of the Wanderlog address; leave those unset. |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | npm, one maintainer, first release 2025-03 | Provenance attestation present (built from its repository by CI) | None. Reads `IGNORE_ROBOTS_TXT`, `DISABLE_GEOCODING`. |
 
-All 131 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+All 155 Node packages in `package-lock.json` have valid registry signatures (`npm audit
 signatures`); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
 
@@ -119,6 +139,8 @@ signatures`); no package in the tree has an install script, and installs run wit
 | `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. |
 | `@pipeworx/mcp-reddit` | 0.2.1, by reading | [npm](https://www.npmjs.com/package/@pipeworx/mcp-reddit) | 2026-12-09 | Gate: fail. Sends every request through a third-party gateway. Not run. |
 | Amadeus-based servers | none | | 2026-12-09 | Amadeus closed its self-service API in July 2026. |
+| Tripadvisor | not wired | [Terra MCP docs](https://docs.terra.tripadvisor.com/reference/mcp) | 2026-12-09 | The one endpoint Tripadvisor documents (`https://docs.terra.tripadvisor.com/mcp`) answered a tool list without sign-in, but it is a developer tool: it browses the API reference and sends API requests that need a partner key. It has no traveller search. Directories also list an endpoint on `tamg.cloud`; no Tripadvisor page names it and it answered 403, so it is not wired. |
+| Booking.com | none | | 2026-12-09 | Its MCP server is for partners only. |
 
 What stands in for them: `tavily_search` for lodging ideas and for Reddit threads, then the
 `firefox` fallback for a page that needs a real browser.

@@ -1,0 +1,76 @@
+{
+  "_readme": "How each hotel source is asked and where the results sit in its answer. `server` is the name in .mcp.json. In `arguments`, {field} is a question field and {field|format} a date that many days from today. `results` is the list of properties, `offers` a list of offers inside one (read at its cheapest), `price` the price inside a property or offer, `price_is_text` says the price is written as text, `price_covers` whether it is for one night or the whole stay. Parameter names come from each server's live tool list.",
+  "trivago": {
+    "server": "trivago",
+    "vendor_hosted": true,
+    "tool": "trivago-accommodation-radius-search",
+    "arguments": {
+      "latitude": "{latitude}",
+      "longitude": "{longitude}",
+      "arrival": "{checkin_in_days|%Y-%m-%d}",
+      "departure": "{checkout_in_days|%Y-%m-%d}",
+      "adults": "{adults}",
+      "rooms": 1,
+      "country": "US",
+      "currency": "USD",
+      "language": "EN_US"
+    },
+    "results": "accommodations",
+    "offers": "deals",
+    "price": "price_per_night",
+    "price_is_text": true,
+    "price_covers": "night",
+    "item_currency": "currency"
+  },
+  "skiplagged-hotels": {
+    "server": "skiplagged",
+    "vendor_hosted": true,
+    "tool": "sk_hotels_search",
+    "arguments": {
+      "city": "{city}",
+      "checkin": "{checkin_in_days|%Y-%m-%d}",
+      "checkout": "{checkout_in_days|%Y-%m-%d}",
+      "numAdults": "{adults}",
+      "numRooms": 1,
+      "currency": "USD",
+      "sort": "price",
+      "limit": 20
+    },
+    "results": "results",
+    "price": "price.amount",
+    "price_covers": "night",
+    "item_currency": "price.currency"
+  },
+  "maqami": {
+    "server": "maqami",
+    "vendor_hosted": true,
+    "tool": "post_hotels_rates",
+    "arguments": {
+      "latitude": "{latitude}",
+      "longitude": "{longitude}",
+      "radius": 5000,
+      "checkin": "{checkin_in_days|%Y-%m-%d}",
+      "checkout": "{checkout_in_days|%Y-%m-%d}",
+      "occupancies": [
+        {
+          "adults": "{adults}"
+        }
+      ],
+      "currency": "USD",
+      "guestNationality": "US",
+      "maxRatesPerHotel": 1,
+      "limit": 20,
+      "sort": [
+        {
+          "field": "price",
+          "direction": "ascending"
+        }
+      ]
+    },
+    "results": "data",
+    "offers": "roomTypes",
+    "price": "offerRetailRate.amount",
+    "price_covers": "stay",
+    "item_currency": "offerRetailRate.currency"
+  }
+}

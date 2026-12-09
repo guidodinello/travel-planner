@@ -1,0 +1,67 @@
+{
+  "category": "homes",
+  "date": "2026-12-09",
+  "runs": 1,
+  "measurements": [
+    {
+      "source": "airbnb",
+      "question": "big-city",
+      "run": 1,
+      "seconds": 1.1555735080000886,
+      "failure": null,
+      "count": 18,
+      "lowest": null,
+      "median": null,
+      "currency": null,
+      "lowest_stops": null
+    },
+    {
+      "source": "airbnb",
+      "question": "far-ahead-long-stay",
+      "run": 1,
+      "seconds": 1.193562585998734,
+      "failure": null,
+      "count": 18,
+      "lowest": null,
+      "median": null,
+      "currency": null,
+      "lowest_stops": null
+    },
+    {
+      "source": "airbnb",
+      "question": "short-notice-solo",
+      "run": 1,
+      "seconds": 1.1259924170008162,
+      "failure": null,
+      "count": 18,
+      "lowest": null,
+      "median": null,
+      "currency": null,
+      "lowest_stops": null
+    },
+    {
+      "source": "airbnb",
+      "question": "village",
+      "run": 1,
+      "seconds": 1.1221488120008871,
+      "failure": null,
+      "count": 18,
+      "lowest": null,
+      "median": null,
+      "currency": null,
+      "lowest_stops": null
+    },
+    {
+      "source": "airbnb",
+      "question": "hard-remote-group-far-future",
+      "run": 1,
+      "seconds": 0.8352926040006423,
+      "failure": null,
+      "count": 18,
+      "lowest": null,
+      "median": null,
+      "currency": null,
+      "lowest_stops": null
+    }
+  ]
+}
