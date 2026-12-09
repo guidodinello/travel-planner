@@ -19,6 +19,14 @@ fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Two of the servers load a file named .env from the directory they start in (the security
+# gate saw it: docs/tools.md). A .env here would hand its contents to them.
+if [ -e "$root/.env" ]; then
+  echo "run: refusing to start: $root/.env exists. Servers here read a file with that name." >&2
+  echo "run: move its values to secrets.env and delete it." >&2
+  exit 1
+fi
+
 if [ -f "$root/secrets.op.env" ] && command -v op >/dev/null 2>&1; then
   exec op run --env-file="$root/secrets.op.env" -- "$@"
 fi

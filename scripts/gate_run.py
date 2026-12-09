@@ -1,0 +1,138 @@
+#!/usr/bin/env -S uv run --frozen python
+"""First run of an MCP server inside the sandbox, for the security gate.
+
+    scripts/gate_run.py --dir STAGED_DIR --allow-host api.example.com \\
+        --tool search --args '{"query": "x"}' -- node node_modules/pkg/index.js
+
+Starts the server twice with scripts/sandbox.sh, both times under strace:
+
+1. with no network: `initialize` and `tools/list` only, to see what it tries at start-up;
+2. with the network: the same, then one real tool call.
+
+Then prints what scripts/gate_trace.py makes of each recording. Exits 1 if either run did
+something outside the allow lists, or if the server did not answer.
+
+The command is run with /work as its directory, which is STAGED_DIR. Recordings are written
+next to STAGED_DIR, in STAGED_DIR.gate/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import gate_trace
+
+from smoke import SmokeFailure, StdioSession, request
+
+SANDBOX = Path(__file__).resolve().parent / "sandbox.sh"
+START_TIMEOUT_S = 60
+CALL_TIMEOUT_S = 120
+
+
+def converse(command: list[str], tool: str | None, arguments: dict) -> str:
+    """Speak MCP to the server. Returns a one-line account of what it answered."""
+    # The wrapper needs PATH and HOME to find the toolchains; the sandbox passes neither on.
+    outer_env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+    session = StdioSession(command, outer_env)
+    try:
+        session.call(
+            request(
+                1,
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "travel-planner-gate", "version": "0"},
+                },
+            ),
+            START_TIMEOUT_S,
+        )
+        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        listed = session.call(request(2, "tools/list"), START_TIMEOUT_S)
+        names = [entry["name"] for entry in listed.get("result", {}).get("tools", [])]
+        account = f"{len(names)} tools"
+        if tool:
+            reply = session.call(
+                request(3, "tools/call", {"name": tool, "arguments": arguments}), CALL_TIMEOUT_S
+            )
+            result = reply.get("result", {})
+            text = " ".join(
+                part.get("text", "") for part in result.get("content", []) if isinstance(part, dict)
+            )
+            state = "error" if result.get("isError") or "error" in reply else "ok"
+            account += f"; {tool}: {state}, {len(text)} characters: {text[:160]!r}"
+        return account
+    finally:
+        session.close()
+
+
+def judge(trace: Path, allow_hosts: list[str], allow_paths: list[str]) -> bool:
+    """Print the report for one recording. True if nothing unexplained was seen."""
+    calls = gate_trace.after_sandbox_start(
+        gate_trace.parse_calls(trace.read_text(errors="replace").splitlines())
+    )
+    if not calls:
+        print("The recording has no program start in it: the command never ran.")
+        return False
+    report = gate_trace.build_report(calls)
+    problems = gate_trace.findings(report, allow_hosts, allow_paths)
+    print(gate_trace.render(report, problems))
+    return not problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="First sandboxed run of an MCP server.")
+    parser.add_argument("--dir", type=Path, required=True, help="the staged directory")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="PATTERN")
+    parser.add_argument("--allow-path", action="append", default=[], metavar="PATH")
+    parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument("--tool", help="the tool to call in the run with the network")
+    parser.add_argument("--args", default="{}", help="its arguments, as JSON")
+    parser.add_argument("command", nargs="+", help="the server command, after --")
+    options = parser.parse_args()
+
+    staged = options.dir.resolve()
+    out = staged.with_name(staged.name + ".gate")
+    out.mkdir(exist_ok=True)
+    arguments = json.loads(options.args)
+    env_flags = [flag for pair in options.env for flag in ("--env", pair)]
+
+    passed = True
+    for label, net_flags, tool in (
+        ("no network", ["--no-net"], None),
+        ("with network", [], options.tool),
+    ):
+        trace = out / f"{label.replace(' ', '-')}.trace"
+        command = [
+            str(SANDBOX),
+            *net_flags,
+            *env_flags,
+            "--trace",
+            str(trace),
+            "--dir",
+            str(staged),
+            "--",
+            *options.command,
+        ]
+        print(f"=== Run: {label}")
+        try:
+            print("Server answered: " + converse(command, tool, arguments))
+        except SmokeFailure as failure:
+            print(f"Server did not answer: {failure}")
+            passed = False
+        if trace.exists():
+            passed = judge(trace, options.allow_host, options.allow_path) and passed
+        else:
+            print("No recording was written.")
+            passed = False
+        print()
+    print("GATE RUN: " + ("PASS" if passed else "FAIL"))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

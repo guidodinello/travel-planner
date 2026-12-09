@@ -12,7 +12,11 @@
         "--project",
         "${CLAUDE_PROJECT_DIR:-.}",
         "fli-mcp"
-      ]
+      ],
+      "env": {
+        "FASTMCP_CHECK_FOR_UPDATES": "off",
+        "FASTMCP_ENV_FILE": "/dev/null"
+      }
     },
     "wanderlog": {
       "command": "node",
