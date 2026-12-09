@@ -1,0 +1,13 @@
+{
+  "name": "travel-planner",
+  "private": true,
+  "description": "MCP servers for the travel-planner Claude Code project. Install with: npm ci --ignore-scripts",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@openbnb/mcp-server-airbnb": "0.4.0",
+    "tavily-mcp": "0.2.22",
+    "wanderlog-mcp": "0.3.1"
+  }
+}
