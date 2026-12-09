@@ -1,0 +1,36 @@
+{
+  "mcpServers": {
+    "kiwi": {
+      "type": "http",
+      "url": "https://mcp.kiwi.com"
+    },
+    "fli": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "fli-mcp"
+      ]
+    },
+    "wanderlog": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/wanderlog-mcp/dist/index.js"
+      ],
+      "env": {
+        "WANDERLOG_COOKIE": "${WANDERLOG_COOKIE}"
+      }
+    },
+    "tavily": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/tavily-mcp/build/index.js"
+      ],
+      "env": {
+        "TAVILY_API_KEY": "${TAVILY_API_KEY}"
+      }
+    }
+  }
+}

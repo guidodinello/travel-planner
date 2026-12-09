@@ -1,0 +1,137 @@
+# travel-planner
+
+A Claude Code project for planning trips by talking to Claude in the terminal. Claude searches
+flights, researches destinations and keeps each trip in a markdown file. There is no app: the
+product is this repo's MCP configuration, its instructions for Claude and the trip files.
+
+It searches, plans and manages. It never books or pays.
+
+- How Claude works here: [CLAUDE.md](CLAUDE.md)
+- Every data source, its pinned version, docs and status: [docs/tools.md](docs/tools.md)
+- Why the project exists and its constraints: [docs/BRIEF.md](docs/BRIEF.md)
+
+## This repo is public; your trips are not
+
+Trip files hold personal data (dates, companions, budgets). `.gitignore` ignores everything
+under `trips/` except `trips/_template.md`, so trip files stay on your machine and are never
+pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#secrets)).
+
+## Sources
+
+Flights come from two servers (`kiwi`, `fli`), research from `tavily`, the itinerary view from
+`wanderlog`, and a `firefox` browser is the fallback for pages no server covers. Only Kiwi is
+run by its vendor; the others can break when a site changes, and each one can be removed
+without touching the rest.
+
+The [source registry](docs/tools.md) is the one place that says which version is pinned, where
+its docs are, when it was last checked and whether it works. It also lists what was tried and
+dropped (Airbnb search, Reddit without an API key) and why.
+
+**Not yet verified:** `tavily` and `wanderlog` have not run with real credentials, and the
+`new-trip` skill has not run end to end. The registry has the details. If the first real run
+shows a mistake, fix it there and in the configuration.
+
+## Setup
+
+Requirements: Node 22 or newer, [uv](https://docs.astral.sh/uv/), Claude Code.
+
+```bash
+npm ci --ignore-scripts     # the Node servers, from package-lock.json
+uv sync --frozen            # fli and the dev tools, from uv.lock
+cp secrets.env.example secrets.env    # then fill it in, see "Secrets"
+./run scripts/smoke.py      # one real query per server
+./run claude                # start Claude Code with the secrets loaded
+```
+
+The first time, Claude Code asks you to approve the servers in `.mcp.json`. After that,
+`./run claude mcp list` shows each one's connection status.
+
+Servers are installed from lockfiles instead of `npx -y <package>`, so every dependency is
+pinned with a hash and no server downloads code when a session starts. If a Node tool hangs on
+a network that breaks IPv6, that is the first thing to check.
+
+## Secrets
+
+Two values, supplied by you. They are never committed and Claude is told never to read them.
+
+| Variable | What it is | Where to get it |
+|---|---|---|
+| `TAVILY_API_KEY` | Tavily API key | [app.tavily.com](https://app.tavily.com) |
+| `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
+
+`.mcp.json` only references the variables. `./run <command>` puts the values in the command's
+environment, from the first of these that exists:
+
+1. `secrets.op.env` with the 1Password CLI installed: one `op://` reference per line, resolved
+   by `op run`. Start from `secrets.op.env.example`.
+2. `secrets.env`: plain `KEY=VALUE` lines. Start from `secrets.env.example`.
+
+Do not name the file `.env`: `tavily-mcp` loads `.env` from the working directory and would
+receive the Wanderlog cookie too.
+
+A server whose variable is missing fails on its own; the others keep working. When Wanderlog
+logs you out, the cookie changes: copy the new one.
+
+## Smoke check
+
+```bash
+./run scripts/smoke.py            # every server in .mcp.json
+./run scripts/smoke.py kiwi fli   # only these
+```
+
+It starts each server exactly as `.mcp.json` configures it, sends the one call that
+`smoke/cases.json` holds for it, and checks the expected signal (for example: a Montevideo to
+Madrid search returns at least one itinerary with a price above zero). It exits non-zero if any
+server fails, and a configured server with no case counts as a failure.
+
+It calls the real services, so it runs on your machine only, never in CI. CI runs lint and the
+unit tests for the script's own logic (`uv run pytest`).
+
+## Firefox fallback
+
+For pages no server covers (a lodging search page, a forum thread), Claude can drive a real
+browser through Mozilla's Firefox MCP. It is added at local scope, in your own Claude config,
+because it carries a path on your machine; it is not in `.mcp.json`:
+
+```bash
+claude mcp add -s local firefox -- npx -y @mozilla/firefox-mcp@0.11.1 \
+  --profile-path <path to a new, dedicated Firefox profile> --tool-preset slim
+```
+
+- Give it a brand-new profile directory used for nothing else. Never your main profile: the
+  server controls everything that profile is signed in to.
+- Claude is told never to sign in, enter payment details or submit a booking form with it
+  (see `CLAUDE.md`).
+- Restart Claude Code after adding it.
+- The smoke check only covers the servers in `.mcp.json`, so `firefox` is outside it. Check it
+  with `claude mcp get firefox`.
+- Unlike the other servers, it is started with `npx`, so it is pinned by version only.
+
+## Adding, removing or updating a source
+
+Follow the `add-tool` skill ([.claude/skills/add-tool/SKILL.md](.claude/skills/add-tool/SKILL.md)),
+or ask Claude to "add a data source". In short: read the current docs and the published source,
+run one real query, pin it through a lockfile, then wire it in `.mcp.json`, `smoke/cases.json`,
+`CLAUDE.md` and the registry.
+
+**Updating a server is the same decision as adding it.** Dependabot opens pull requests for new
+versions; read what changed in the server before merging one. `npm audit` currently reports
+issues in the HTTP transport code of the MCP SDK these servers bundle; they run over stdio here,
+which does not use that code.
+
+## Development
+
+```bash
+uv run ruff format . && uv run ruff check .
+uv run pytest
+uv run pre-commit install    # once per clone
+```
+
+CI, Dependabot and the pre-commit configuration come from the
+[dev-standards](https://github.com/guidodinello/dev-standards) template
+(`.copier-answers.yml` records the template version).
+
+## Next candidates
+
+Not built yet: maps and travel times, ground transport, weather, visa rules, currency
+conversion, price tracking over time, reading airline miles balances, a working lodging search.

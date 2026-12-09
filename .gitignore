@@ -1,0 +1,15 @@
+# Secrets: values never go in git (see README, "Secrets")
+secrets.env
+secrets.op.env
+.env
+.env.*
+
+# Installed from the lockfiles
+node_modules/
+.venv/
+__pycache__/
+
+
+# Trip files are personal data and this repo is public: only the template is tracked.
+trips/*
+!trips/_template.md

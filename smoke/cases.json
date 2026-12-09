@@ -1,0 +1,66 @@
+{
+  "_readme": "One case per server in .mcp.json, keyed by server name. `expect` rules: {path, equals | greater_than | min_length} on the JSON the tool returns, or {text_matches: regex} on its text. `show` lists JSON fields printed on a pass. {today+N|format} becomes a date N days ahead.",
+  "kiwi": {
+    "tool": "search-flight",
+    "arguments": {
+      "flyFrom": "Montevideo",
+      "flyTo": "Madrid",
+      "departureDate": "{today+90|%d/%m/%Y}",
+      "adults": 1,
+      "currency": "USD"
+    },
+    "expect": [
+      {
+        "path": "resultsCount",
+        "greater_than": 0
+      },
+      {
+        "path": "itineraries.0.price",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "resultsCount",
+      "itineraries.0.priceFormatted"
+    ]
+  },
+  "fli": {
+    "tool": "search_flights",
+    "arguments": {
+      "origin": "MVD",
+      "destination": "MAD",
+      "departure_date": "{today+90|%Y-%m-%d}"
+    },
+    "expect": [
+      {
+        "path": "success",
+        "equals": true
+      },
+      {
+        "path": "flights.0.price",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "flights.0.price",
+      "flights.0.currency"
+    ]
+  },
+  "tavily": {
+    "tool": "tavily_search",
+    "arguments": {
+      "query": "Madrid weather in March",
+      "max_results": 3
+    },
+    "expect": [
+      {
+        "text_matches": "URL: https?://"
+      }
+    ]
+  },
+  "wanderlog": {
+    "tool": "wanderlog_list_trips",
+    "arguments": {},
+    "expect": []
+  }
+}

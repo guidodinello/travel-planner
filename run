@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run a command with this project's secrets in its environment.
+#
+#   ./run claude              start Claude Code with the MCP servers' secrets
+#   ./run scripts/smoke.py    run the smoke check with the same environment
+#
+# Source of the values, first match wins:
+#   1. secrets.op.env + the 1Password CLI: `op run` resolves the op:// references.
+#   2. secrets.env: plain KEY=VALUE lines (gitignored).
+#   3. Neither: the command runs anyway; servers that need a secret fail on their own.
+#
+# secrets.env is parsed, never sourced: a line can only set a variable, not run code.
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: ./run <command> [args...]" >&2
+  exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "$root/secrets.op.env" ] && command -v op >/dev/null 2>&1; then
+  exec op run --env-file="$root/secrets.op.env" -- "$@"
+fi
+
+if [ -f "$root/secrets.env" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      '' | '#'*) continue ;;
+    esac
+    key="${line%%=*}"
+    value="${line#*=}"
+    if [ "$key" = "$line" ] || ! [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+      echo "run: ignoring a malformed line in secrets.env (expected KEY=VALUE)" >&2
+      continue
+    fi
+    # Drop one pair of surrounding quotes, if present.
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    export "$key=$value"
+  done < "$root/secrets.env"
+else
+  echo "run: no secrets.env or secrets.op.env found; servers that need a secret will fail" >&2
+fi
+
+exec "$@"
