@@ -54,15 +54,28 @@ these servers change, and several are unofficial.
 - Never say or imply that something is booked, reserved, held or paid. Hand over the booking
   link and stop.
 - Never call `kiwi` `feedback-to-devs`. It posts text to a third party.
-- Never pass `ignoreRobotsText`, `--ignore-robots-txt` or any option that bypasses a site's
-  robots.txt, on any server.
+- Never bypass a login, a paywall or a bot challenge (a CAPTCHA, a "checking your browser"
+  page), on any server or in the browser. If a site answers with one, report it and stop.
 - Never read, print or copy `secrets.env`, `secrets.op.env`, or the values of `TAVILY_API_KEY`
   and `WANDERLOG_COOKIE`. If a server reports a missing or expired secret, tell the owner which
   variable and stop.
 - Never write passport, ID or other document numbers, card numbers or dates of birth anywhere in
   this repo. If the owner pastes one, do not copy it into a file.
 - Never add, upgrade or change an MCP server by hand. Use the `add-tool` skill: current docs,
-  published source, one real query, lockfile pin, smoke case, registry row.
+  published source, the security gate (first run in the sandbox), one real query, lockfile pin,
+  smoke case, registry row.
+
+## Sites' robots.txt
+
+A source may ignore a site's robots.txt: this is the owner's personal, low-volume, read-only
+use (owner decision, 2026-12-09). The registry lists which sources run that way. The limit is
+what a person browsing would do:
+
+- One search, then the few pages the owner actually wants to see. No bulk crawling, no loop
+  over many pages or many dates, no parallel requests to the same site.
+- If a question would need more than a handful of requests to one site, say so and ask the
+  owner to narrow it instead.
+- Read only. Never bypass a login, a paywall or a bot challenge (see "Never").
 
 ## Firefox
 

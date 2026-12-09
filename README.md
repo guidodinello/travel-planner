@@ -25,7 +25,7 @@ without touching the rest.
 
 The [source registry](docs/tools.md) is the one place that says which version is pinned, where
 its docs are, when it was last checked and whether it works. It also lists what was tried and
-dropped (Airbnb search, Reddit without an API key) and why.
+dropped (Reddit without an API key) and why, and each source's security gate verdict.
 
 **Not yet verified:** `tavily` and `wanderlog` have not run with real credentials, and the
 `new-trip` skill has not run end to end. The registry has the details. If the first real run
@@ -107,11 +107,32 @@ claude mcp add -s local firefox -- npx -y @mozilla/firefox-mcp@0.11.1 \
   with `claude mcp get firefox`.
 - Unlike the other servers, it is started with `npx`, so it is pinned by version only.
 
+## Security gate
+
+Most of these servers are other people's code running on your machine, some of it holding a
+secret. Before one is wired, and again for each new version, it goes through a gate: its
+published package is read, then it runs for the first time inside a sandbox with no home
+directory, no secrets and an empty environment, while every connection and file request is
+recorded. The steps are in the `add-tool` skill; the verdict for each source is in the
+[registry](docs/tools.md#security-gate).
+
+```bash
+scripts/sandbox.sh --dir <staged dir> -- <command>      # run anything in the sandbox
+scripts/gate_run.py --dir <staged dir> --allow-host <host> --tool <tool> -- <server command>
+scripts/gate_trace.py <recording> --allow-host <host>   # read a recording again
+```
+
+It needs Linux with `bwrap` (bubblewrap) and `strace`; nothing else, and no root. The sandbox
+is for the first run of a source, not for daily use: the servers in `.mcp.json` start directly.
+
+`./run` refuses to start while a file named `.env` exists in this directory, because two of the
+servers load a file with that name.
+
 ## Adding, removing or updating a source
 
 Follow the `add-tool` skill ([.claude/skills/add-tool/SKILL.md](.claude/skills/add-tool/SKILL.md)),
 or ask Claude to "add a data source". In short: read the current docs and the published source,
-run one real query, pin it through a lockfile, then wire it in `.mcp.json`, `smoke/cases.json`,
+pass the security gate, run one real query, pin it through a lockfile, then wire it in `.mcp.json`, `smoke/cases.json`,
 `CLAUDE.md` and the registry.
 
 **Updating a server is the same decision as adding it.** Dependabot opens pull requests for new
@@ -130,6 +151,11 @@ uv run pre-commit install    # once per clone
 CI, Dependabot and the pre-commit configuration come from the
 [dev-standards](https://github.com/guidodinello/dev-standards) template
 (`.copier-answers.yml` records the template version).
+
+**Pending:** the template's files were rendered by hand, so the repo is not registered with
+dev-standards yet and `main` has no ruleset (nothing enforces signed commits or passing checks).
+The owner runs `./init.py travel-planner --apply` from the dev-standards checkout, then
+`./init.py travel-planner --checks`.
 
 ## Next candidates
 
