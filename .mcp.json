@@ -95,6 +95,49 @@
     "mapbox": {
       "type": "http",
       "url": "https://mcp.mapbox.com/mcp"
+    },
+    "open-meteo": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/open-meteo-mcp-server/dist/index.js"
+      ],
+      "env": {
+        "DOTENV_CONFIG_PATH": "/dev/null"
+      }
+    },
+    "open-meteo-cyanheads": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/@cyanheads/open-meteo-mcp-server/dist/index.js"
+      ]
+    },
+    "frankfurter": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/frankfurter-mcp/dist/index.js"
+      ]
+    },
+    "wesbos-currency": {
+      "type": "http",
+      "url": "https://currency-mcp.wesbos.com/mcp"
+    },
+    "easyonward": {
+      "type": "http",
+      "url": "https://mcp.easyonward.com/mcp"
+    },
+    "visamundi": {
+      "type": "http",
+      "url": "https://mcp.visamundi.io/"
+    },
+    "orizn": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/orizn-visa-mcp/dist/index.js"
+      ]
+    },
+    "tavily-remote": {
+      "type": "http",
+      "url": "https://mcp.tavily.com/mcp"
     }
   }
 }

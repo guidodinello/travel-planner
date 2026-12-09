@@ -1,0 +1,93 @@
+{
+  "_readme": "How each weather source is asked. `by_kind` gives the tool for each kind of question (`forecast`, `history`). `values` names where the reading sits in the answer: the second day of a two-day forecast is tomorrow. Parameter names come from each server's live tool list.",
+  "open-meteo": {
+    "server": "open-meteo",
+    "vendor_hosted": false,
+    "by_kind": {
+      "forecast": {
+        "tool": "weather_forecast",
+        "arguments": {
+          "latitude": "{latitude}",
+          "longitude": "{longitude}",
+          "daily": [
+            "temperature_2m_max"
+          ],
+          "forecast_days": 2,
+          "timezone": "auto"
+        },
+        "values": {
+          "max_temperature": {
+            "path": "daily.temperature_2m_max.1",
+            "digits": 1,
+            "unit": " °C"
+          }
+        }
+      },
+      "history": {
+        "tool": "weather_archive",
+        "arguments": {
+          "latitude": "{latitude}",
+          "longitude": "{longitude}",
+          "start_date": "{history_days|%Y-%m-%d}",
+          "end_date": "{history_days|%Y-%m-%d}",
+          "daily": [
+            "temperature_2m_max"
+          ],
+          "timezone": "auto"
+        },
+        "values": {
+          "max_temperature": {
+            "path": "daily.temperature_2m_max.0",
+            "digits": 1,
+            "unit": " °C"
+          }
+        }
+      }
+    }
+  },
+  "open-meteo-cyanheads": {
+    "server": "open-meteo-cyanheads",
+    "vendor_hosted": false,
+    "by_kind": {
+      "forecast": {
+        "tool": "openmeteo_get_forecast",
+        "arguments": {
+          "latitude": "{latitude}",
+          "longitude": "{longitude}",
+          "daily": [
+            "temperature_2m_max"
+          ],
+          "forecast_days": 2,
+          "timezone": "auto"
+        },
+        "values": {
+          "max_temperature": {
+            "path": "daily.1.temperature_2m_max",
+            "digits": 1,
+            "unit": " °C"
+          }
+        }
+      },
+      "history": {
+        "tool": "openmeteo_get_historical",
+        "arguments": {
+          "latitude": "{latitude}",
+          "longitude": "{longitude}",
+          "start_date": "{history_days|%Y-%m-%d}",
+          "end_date": "{history_days|%Y-%m-%d}",
+          "daily": [
+            "temperature_2m_max"
+          ],
+          "timezone": "auto"
+        },
+        "values": {
+          "max_temperature": {
+            "path": "daily.0.temperature_2m_max",
+            "digits": 1,
+            "unit": " °C"
+          }
+        }
+      }
+    }
+  }
+}

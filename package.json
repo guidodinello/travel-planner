@@ -6,8 +6,12 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@cyanheads/open-meteo-mcp-server": "0.6.2",
     "@openbnb/mcp-server-airbnb": "0.4.0",
+    "frankfurter-mcp": "1.0.2",
+    "open-meteo-mcp-server": "2.5.8",
     "openstreetmap-mcp": "0.3.0",
+    "orizn-visa-mcp": "1.3.2",
     "osm-mcp": "0.3.2",
     "tavily-mcp": "0.2.22",
     "wanderlog-mcp": "0.3.1"

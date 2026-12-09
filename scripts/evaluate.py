@@ -48,6 +48,7 @@ from mcpclient import (
     lookup,
     open_session,
     result_document,
+    result_text,
 )
 
 QUESTIONS_DIR = ROOT / "eval" / "questions"
@@ -219,28 +220,70 @@ def for_question(spec: dict[str, Any], question: dict[str, Any]) -> dict[str, An
     return {**spec, **spec["by_kind"][kind]}
 
 
-def read_values(
-    spec: dict[str, Any], document: Any, expect: dict[str, list[float]]
-) -> dict[str, Any]:
-    """A reading instead of a price: the values the source spec names, checked against the
-    range the question fixed for each before any run.
+def raw_value(how: dict[str, Any], document: Any, text: str) -> Any:
+    """Where one reading sits in an answer: at `path` in its data, else in its text.
 
-    The result is usable (`count` 1) only when every expected value is a number inside its
-    range. The reading is kept as text either way, so a wrong answer shows in the report.
+    `pattern` picks the part of the text to read (its first group). A source that answers in
+    a sentence has no path; its whole text is the value.
+    """
+    value = optional(document, how["path"]) if "path" in how else text
+    if "pattern" in how and isinstance(value, str):
+        found = re.search(how["pattern"], value)
+        return found[1] if found else None
+    return value
+
+
+def as_number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    try:
+        return float(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def as_answer(value: Any, answers: list[list[str]]) -> str | None:
+    """A source's wording put in the comparison's words: the first `[pattern, answer]` pair
+    whose pattern is found in the value. None when the source said something not listed."""
+    if value is None or isinstance(value, dict | list):
+        return None
+    return next((answer for pattern, answer in answers if re.search(pattern, str(value))), None)
+
+
+def read_values(
+    spec: dict[str, Any], document: Any, expect: dict[str, Any], text: str = ""
+) -> dict[str, Any]:
+    """A reading instead of a price: the values the source spec names, checked against what
+    the question fixed for each before any run.
+
+    A question expects either a range, `[low, high]`, or one of a few answers,
+    `{"one_of": [...]}`. The result is usable (`count` 1) only when every expected value is
+    there and right. The reading is kept as text either way, so a wrong answer shows in the
+    report.
     """
     shown = []
-    inside = True
-    for name, (low, high) in expect.items():
+    right = True
+    for name, expected in expect.items():
         how = spec["values"].get(name)
-        value = optional(document, how["path"]) if how else None
-        if not isinstance(value, int | float) or isinstance(value, bool):
-            inside = False
+        raw = raw_value(how, document, text) if how else None
+        if isinstance(expected, dict):
+            answer = as_answer(raw, how.get("answers", [])) if how else None
+            right = right and answer in expected["one_of"]
+            if answer:
+                shown.append(answer.replace("_", " "))
             continue
-        value = value * how.get("scale", 1)
-        inside = inside and low <= value <= high
-        shown.append(f"{value:.{how.get('digits', 0)}f}{how.get('unit', '')}")
+        number = as_number(raw)
+        if number is None:
+            right = False
+            continue
+        number *= how.get("scale", 1)
+        low, high = expected
+        right = right and low <= number <= high
+        shown.append(f"{number:.{how.get('digits', 0)}f}{how.get('unit', '')}")
     return {
-        "count": 1 if inside and shown else 0,
+        "count": 1 if right and shown else 0,
         "lowest": None,
         "median": None,
         "currency": None,
@@ -341,6 +384,14 @@ class Sessions:
             self.drop(server)
 
 
+def data_of(result: dict[str, Any]) -> Any:
+    """The data of an answer, or None for one that is only a sentence."""
+    try:
+        return result_document(result)
+    except McpFailure:
+        return None
+
+
 def measure(
     source: str, spec: dict[str, Any], sessions: Sessions, question: dict[str, Any], run: int
 ) -> Measurement:
@@ -355,11 +406,10 @@ def measure(
         started = time.monotonic()  # time the search, not the server start
         result = call_tool_result(session, spec["tool"], arguments)
         seconds = time.monotonic() - started
-        document = result_document(result)
         if "values" in spec:
-            values = read_values(spec, document, question["expect"])
+            values = read_values(spec, data_of(result), question["expect"], result_text(result))
         else:
-            values = extract(spec, document, stay_nights(question))
+            values = extract(spec, result_document(result), stay_nights(question))
         return Measurement(source, question["id"], run, seconds, None, **values)
     except McpFailure as failure:
         sessions.drop(spec["server"])
@@ -457,7 +507,7 @@ def standings(table: dict[str, dict[str, Cell]], vendor_hosted: dict[str, bool])
 
 def money(cell: Cell, show_stops: bool) -> str:
     if cell.reading:
-        return cell.reading + ("" if cell.usable else " (outside the expected range)")
+        return cell.reading + ("" if cell.usable else " (not the expected answer)")
     if cell.lowest is None and cell.usable:
         return "price not recorded"
     if cell.lowest is None:

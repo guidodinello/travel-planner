@@ -1,0 +1,115 @@
+{
+  "_readme": "How each visa source is asked. `values.entry.answers` maps the source's own wording to the comparison's answers: a list of [pattern, answer], first match wins; wording that is not listed is not an answer. Without a `path` the pattern is looked for in the whole text of the reply. Parameter names come from each server's live tool list.",
+  "easyonward": {
+    "server": "easyonward",
+    "vendor_hosted": true,
+    "tool": "check_visa",
+    "arguments": {
+      "passport_country": "{passport}",
+      "destination_country": "{destination}"
+    },
+    "values": {
+      "entry": {
+        "answers": [
+          [
+            "\\] A traditional visa for",
+            "visa_required"
+          ],
+          [
+            "\\] An e-visa for",
+            "e_visa"
+          ],
+          [
+            "\\] An electronic travel authori[sz]ation",
+            "eta"
+          ],
+          [
+            "\\] A visa on arrival",
+            "visa_on_arrival"
+          ],
+          [
+            "is straightforward\\.",
+            "visa_free"
+          ]
+        ]
+      }
+    }
+  },
+  "visamundi": {
+    "server": "visamundi",
+    "vendor_hosted": true,
+    "tool": "get_visa_requirements",
+    "arguments": {
+      "nationality": "{passport}",
+      "destination": "{destination}"
+    },
+    "values": {
+      "entry": {
+        "path": "requirement",
+        "answers": [
+          [
+            "^\\d+$",
+            "visa_free"
+          ],
+          [
+            "^visa free$",
+            "visa_free"
+          ],
+          [
+            "^visa required$",
+            "visa_required"
+          ],
+          [
+            "^e-?visa$",
+            "e_visa"
+          ],
+          [
+            "^eta$",
+            "eta"
+          ],
+          [
+            "^visa on arrival$",
+            "visa_on_arrival"
+          ]
+        ]
+      }
+    }
+  },
+  "orizn": {
+    "server": "orizn",
+    "vendor_hosted": false,
+    "max_runs": 1,
+    "tool": "quick_visa_check",
+    "arguments": {
+      "passport": "{passport_three}",
+      "destination": "{destination_three}"
+    },
+    "values": {
+      "entry": {
+        "path": "requirement",
+        "answers": [
+          [
+            "^visa_free$",
+            "visa_free"
+          ],
+          [
+            "^visa_required$",
+            "visa_required"
+          ],
+          [
+            "^e_visa$",
+            "e_visa"
+          ],
+          [
+            "^eta$",
+            "eta"
+          ],
+          [
+            "^visa_on_arrival$",
+            "visa_on_arrival"
+          ]
+        ]
+      }
+    }
+  }
+}
