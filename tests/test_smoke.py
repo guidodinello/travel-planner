@@ -8,8 +8,9 @@ import json
 from datetime import date
 
 import pytest
+from mcpclient import expand_env, lookup
 
-from smoke import SmokeFailure, check_rule, expand_dates, expand_env, lookup, summarise
+from smoke import SmokeFailure, check_rule, expand_dates, summarise
 
 FLIGHTS = json.dumps({"success": True, "flights": [{"price": 664.0, "currency": "USD"}]})
 

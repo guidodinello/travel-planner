@@ -18,10 +18,13 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 
 ## Sources
 
-Flights come from two servers (`kiwi`, `fli`), research from `tavily`, the itinerary view from
-`wanderlog`, and a `firefox` browser is the fallback for pages no server covers. Only Kiwi is
-run by its vendor; the others can break when a site changes, and each one can be removed
-without touching the rest.
+Flights come from two servers (`skiplagged`, `kiwi`), research from `tavily`, the itinerary
+view from `wanderlog`, and a `firefox` browser is the fallback for pages no server covers.
+Skiplagged and Kiwi are run by their vendors; the others can break when a site changes, and
+each one can be removed without touching the rest.
+
+Which source is enabled in a category is decided by measurement, not by reading: see
+[Comparing sources](#comparing-sources).
 
 The [source registry](docs/tools.md) is the one place that says which version is pinned, where
 its docs are, when it was last checked and whether it works. It also lists what was tried and
@@ -76,7 +79,7 @@ logs you out, the cookie changes: copy the new one.
 
 ```bash
 ./run scripts/smoke.py            # every server in .mcp.json
-./run scripts/smoke.py kiwi fli   # only these
+./run scripts/smoke.py kiwi skiplagged   # only these
 ```
 
 It starts each server exactly as `.mcp.json` configures it, sends the one call that
@@ -86,6 +89,27 @@ server fails, and a configured server with no case counts as a failure.
 
 It calls the real services, so it runs on your machine only, never in CI. CI runs lint and the
 unit tests for the script's own logic (`uv run pytest`).
+
+## Comparing sources
+
+```bash
+./run scripts/evaluate.py flights            # three runs of every question on every source
+./run scripts/evaluate.py flights --runs 1   # a quick look
+```
+
+Each category has a fixed set of questions (`eval/questions/<category>.json`: generic routes,
+relative dates, no personal data) and a description of how each source is asked
+(`eval/sources/<category>.json`). The script asks every source the same questions, one call at
+a time, and records the number of results, the lowest price, the latency and the failures. It
+writes the raw numbers to `eval/results/` and the table to `docs/eval/<category>.md`.
+
+The ranking rule is fixed in the script before any run: enough questions answered, then
+questions with results, then lowest price, then vendor-run before unofficial, then latency.
+Like the smoke check, it calls real services and never runs in CI.
+
+Every source stays in `.mcp.json`. The ones that did not win are switched off in
+`.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
+it on. The smoke check and the comparison still run them, so their status stays known.
 
 ## Firefox fallback
 

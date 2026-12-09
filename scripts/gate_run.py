@@ -25,12 +25,9 @@ import sys
 from pathlib import Path
 
 import gate_trace
-
-from smoke import SmokeFailure, StdioSession, request
+from mcpclient import McpFailure, StdioSession, call_tool, handshake
 
 SANDBOX = Path(__file__).resolve().parent / "sandbox.sh"
-START_TIMEOUT_S = 60
-CALL_TIMEOUT_S = 120
 
 
 def converse(command: list[str], tool: str | None, arguments: dict) -> str:
@@ -39,32 +36,13 @@ def converse(command: list[str], tool: str | None, arguments: dict) -> str:
     outer_env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
     session = StdioSession(command, outer_env)
     try:
-        session.call(
-            request(
-                1,
-                "initialize",
-                {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "travel-planner-gate", "version": "0"},
-                },
-            ),
-            START_TIMEOUT_S,
-        )
-        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        listed = session.call(request(2, "tools/list"), START_TIMEOUT_S)
-        names = [entry["name"] for entry in listed.get("result", {}).get("tools", [])]
-        account = f"{len(names)} tools"
+        account = f"{len(handshake(session))} tools"
         if tool:
-            reply = session.call(
-                request(3, "tools/call", {"name": tool, "arguments": arguments}), CALL_TIMEOUT_S
-            )
-            result = reply.get("result", {})
-            text = " ".join(
-                part.get("text", "") for part in result.get("content", []) if isinstance(part, dict)
-            )
-            state = "error" if result.get("isError") or "error" in reply else "ok"
-            account += f"; {tool}: {state}, {len(text)} characters: {text[:160]!r}"
+            try:
+                text = call_tool(session, tool, arguments)
+                account += f"; {tool}: ok, {len(text)} characters: {text[:160]!r}"
+            except McpFailure as failure:
+                account += f"; {tool}: {failure}"
         return account
     finally:
         session.close()
@@ -121,7 +99,7 @@ def main() -> int:
         print(f"=== Run: {label}")
         try:
             print("Server answered: " + converse(command, tool, arguments))
-        except SmokeFailure as failure:
+        except McpFailure as failure:
             print(f"Server did not answer: {failure}")
             passed = False
         if trace.exists():

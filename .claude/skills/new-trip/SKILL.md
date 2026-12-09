@@ -21,11 +21,11 @@ throughout (prices, never claim a booking, no document numbers).
    instead. Fill in "Basics", set `Status: planning` and today's date.
 
 3. **Search flights on both sources.**
-   - Fixed dates: `kiwi` `search-flight` and `fli` `search_flights` for the outbound date, and
+   - Fixed dates: `skiplagged` `sk_flights_search` and `kiwi` `search-flight` for the outbound date, and
      again for the return if there is one.
-   - Flexible dates: `fli` `search_dates` over the range first, then both sources on the two or
+   - Flexible dates: `skiplagged` `sk_flex_departure_calendar` around the preferred date first, then both sources on the two or
      three cheapest dates.
-   - Resolve airport codes with `fli` `find_airports` when unsure.
+   - Resolve airport codes with `skiplagged` `sk_resolve_iata` when unsure.
 
 4. **Write the results** in the "Flights" table: the three best options per direction at most,
    each with price, source, search date and link. Where the two sources disagree on the same

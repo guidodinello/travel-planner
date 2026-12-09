@@ -18,20 +18,36 @@ of it runs here, so there is nothing to sandbox.
 **Robots ignored:** whether the source is run with a site's robots.txt ignored. The rule for
 that is in `CLAUDE.md`, "Sites' robots.txt".
 
+**Enabled:** every source below is in `.mcp.json`. `off` means its name is listed under
+`disabledMcpjsonServers` in `.claude/settings.json`, so Claude Code does not start it; delete
+the name from that list to switch it on. Which one is on in a category is decided by the
+measured comparison in `docs/eval/`.
+
 To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-tool/SKILL.md`).
 
 ## In use
 
-| Name | For | Pinned | Docs | Last checked | Status | Gate | Robots ignored |
-|---|---|---|---|---|---|---|---|
-| `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no |
-| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no |
-| `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no |
-| `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no |
-| `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no |
+| Name | For | Pinned | Docs | Last checked | Status | Gate | Robots ignored | Enabled | Measured |
+|---|---|---|---|---|---|---|---|---|---|
+| `skiplagged` | Flights (also hotels and cars, not used yet) | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3 |
+| `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
+| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | off | [Flights](eval/flights.md): 3rd of 3 |
+| `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
+| `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no | on | not compared |
+| `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
 
+- **`skiplagged`:** 15 tools in the live list; this project uses `sk_flights_search`,
+  `sk_flex_departure_calendar`, `sk_destinations_anywhere` and `sk_resolve_iata`, each called
+  once successfully. It returns hidden-city fares unless `includeHiddenCity` is false. It
+  answers "too many requests" after a couple of searches in a row, with the seconds to wait.
+  In one answer, 8 of 20 itineraries were sourced from Kiwi, so it is not fully independent of
+  `kiwi`. No official docs page could be read, so its terms of use and limits are not known beyond what the server answers.
+- **Flights comparison, 2026-12-09:** Skiplagged had the lowest price on 3.5 of 5 questions,
+  Kiwi on 1, `fli` on 0.5, and `fli` returned nothing for the hard route. `fli` is switched off
+  as the third of three. What that costs: it is the only source of Google Flights prices, which
+  include airline-direct fares the other two may not have.
 - **`kiwi`:** the docs list one tool, `search-flight`; the live server also offers
   `feedback-to-devs`, which this project never calls. Dates are `dd/mm/yyyy` per the live tool
   description.

@@ -1,0 +1,42 @@
+{
+  "_readme": "Fixed questions for the flights comparison. Generic routes and relative dates only: no personal data. `depart_in_days` and `return_in_days` are days from the day the script runs.",
+  "notes": "All sources were asked for one adult, economy, prices in USD, cheapest first. Skiplagged was asked without hidden-city fares, because those are not a ticket to the destination asked for. Self-transfer itineraries (separate tickets) are allowed on Kiwi and Skiplagged, which is their default. Baggage differs by source and fare and is not normalised here: check it before comparing two specific flights. Latency is the time one search took as a session would feel it, including any wait a server asked for when it limited the rate; Skiplagged does that after a couple of searches in a row.",
+  "questions": [
+    {
+      "id": "short-haul-one-way",
+      "label": "Lisbon to Madrid, one way, in 60 days",
+      "origin": "LIS",
+      "destination": "MAD",
+      "depart_in_days": 60
+    },
+    {
+      "id": "long-haul-return",
+      "label": "London Heathrow to New York JFK, return, in 45 days for 7 nights",
+      "origin": "LHR",
+      "destination": "JFK",
+      "depart_in_days": 45,
+      "return_in_days": 52
+    },
+    {
+      "id": "south-america-one-way",
+      "label": "São Paulo to Buenos Aires, one way, in 30 days",
+      "origin": "GRU",
+      "destination": "EZE",
+      "depart_in_days": 30
+    },
+    {
+      "id": "long-haul-with-connections",
+      "label": "Barcelona to Tokyo Haneda, one way, in 120 days",
+      "origin": "BCN",
+      "destination": "HND",
+      "depart_in_days": 120
+    },
+    {
+      "id": "hard-remote-far-future",
+      "label": "Ushuaia to Tromsø, one way, in 200 days (hard: two small airports, far ahead)",
+      "origin": "USH",
+      "destination": "TOS",
+      "depart_in_days": 200
+    }
+  ]
+}
