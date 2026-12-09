@@ -61,6 +61,40 @@
     "google-hotels": {
       "type": "http",
       "url": "https://server.smithery.ai/google/hotels/mcp"
+    },
+    "osm": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/osm-mcp/dist/index.js"
+      ]
+    },
+    "openstreetmap": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/node_modules/openstreetmap-mcp/dist/index.js"
+      ],
+      "env": {
+        "OSM_ENABLE_GEOCODING": "true"
+      }
+    },
+    "ferryhopper": {
+      "type": "http",
+      "url": "https://mcp.ferryhopper.com/mcp"
+    },
+    "virail": {
+      "type": "http",
+      "url": "https://virail.ai/mcp"
+    },
+    "google-maps": {
+      "type": "http",
+      "url": "https://mapstools.googleapis.com/mcp",
+      "headers": {
+        "X-Goog-Api-Key": "${GOOGLE_MAPS_API_KEY}"
+      }
+    },
+    "mapbox": {
+      "type": "http",
+      "url": "https://mcp.mapbox.com/mcp"
     }
   }
 }

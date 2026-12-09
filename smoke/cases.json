@@ -174,5 +174,98 @@
   },
   "google-hotels": {
     "sign_in": "oauth"
+  },
+  "osm": {
+    "tool": "route",
+    "arguments": {
+      "waypoints": [
+        "Lisbon, Portugal",
+        "Porto, Portugal"
+      ],
+      "profile": "car"
+    },
+    "expect": [
+      {
+        "path": "duration_s",
+        "greater_than": 3600
+      }
+    ],
+    "show": [
+      "distance",
+      "duration"
+    ]
+  },
+  "openstreetmap": {
+    "tool": "osm_geocode",
+    "arguments": {
+      "query": "Sagrada Família, Barcelona, Spain",
+      "limit": 1
+    },
+    "expect": [
+      {
+        "path": "results",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "results.0.lat",
+      "results.0.lon"
+    ]
+  },
+  "ferryhopper": {
+    "tool": "search_ferry_trips",
+    "arguments": {
+      "legs": [
+        {
+          "departureLocation": "Piraeus",
+          "arrivalLocation": "Santorini",
+          "departureDate": "{today+60|%Y-%m-%d}"
+        }
+      ]
+    },
+    "expect": [
+      {
+        "path": "legs.0.options",
+        "min_length": 1
+      },
+      {
+        "path": "legs.0.options.0.segments.0.accommodations.0.expectedPrice.totalPriceInCents",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "legs.0.options.0.segments.0.accommodations.0.expectedPrice.totalPriceInCents"
+    ]
+  },
+  "virail": {
+    "tool": "search_transport",
+    "arguments": {
+      "departure": "Madrid",
+      "arrival": "Barcelona",
+      "date": "{today+30|%Y-%m-%d}",
+      "adults": 1,
+      "currency": "EUR"
+    },
+    "expect": [
+      {
+        "text_matches": "\"price\": \\d"
+      }
+    ]
+  },
+  "google-maps": {
+    "tool": "compute_routes",
+    "arguments": {
+      "origin": {
+        "address": "Lisbon, Portugal"
+      },
+      "destination": {
+        "address": "Porto, Portugal"
+      },
+      "travelMode": "DRIVE"
+    },
+    "expect": []
+  },
+  "mapbox": {
+    "sign_in": "oauth"
   }
 }

@@ -1,0 +1,21 @@
+{
+  "_readme": "How each ferry source is asked. Same fields as eval/sources/lodging.json. `price_scale` turns the source's unit into the currency's (0.01 for cents).",
+  "ferryhopper": {
+    "server": "ferryhopper",
+    "vendor_hosted": true,
+    "tool": "search_ferry_trips",
+    "arguments": {
+      "legs": [
+        {
+          "departureLocation": "{origin}",
+          "arrivalLocation": "{destination}",
+          "departureDate": "{depart_in_days|%Y-%m-%d}"
+        }
+      ]
+    },
+    "results": "legs.0.options",
+    "offers": "segments.0.accommodations",
+    "price": "expectedPrice.totalPriceInCents",
+    "price_scale": 0.01
+  }
+}

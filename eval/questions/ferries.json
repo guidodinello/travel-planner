@@ -1,0 +1,45 @@
+{
+  "_readme": "Fixed questions for the ferries comparison. Public routes and relative dates only. `depart_in_days` is days from the day the script runs.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "price the source returned for one passenger on foot (median over the runs)."
+  ],
+  "notes": "Ferryhopper was asked for one-way sailings by port name. Its answer gives prices in cents and states no currency; its site prices in euros, so confirm the currency on the booking page. The price read is the cheapest seat or deck class of the first segment of a sailing, so a sailing with a change of ship is understated. Winter timetables are thinner than summer ones and far-ahead dates may not be published yet: a question with no result says the source had no sailing to show for that date, not that the route does not exist. With one source in the category the ranking decides nothing; the source is kept if it answers at least four of the five questions.",
+  "questions": [
+    {
+      "id": "aegean-main-line",
+      "label": "Piraeus to Santorini, in 60 days",
+      "origin": "Piraeus",
+      "destination": "Santorini",
+      "depart_in_days": 60
+    },
+    {
+      "id": "short-hop",
+      "label": "Naples to Capri, in 30 days",
+      "origin": "Naples",
+      "destination": "Capri",
+      "depart_in_days": 30
+    },
+    {
+      "id": "adriatic",
+      "label": "Split to Hvar, in 45 days",
+      "origin": "Split",
+      "destination": "Hvar",
+      "depart_in_days": 45
+    },
+    {
+      "id": "overnight",
+      "label": "Barcelona to Palma de Mallorca, in 90 days",
+      "origin": "Barcelona",
+      "destination": "Palma de Mallorca",
+      "depart_in_days": 90
+    },
+    {
+      "id": "hard-thin-route-far-ahead",
+      "label": "Santorini to Rhodes, in 150 days (hard: few sailings a week, far ahead)",
+      "origin": "Santorini",
+      "destination": "Rhodes",
+      "depart_in_days": 150
+    }
+  ]
+}

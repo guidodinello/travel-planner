@@ -3,6 +3,7 @@
 Used by the smoke check, the evaluation and the security gate. Standard library only.
 """
 
+import http.client
 import json
 import os
 import queue
@@ -203,7 +204,7 @@ class HttpSession:
                     session_id = response.headers.get("Mcp-Session-Id")
                     if session_id:
                         self._headers["Mcp-Session-Id"] = session_id
-                    return response.read().decode()
+                    return read_body(response)
             except urllib.error.HTTPError as error:
                 if error.code == HTTP_UNAUTHORIZED:
                     raise SignInRequired(f"HTTP 401 from {self._url}: sign-in needed") from error
@@ -231,6 +232,19 @@ class HttpSession:
 
     def close(self) -> None:
         return None
+
+
+def read_body(response: Any) -> str:
+    """The response body. A body the server cut short is returned as far as it came.
+
+    Some servers answer a notification with an empty chunked body and no closing chunk;
+    that is an answer with nothing in it, not a failure. A cut-short answer to a call
+    still fails, later, because the expected reply is not in it.
+    """
+    try:
+        return response.read().decode()
+    except http.client.IncompleteRead as cut_short:
+        return cut_short.partial.decode()
 
 
 def open_session(config: dict[str, Any]) -> StdioSession | HttpSession:
@@ -304,11 +318,25 @@ def call_tool(session: StdioSession | HttpSession, tool: str, arguments: dict[st
     return result_text(call_tool_result(session, tool, arguments))
 
 
+JSON_START = re.compile(r"[\[{]")
+
+
 def result_document(result: dict[str, Any]) -> Any:
-    """The structured answer of a tool: `structuredContent` when given, else its text as JSON."""
+    """The structured answer of a tool.
+
+    `structuredContent` when given, else its text as JSON, else the first JSON value inside
+    its text: some servers put a sentence before the data.
+    """
     if isinstance(result.get("structuredContent"), dict | list):
         return result["structuredContent"]
+    text = result_text(result)
     try:
-        return json.loads(result_text(result))
+        return json.loads(text)
     except ValueError:
-        raise McpFailure("the answer is not JSON and has no structured content") from None
+        pass
+    for start in JSON_START.finditer(text):
+        try:
+            return json.JSONDecoder().raw_decode(text, start.start())[0]
+        except ValueError:
+            continue
+    raise McpFailure("the answer is not JSON and has no structured content")

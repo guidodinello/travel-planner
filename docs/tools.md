@@ -35,6 +35,12 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no | on | not compared |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
+| `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 1st of 2 |
+| `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
+| `virail` | Trains and buses | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5 |
+| `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 2nd of 2, out: no travel times |
+| `google-maps` | Places, travel times with traffic and transit, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs `GOOGLE_MAPS_API_KEY` |
+| `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
 | `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
@@ -74,6 +80,36 @@ Notes from the last check:
   third-party hosted: non-personal queries only. It answers 401 and wants an OAuth sign-in to
   Smithery; whether that sign-in is free is not known. If it needs payment it is excluded. The
   smoke check reports it as `SKIP`.
+- **Maps comparison, 2026-12-09:** `osm` answered the four travel-time questions and the place
+  lookup inside the ranges fixed beforehand (Lisbon to Porto by car 207 min; the hard one,
+  Ushuaia to Punta Arenas, 522 min). `openstreetmap` found the place and has no routing tool, so
+  it answered 1 of 5 and is out.
+- **`osm`:** 11 tools, no key. It asks public OpenStreetMap services: Nominatim and Photon for
+  places, OSRM for routes, Overpass for nearby places, Valhalla for reachable areas. Those
+  services ask for light use. It keeps answers for an hour. It can also use openrouteservice
+  with an `ORS_API_KEY`; that is not set. No live traffic, no public transport.
+- **`openstreetmap`:** 42 tools, most of them for editing OpenStreetMap after an OAuth login,
+  which this project never does. Place search is off unless `OSM_ENABLE_GEOCODING=true`, which
+  `.mcp.json` sets. It would write its login token under the home directory; no login, no file.
+  A package of the same name on PyPI (1.0.1) is a different project and was not tried.
+- **`ferryhopper`:** 7 tools. Prices come in cents with no currency stated. On 2026-12-09 it
+  had sailings for Piraeus to Santorini and Barcelona to Palma, and none to show for Naples to
+  Capri in 30 days, Split to Hvar in 45 days or Santorini to Rhodes in 150 days: it resolved the
+  ports and returned an empty list. It is kept because it answered every question and is the
+  only ferry source; expect gaps outside summer.
+- **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
+  buses, flights, ferries and carpools together. The first comparison run failed on every
+  question because this project's source description pointed at the wrong field, not because
+  of Virail; the committed run is the corrected one. Its server ends the reply to a
+  notification without closing it, which `scripts/mcpclient.py` now reads as an empty answer.
+- **`google-maps`:** the tool list answers without a key; a real call answered "Permission
+  denied on the service". It needs a key in the `X-Goog-Api-Key` header. Google documents a
+  free demo key (personal Google account, 100 requests a day) and a free monthly allowance on a
+  billed project, so it is not excluded as needing payment: it is wired, unverified and off
+  until the owner supplies `GOOGLE_MAPS_API_KEY`. Its terms say Maps content must not be stored
+  and must be shown with its source: read them before putting its answers in a trip file.
+- **`mapbox`:** answers 401 and wants an OAuth sign-in to a Mapbox account. The smoke check
+  reports it as `SKIP`.
 - **`kiwi`:** the docs list one tool, `search-flight`; the live server also offers
   `feedback-to-devs`, which this project never calls. Dates are `dd/mm/yyyy` per the live tool
   description.
@@ -115,6 +151,8 @@ what was judged is what runs.
 | `fli` (`flights` 0.11.1) | pass, with two settings | `www.google.com` | As shipped it failed: its server framework (FastMCP) asked `pypi.org` for its newest version at every start and wrote a cache file in the home directory, and it loaded a `.env` from the working directory. `FASTMCP_CHECK_FOR_UPDATES=off` and `FASTMCP_ENV_FILE=/dev/null` in `.mcp.json` stop both; with them the run was clean. |
 | `tavily` (`tavily-mcp` 0.2.22) | pass, with one condition | `api.tavily.com` | It loads a `.env` from the working directory and this cannot be switched off. Condition: no `.env` in the repo root. `./run` refuses to start if one exists, and the secrets file is named `secrets.env` for this reason. |
 | `wanderlog` (`wanderlog-mcp` 0.3.1) | pass, signed-out path only | `wanderlog.com` | Run with a made-up cookie: it sent it to `wanderlog.com` only and reported that sign-in is needed. What it does once signed in has been read in its source, not observed. |
+| `osm` (`osm-mcp` 0.3.2) | pass | `nominatim.openstreetmap.org`, `routing.openstreetmap.de` | Clean as shipped: with an empty environment it reached only the two services the one route request needs, started nothing and asked for no file outside its directory. Other tools reach `photon.komoot.io`, the Overpass mirrors and `valhalla1.openstreetmap.de`, all declared in its README; those were read in the source, not observed. |
+| `openstreetmap` (`openstreetmap-mcp` 0.3.0) | pass, with one setting | `nominatim.openstreetmap.org` | Run with `OSM_ENABLE_GEOCODING=true` and one place search: Nominatim only. Its login flow, which would open a local port and write a token file under `~/.config`, was read in the source and not run. |
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
 
 Static review, same date:
@@ -125,8 +163,10 @@ Static review, same date:
 | `tavily-mcp` 0.2.22 | npm, four maintainers, first release 2025-01 | No provenance attestation. Ships one compiled file of 951 readable lines; that file was read. | None. Reads `TAVILY_API_KEY`, `DEFAULT_PARAMETERS`, `TAVILY_HUMAN_ID`. |
 | `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides of the Wanderlog address; leave those unset. |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | npm, one maintainer, first release 2025-03 | Provenance attestation present (built from its repository by CI) | None. Reads `IGNORE_ROBOTS_TXT`, `DISABLE_GEOCODING`. |
+| `osm-mcp` 0.3.2 | npm, one maintainer, first release 2026-08 | Provenance attestation present. 2,873 readable lines, not minified. | None. Reads `ORS_API_KEY`, `OSM_USER_AGENT`, `OSM_CACHE_TTL`, `OSM_ALLOW_TOOLS`, `OSM_DENY_TOOLS` and one base address per service. 6 packages in its tree. |
+| `openstreetmap-mcp` 0.3.0 | npm, one maintainer, first release 2026-11-26: two weeks old | Provenance attestation present. 1,794 readable lines, not minified. | No child process or dynamic code. Reads the `OSM_*` variables in its README; with a login it reads and writes a token file in its config directory. 80 packages in its tree (it bundles a web server for a mode not used here). |
 
-All 155 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+All 171 Node packages in `package-lock.json` have valid registry signatures (`npm audit
 signatures`); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
 
