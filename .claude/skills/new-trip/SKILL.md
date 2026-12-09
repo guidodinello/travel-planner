@@ -1,0 +1,39 @@
+---
+name: new-trip
+description: "Trigger: start a trip, new trip, plan a trip to X, I want to go to X. Creates the trip file under trips/ from the template, asks for the missing basics, and runs the first flight search on both flight sources."
+---
+
+# New trip
+
+Start a trip file and fill it with the first real data. The rules in `CLAUDE.md` apply
+throughout (prices, never claim a booking, no document numbers).
+
+## Steps
+
+1. **Collect the basics** from what the owner already said: destination, dates (or a range),
+   origin, travellers, budget. Ask for what is missing, one question at a time. Dates and
+   destination are required; for the rest, a missing answer is written as `open` and listed
+   under "Open questions".
+
+2. **Create the file.** Copy `trips/_template.md` to `trips/<yyyy-mm>-<destination>.md`
+   (month of departure, destination in lowercase with hyphens, for example
+   `trips/2027-03-madrid.md`). If the file exists, stop and ask whether to continue that trip
+   instead. Fill in "Basics", set `Status: planning` and today's date.
+
+3. **Search flights on both sources.**
+   - Fixed dates: `kiwi` `search-flight` and `fli` `search_flights` for the outbound date, and
+     again for the return if there is one.
+   - Flexible dates: `fli` `search_dates` over the range first, then both sources on the two or
+     three cheapest dates.
+   - Resolve airport codes with `fli` `find_airports` when unsure.
+
+4. **Write the results** in the "Flights" table: the three best options per direction at most,
+   each with price, source, search date and link. Where the two sources disagree on the same
+   flight, write both prices.
+
+5. **Report** in a few lines: the file created, the best option on each source with its price
+   line, anything that failed, and the open questions. Do not start lodging or the day plan
+   unless asked.
+
+If a flight source fails, write the result from the other one, note the failure in the file
+under "Open questions", and suggest `./run scripts/smoke.py`.

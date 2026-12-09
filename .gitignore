@@ -9,3 +9,7 @@ node_modules/
 .venv/
 __pycache__/
 
+
+# Trip files are personal data and this repo is public: only the template is tracked.
+trips/*
+!trips/_template.md
