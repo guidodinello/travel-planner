@@ -10,7 +10,11 @@
     "wesbos-currency",
     "visamundi",
     "orizn",
-    "tavily-remote"
+    "tavily-remote",
+    "octotrip-cars",
+    "carrentalbrain",
+    "italian-trains",
+    "apify-trains"
   ],
   "permissions": {
     "deny": [

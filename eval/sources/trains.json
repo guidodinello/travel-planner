@@ -1,0 +1,59 @@
+{
+  "_readme": "How each train source is asked. Same fields as eval/sources/flights.json. `only` keeps the results of one kind: `path` is the field that says the kind and `matches` the pattern every part of it must match. `italian-trains` is asked for Trenitalia only (see docs/tools.md).",
+  "kombo": {
+    "server": "kombo",
+    "vendor_hosted": true,
+    "tool": "search_trips",
+    "arguments": {
+      "origin": "{origin}",
+      "destination": "{destination}",
+      "date": "{depart_in_days|%Y-%m-%d}",
+      "kind": "train"
+    },
+    "results": "trips",
+    "price": "price",
+    "item_currency": "currency",
+    "stops": "changes",
+    "only": {
+      "path": "kind",
+      "matches": "^train$"
+    }
+  },
+  "italian-trains": {
+    "server": "italian-trains",
+    "vendor_hosted": false,
+    "tool": "search_train_journeys",
+    "arguments": {
+      "origin": "{origin_station_it}",
+      "destination": "{destination_station_it}",
+      "date": "{depart_in_days|%Y-%m-%d}",
+      "adults": 1,
+      "provider": "trenitalia",
+      "limit": 50
+    },
+    "results": "journeys",
+    "price": "price.amount",
+    "item_currency": "price.currency",
+    "stops": "changes"
+  },
+  "virail": {
+    "server": "virail",
+    "vendor_hosted": true,
+    "tool": "search_transport",
+    "arguments": {
+      "departure": "{origin}",
+      "arrival": "{destination}",
+      "date": "{depart_in_days|%Y-%m-%d}",
+      "adults": 1,
+      "currency": "EUR"
+    },
+    "results": "trips",
+    "price": "price",
+    "item_currency": "currency",
+    "stops": "transfers",
+    "only": {
+      "path": "transport",
+      "matches": "^train$"
+    }
+  }
+}

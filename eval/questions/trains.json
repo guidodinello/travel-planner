@@ -1,0 +1,52 @@
+{
+  "_readme": "Fixed questions for the trains comparison: trains only, with a price. Public routes and relative dates only. `depart_in_days` is days from the day the script runs. `origin_station_it` and `destination_station_it` are Trenitalia's station names, for a source that covers Italy only; a question without them is one that source cannot answer.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "price of a train the source returned for one adult (median over the runs), with the",
+    "changes of that train. Buses, flights and carpools are left out."
+  ],
+  "notes": "Every source was asked for one adult, one way, prices in EUR, and read at its trains only. `kombo` returns at most 25 trains for one search, and not the 25 cheapest, so its lowest price can be above a train it did not list (Rome to Naples: 15 EUR against 13 EUR on `italian-trains`); a time window shows the rest. `virail` returns its 10 cheapest connections of any kind: where a bus, a carpool or a flight is cheaper it has no train to show (Rome to Naples, Milan to Paris, Milan to Rome), and the one train it had for Bologna to Venice needs a change. That is the gap this comparison was set up to measure. Its failures are its empty first reply to a search it has not cached; the later runs answered. `italian-trains` covers Italy only and was asked for Trenitalia only, so the two questions outside Italy fail by design and put it out under the ranking rule; on the three Italian questions it listed the most trains. A source that needs a key nobody supplied (`apify-trains`) is not in this table.",
+  "questions": [
+    {
+      "id": "bus-is-cheaper-rome-naples",
+      "label": "Rome to Naples, in 30 days (a bus is cheaper)",
+      "origin": "Rome",
+      "destination": "Naples",
+      "origin_station_it": "Roma Termini",
+      "destination_station_it": "Napoli Centrale",
+      "depart_in_days": 30
+    },
+    {
+      "id": "bus-is-cheaper-bologna-venice",
+      "label": "Bologna to Venice, in 21 days (a bus is cheaper)",
+      "origin": "Bologna",
+      "destination": "Venice",
+      "origin_station_it": "Bologna Centrale",
+      "destination_station_it": "Venezia S. Lucia",
+      "depart_in_days": 21
+    },
+    {
+      "id": "spain-high-speed",
+      "label": "Madrid to Barcelona, in 30 days",
+      "origin": "Madrid",
+      "destination": "Barcelona",
+      "depart_in_days": 30
+    },
+    {
+      "id": "cross-border",
+      "label": "Milan to Paris, in 45 days",
+      "origin": "Milan",
+      "destination": "Paris",
+      "depart_in_days": 45
+    },
+    {
+      "id": "hard-far-ahead",
+      "label": "Milan to Rome, in 120 days (hard: far ahead)",
+      "origin": "Milan",
+      "destination": "Rome",
+      "origin_station_it": "Milano Centrale",
+      "destination_station_it": "Roma Termini",
+      "depart_in_days": 120
+    }
+  ]
+}

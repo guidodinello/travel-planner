@@ -12,6 +12,7 @@ from evaluate import (
     RESULTS_DIR,
     Cell,
     Measurement,
+    answer_document,
     cheapest_shares,
     combine,
     extract,
@@ -567,3 +568,93 @@ def test_an_answer_is_read_from_the_whole_text_when_the_spec_names_no_path() -> 
     expect = {"entry": {"one_of": ["visa_free"]}}
 
     assert read_values(spec, {"ok": True}, expect, "Travel is straightforward.")["count"] == 1
+
+
+MIXED = {
+    "trips": [
+        {"transport": ["bus"], "price": 5, "currency": "EUR"},
+        {"transport": ["train"], "price": 19, "currency": "EUR"},
+        {"transport": ["train", "bus"], "price": 12, "currency": "EUR"},
+        {"transport": ["train"], "price": 24, "currency": "EUR"},
+    ]
+}
+MIXED_SPEC = {"results": "trips", "price": "price", "item_currency": "currency"}
+TRAINS_ONLY = {"path": "transport", "matches": "^train$"}
+
+
+def test_a_source_asked_for_one_kind_is_read_at_that_kind_only() -> None:
+    values = extract({**MIXED_SPEC, "only": TRAINS_ONLY}, MIXED)
+
+    assert (values["count"], values["lowest"]) == (2, 19.0)
+
+
+def test_a_result_made_of_several_parts_is_kept_only_when_every_part_matches() -> None:
+    document = {"trips": [{"transport": ["train", "bus"], "price": 12}]}
+
+    assert extract({**MIXED_SPEC, "only": TRAINS_ONLY}, document)["count"] == 0
+
+
+def test_a_result_without_the_field_is_not_of_the_kind() -> None:
+    document = {"trips": [{"price": 12}, {"transport": [], "price": 9}]}
+
+    assert extract({**MIXED_SPEC, "only": TRAINS_ONLY}, document)["count"] == 0
+
+
+def test_the_kind_can_be_a_single_value() -> None:
+    document = {"offers": [{"kind": "train", "price": 30}, {"kind": "flight", "price": 20}]}
+    spec = {"results": "offers", "price": "price", "only": {"path": "kind", "matches": "^train$"}}
+
+    assert extract(spec, document)["lowest"] == 30.0
+
+
+def test_a_source_without_a_kind_filter_keeps_every_result() -> None:
+    assert extract(MIXED_SPEC, MIXED)["count"] == 4
+
+
+def test_an_answer_is_read_from_its_text_when_the_source_says_the_data_is_there() -> None:
+    result = {
+        "structuredContent": {"result": '{"results": [{"price": 28.45}]}'},
+        "content": [{"type": "text", "text": '{"results": [{"price": 28.45}]}'}],
+    }
+
+    assert answer_document({"answer_in": "text"}, result) == {"results": [{"price": 28.45}]}
+    assert answer_document({}, result) == result["structuredContent"]
+
+
+def test_an_unknown_place_for_the_answer_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        answer_document({"answer_in": "somewhere"}, {"content": []})
+
+
+@pytest.mark.parametrize("category", ["cars", "trains"])
+def test_the_car_and_train_categories_have_five_questions_and_sources(category: str) -> None:
+    questions, sources, _, intro = load(category)
+
+    assert len(questions) == 5
+    assert sources
+    assert intro
+
+
+def test_the_trains_questions_include_the_routes_where_a_bus_is_cheaper() -> None:
+    questions, sources, _, _ = load("trains")
+
+    routes = {(question["origin"], question["destination"]) for question in questions}
+    assert {("Rome", "Naples"), ("Bologna", "Venice")} <= routes
+    assert sources["virail"]["only"] == TRAINS_ONLY
+
+
+def test_a_price_in_another_currency_than_most_sources_is_left_out_of_the_point() -> None:
+    cells = {"a": cell(22.0, "USD"), "b": cell(17.0, "EUR"), "c": cell(28.0, "EUR")}
+
+    assert cheapest_shares(cells) == {"b": 1.0}
+
+
+def test_no_currency_in_the_majority_means_nobody_gets_the_point() -> None:
+    cells = {
+        "a": cell(22.0, "USD"),
+        "b": cell(20.0, "USD"),
+        "c": cell(17.0, "EUR"),
+        "d": cell(28.0, "EUR"),
+    }
+
+    assert cheapest_shares(cells) == {}
