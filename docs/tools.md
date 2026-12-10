@@ -55,7 +55,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
 | `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
-| `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 4th of 4 |
+| `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
 | `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 3rd of 3, out: Italy only |
 | `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | unverified | third-party hosted | no | off | not compared: needs `APIFY_API_TOKEN` |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
@@ -170,6 +170,11 @@ Notes from the last check:
   cheaper on two of five questions and neither source of it is on, because both are run by
   third parties; switching `carrentalbrain` on (delete its name from
   `disabledMcpjsonServers`) would add it.
+- **Owner's decision, 2026-12-10:** `octotrip-cars` is switched on to get the DiscoverCars
+  inventory, in place of the higher-ranked `carrentalbrain`: its rank came from one question
+  without offers (Santorini), it has one read-only tool against ten, and it does not steer
+  the assistant. Nobody read its server's code, which runs on its operator's machine; the
+  safeguard is what is sent to it (place and dates only).
 - **`cheapcarrent`:** 2 tools, `list_locations` and `search_cars`, both read-only; no key. The
   operator is an Estonian company, the repository sits on a personal account, and the npm
   package its registry entry names is not published, so only the hosted server can be used.
