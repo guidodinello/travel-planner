@@ -56,8 +56,8 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
 | `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
-| `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 3rd of 3, out: Italy only |
-| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | verified | third-party hosted | no | off | not compared yet: key supplied 2026-12-10 |
+| `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 4th of 4, out: Italy only |
+| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | verified | third-party hosted | no | on | [Trains](eval/trains.md): 1st of 4 on one run a question, routed as the second train source, see the notes |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
@@ -126,6 +126,23 @@ Notes from the last check:
   read at its trains only, on two (and the one it had for Bologna to Venice needs a change);
   `italian-trains` on the three Italian ones. `kombo` is on. It is not always the lowest:
   it shows 25 trains a search, and `italian-trains` listed a cheaper one for Rome to Naples.
+- **Trains comparison with `apify-trains`, 2026-12-10 (second run of the day):** the
+  numbers are in [eval/trains.md](eval/trains.md). `apify-trains` had a priced train on all
+  five questions and the lowest or level price on each, because it returns the whole day
+  where `kombo` returns 25 trains and `virail` its 10 cheapest connections. It was run once
+  per question, the others three times, so its row is one reading. Its Trenitalia prices
+  matched `italian-trains`, which reads `lefrecce.it`, on two of the three Italian
+  questions and were 3% lower on the third; it had Italo on all three. It is slow: 16 to
+  44 s a search against 3 to 5 s for `kombo`.
+- **Train routing adds `apify-trains` to the winner of the first run.** The ranking rule
+  puts it first, but `kombo` stays the first source asked: it is ten times faster, costs
+  nothing and covers every country, while `apify-trains` spends the owner's credit on
+  every search, covers Italy, Spain and Trenitalia's Milan to Paris, and is two Actors
+  written by individuals. `apify-trains` is on for one use: the whole day of a chosen
+  route and date, with Italo next to Trenitalia. This is the orchestrator's choice
+  (2026-12-10), made by a rule written before the run (Italo priced on the three Italian
+  questions, Trenitalia within 10% of `italian-trains`); the owner can reverse it by adding
+  the name back to `disabledMcpjsonServers`.
 - **`kombo`:** owner's decision, 2026-12-10: integrate it although Kombo does not document the
   endpoint (it was found by trying the address and looks like the backend of Kombo's ChatGPT
   app). It may change or close without notice; the smoke case will show it. One tool,
@@ -151,13 +168,32 @@ Notes from the last check:
   keeps the Italo path off, which is one more reason it stays switched off. It takes
   Trenitalia's station names, a search takes 7 to 17 s, and a price is the total for the
   passengers asked. Needs Node 22.18 or later.
-- **`apify-trains`, first run 2026-12-10:** with the owner's token, one Trenitalia search (Rome to Naples) took about 30 s and found 67 trains. The answer is a run summary; the trains are read with a second call, `get-dataset-items`, on the dataset id it names. The tool names join owner and Actor with two hyphens (`polyglot-data--trenitalia-italo-train-prices`). It is not in the trains comparison yet. Earlier note, before the key:
-  wired for the owner to try, not run. Apify's MCP server answers 401
-  without a token; `.mcp.json` sends `APIFY_API_TOKEN` as a bearer token and loads two
-  Actors only. Apify has a free plan with no card (its pricing page, read 2026-12-10); each
-  Actor charges about 1 USD per 1,000 trains from that credit. The smoke case's tool name
-  and arguments come from the Actors' pages and were not run: if the name is wrong the
-  smoke check lists the real ones.
+- **`apify-trains`:** Apify's MCP server answers 401 without a token; `.mcp.json` sends
+  `APIFY_API_TOKEN` as a bearer token and loads two Actors only. The live list has six
+  tools: the two Actors (`polyglot-data--trenitalia-italo-train-prices`,
+  `phantom-x64--spain-train-fares-scraper`; owner and Actor joined with two hyphens) and
+  four Apify adds by itself, `get-actor-run`, `get-dataset-items`,
+  `get-key-value-store-record` and `abort-actor-run`. An Actor tool waits at most 45 s
+  (`waitSecs`) and answers with a run summary: `status`, `runId` and the dataset id at
+  `storages.datasets.default.id`. The trains are read with `get-dataset-items`, whose
+  `limit` defaults to 20. A run that is still `RUNNING` is waited for with
+  `get-actor-run`. The Italian Actor takes city or station names and asks Trenitalia,
+  Italo and Ouigo Spain; its Italo results are direct trains only. The Spanish Actor has
+  Renfe and Ouigo, no Iryo, and its page says Renfe trips from 2027-01-25 are on a booking
+  system it does not read yet. The Italian Actor's page says it "does not log in or buy
+  tickets" and reads "the operators' own booking systems"; it does not say whether reading
+  an Italo price opens a booking as `italian-trains` does, and its code runs on Apify
+  where it cannot be read. That is not verified.
+- **`apify-trains`, cost (Apify's run records, 2026-12-10):** the Italian Actor charges
+  0.001 USD for each train saved and 0.00005 USD for a start; the Spanish one 0.001 USD a
+  train and no start. No platform usage is charged on top. Measured: 0.104 USD for Rome to
+  Naples with both operators (104 trains), 0.050 USD for Bologna to Venice (50), 0.083 USD
+  for Milan to Rome (83), 0.021 USD for Madrid to Barcelona (21), 0.002 USD for Milan to
+  Paris (2), 0.067 USD for the smoke case (Trenitalia only, 67). Neither the Italian Actor
+  nor `get-dataset-items` can cap what a run saves. Apify's free plan includes 5 USD a
+  month with no card, not carried over, and blocks the account when it is used up (its
+  pricing page, read 2026-12-10). The comparison made six runs, one trial and five
+  questions, for 0.36 USD. Every smoke check is one more run.
 - **Cars comparison, 2026-12-10:** all four sources answered; `octotrip-cars` had no offer list
   for Santorini. `cheapcarrent` was lowest on three questions (Malaga, Lisbon, Santorini) and
   the DiscoverCars sources on two, by a wide margin (Rome, a week: 26 EUR against 64 EUR;

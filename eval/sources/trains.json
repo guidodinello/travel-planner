@@ -1,5 +1,5 @@
 {
-  "_readme": "How each train source is asked. Same fields as eval/sources/flights.json. `only` keeps the results of one kind: `path` is the field that says the kind and `matches` the pattern every part of it must match. `italian-trains` is asked for Trenitalia only (see docs/tools.md).",
+  "_readme": "How each train source is asked. Same fields as eval/sources/flights.json. `only` keeps the results of one kind: `path` is the field that says the kind and `matches` the pattern every part of it must match. `italian-trains` is asked for Trenitalia only (see docs/tools.md). `apify-trains` starts an Apify Actor run and answers with a run summary: `then` waits for the run and reads its dataset. It is capped to one run a question because every run spends the owner's Apify credit.",
   "kombo": {
     "server": "kombo",
     "vendor_hosted": true,
@@ -54,6 +54,95 @@
     "only": {
       "path": "transport",
       "matches": "^train$"
+    }
+  },
+  "apify-trains": {
+    "server": "apify-trains",
+    "vendor_hosted": false,
+    "max_runs": 1,
+    "results": "items",
+    "item_currency": "currency",
+    "then": [
+      {
+        "tool": "get-actor-run",
+        "arguments": {
+          "runId": "{runId}",
+          "waitSecs": 45
+        }
+      },
+      {
+        "tool": "get-dataset-items",
+        "arguments": {
+          "datasetId": "{storages.datasets.default.id}",
+          "limit": 1000
+        },
+        "require": {
+          "status": "SUCCEEDED"
+        }
+      }
+    ],
+    "by_kind": {
+      "italy": {
+        "tool": "polyglot-data--trenitalia-italo-train-prices",
+        "arguments": {
+          "routes": [
+            {
+              "from": "{origin}",
+              "to": "{destination}",
+              "date": "{depart_in_days|%Y-%m-%d}"
+            }
+          ],
+          "operators": [
+            "trenitalia",
+            "italo"
+          ],
+          "adults": 1,
+          "waitSecs": 45
+        },
+        "price": "pricePerAdult",
+        "stops": "changes"
+      },
+      "cross-border": {
+        "tool": "polyglot-data--trenitalia-italo-train-prices",
+        "arguments": {
+          "routes": [
+            {
+              "from": "{origin}",
+              "to": "{destination}",
+              "date": "{depart_in_days|%Y-%m-%d}"
+            }
+          ],
+          "operators": [
+            "trenitalia",
+            "italo"
+          ],
+          "adults": 1,
+          "waitSecs": 45
+        },
+        "price": "pricePerAdult",
+        "stops": "changes"
+      },
+      "spain": {
+        "tool": "phantom-x64--spain-train-fares-scraper",
+        "arguments": {
+          "routes": [
+            "{origin} -> {destination}"
+          ],
+          "startDate": "{depart_in_days|%Y-%m-%d}",
+          "days": 1,
+          "operators": [
+            "renfe",
+            "ouigo"
+          ],
+          "output": "trains",
+          "waitSecs": 45
+        },
+        "price": "price",
+        "only": {
+          "path": "recordType",
+          "matches": "^train$"
+        }
+      }
     }
   }
 }

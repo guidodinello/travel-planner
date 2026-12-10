@@ -1,11 +1,11 @@
 {
-  "_readme": "Fixed questions for the trains comparison: trains only, with a price. Public routes and relative dates only. `depart_in_days` is days from the day the script runs. `origin_station_it` and `destination_station_it` are Trenitalia's station names, for a source that covers Italy only; a question without them is one that source cannot answer.",
+  "_readme": "Fixed questions for the trains comparison: trains only, with a price. Public routes and relative dates only. `depart_in_days` is days from the day the script runs. `origin_station_it` and `destination_station_it` are Trenitalia's station names, for a source that covers Italy only; a question without them is one that source cannot answer. `kind` says where the route is (`italy`, `spain`, `cross-border`), for a source that asks a different tool for each.",
   "intro": [
     "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
     "price of a train the source returned for one adult (median over the runs), with the",
     "changes of that train. Buses, flights and carpools are left out."
   ],
-  "notes": "Every source was asked for one adult, one way, prices in EUR, and read at its trains only. `kombo` returns at most 25 trains for one search, and not the 25 cheapest, so its lowest price can be above a train it did not list (Rome to Naples: 15 EUR against 13 EUR on `italian-trains`); a time window shows the rest. `virail` returns its 10 cheapest connections of any kind: where a bus, a carpool or a flight is cheaper it has no train to show (Rome to Naples, Milan to Paris, Milan to Rome), and the one train it had for Bologna to Venice needs a change. That is the gap this comparison was set up to measure. Its failures are its empty first reply to a search it has not cached; the later runs answered. `italian-trains` covers Italy only and was asked for Trenitalia only, so the two questions outside Italy fail by design and put it out under the ranking rule; on the three Italian questions it listed the most trains. A source that needs a key nobody supplied (`apify-trains`) is not in this table.",
+  "notes": "Every source was asked for one adult, one way, prices in EUR, and read at its trains only. `kombo` returns at most 25 trains for one search, and not the 25 cheapest, so its lowest price can be above a train it did not list (Rome to Naples: 15 EUR against 13 EUR on `italian-trains`); a time window shows the rest. `virail` returns its 10 cheapest connections of any kind: where a bus, a carpool or a flight is cheaper it has no train to show (Rome to Naples, Milan to Paris, Milan to Rome), and the one train it had for Bologna to Venice needs a change. That is the gap this comparison was set up to measure. Its failures are its empty first reply to a search it has not cached; the later runs answered. `italian-trains` covers Italy only and was asked for Trenitalia only, so the two questions outside Italy fail by design and put it out under the ranking rule; on the three Italian questions it listed the most trains. `apify-trains` was run once per question, not three times, because every run spends the owner's Apify credit: its cells are one reading, not a median. It starts an Apify Actor run and its trains are read with a second call, so a search takes 16 to 44 s. It asked one Actor for Trenitalia and Italo (the three Italian questions and Milan to Paris) and another for Renfe and Ouigo (Madrid to Barcelona); it has no Iryo. It returned the whole day, which is why it is lowest or level everywhere: 104 trains for Rome to Naples (29 of them Italo, from 14.90 EUR), 50 for Bologna to Venice (12 Italo, from 12.90 EUR, the lowest of the route), 83 for Milan to Rome (24 Italo, from 29.90 EUR). Its lowest Trenitalia price matched `italian-trains`, which reads Trenitalia's own site, on Rome to Naples and Milan to Rome (12.90 and 17.90 EUR) and was 13.45 against 13.90 EUR on Bologna to Venice. The six runs made for this table and its trial cost 0.36 USD of Apify credit (0.001 USD a train, 0.00005 USD a start; the Spanish Actor has no start charge).",
   "questions": [
     {
       "id": "bus-is-cheaper-rome-naples",
@@ -14,7 +14,8 @@
       "destination": "Naples",
       "origin_station_it": "Roma Termini",
       "destination_station_it": "Napoli Centrale",
-      "depart_in_days": 30
+      "depart_in_days": 30,
+      "kind": "italy"
     },
     {
       "id": "bus-is-cheaper-bologna-venice",
@@ -23,21 +24,24 @@
       "destination": "Venice",
       "origin_station_it": "Bologna Centrale",
       "destination_station_it": "Venezia S. Lucia",
-      "depart_in_days": 21
+      "depart_in_days": 21,
+      "kind": "italy"
     },
     {
       "id": "spain-high-speed",
       "label": "Madrid to Barcelona, in 30 days",
       "origin": "Madrid",
       "destination": "Barcelona",
-      "depart_in_days": 30
+      "depart_in_days": 30,
+      "kind": "spain"
     },
     {
       "id": "cross-border",
       "label": "Milan to Paris, in 45 days",
       "origin": "Milan",
       "destination": "Paris",
-      "depart_in_days": 45
+      "depart_in_days": 45,
+      "kind": "cross-border"
     },
     {
       "id": "hard-far-ahead",
@@ -46,7 +50,8 @@
       "destination": "Rome",
       "origin_station_it": "Milano Centrale",
       "destination_station_it": "Roma Termini",
-      "depart_in_days": 120
+      "depart_in_days": 120,
+      "kind": "italy"
     }
   ]
 }
