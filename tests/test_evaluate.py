@@ -9,6 +9,9 @@ from datetime import date
 import pytest
 from evaluate import (
     DOCS_DIR,
+    PRIVATE_INSIDE,
+    PRIVATE_MISSING,
+    PRIVATE_OUTSIDE,
     RESULTS_DIR,
     Cell,
     Measurement,
@@ -406,6 +409,87 @@ def test_a_missing_or_non_numeric_reading_is_not_usable():
     assert read_values({"values": {}}, {"duration_s": 90}, {"minutes": [1, 2]})["count"] == 0
 
 
+PRIVATE_MINUTES = {**MINUTES, "reading_private": True}
+
+
+def test_a_private_reading_inside_its_range_counts_and_its_value_is_not_kept():
+    values = read_values(PRIVATE_MINUTES, {"duration_s": 12412}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (1, PRIVATE_INSIDE)
+
+
+def test_a_private_reading_outside_its_range_does_not_count_and_its_value_is_not_kept():
+    values = read_values(PRIVATE_MINUTES, {"duration_s": 207}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (0, PRIVATE_OUTSIDE)
+
+
+def test_a_private_source_that_gave_no_reading_says_so():
+    values = read_values(PRIVATE_MINUTES, {}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (0, PRIVATE_MISSING)
+
+
+def test_no_private_marker_holds_a_number():
+    assert not any(
+        character.isdigit()
+        for marker in (PRIVATE_INSIDE, PRIVATE_OUTSIDE, PRIVATE_MISSING)
+        for character in marker
+    )
+
+
+def test_google_maps_is_compared_without_storing_what_it_answered():
+    """Google's terms forbid storing Maps content: the spec must say so, and no committed
+    result may hold a value from it."""
+    _, sources, _, _ = load("maps")
+    stored = [
+        measurement["reading"]
+        for results in RESULTS_DIR.glob("*.json")
+        for measurement in json.loads(results.read_text())["measurements"]
+        if measurement["source"] == "google-maps" and measurement.get("reading")
+    ]
+
+    assert sources["google-maps"]["reading_private"] is True
+    assert set(stored) <= {PRIVATE_INSIDE, PRIVATE_OUTSIDE, PRIVATE_MISSING}
+    assert all(
+        measurement["lowest"] is None
+        for results in RESULTS_DIR.glob("*.json")
+        for measurement in json.loads(results.read_text())["measurements"]
+        if measurement["source"] == "google-maps"
+    )
+
+
+def test_a_duration_written_as_seconds_in_text_is_read_as_minutes():
+    _, sources, _, _ = load("maps")
+    spec = for_question(sources["google-maps"], {"kind": "transit"})
+
+    values = read_values(
+        {**spec, "reading_private": False},
+        {"routes": [{"duration": "600s"}]},
+        {"minutes": [5, 30]},
+    )
+
+    assert (values["count"], values["reading"]) == (1, "10 min")
+
+
+def test_a_departure_time_is_sent_only_for_a_question_that_sets_one():
+    questions, sources, _, _ = load("maps")
+    by_id = {question["id"]: question for question in questions}
+
+    def arguments(question_id):
+        question = by_id[question_id]
+        spec = for_question(sources["google-maps"], question)
+        return fill(spec["arguments"], in_source_words(question, spec), TODAY)
+
+    transit = arguments("transit-inside-a-city")
+    drive = arguments("drive-between-cities")
+
+    assert transit["travelMode"] == "TRANSIT"
+    assert transit["departureTime"] == "2027-01-15T10:00:00+01:00"
+    assert drive["travelMode"] == "DRIVE"
+    assert "departureTime" not in drive
+
+
 def test_a_cell_shows_its_reading_and_marks_one_outside_the_range():
     inside = Cell(1, (), 1, None, None, None, 1.0, "207 min")
     outside = Cell(1, (), 0, None, None, None, 1.0, "3 min")
@@ -500,11 +584,11 @@ def test_result_document_reads_json_that_follows_a_sentence():
     assert result_document(result) == [{"price": 25}]
 
 
-@pytest.mark.parametrize("category", ["maps", "ferries", "rail-bus"])
-def test_every_ground_category_has_five_questions_and_a_source(category):
+@pytest.mark.parametrize(("category", "asked"), [("maps", 6), ("ferries", 5), ("rail-bus", 5)])
+def test_every_ground_category_has_its_questions_and_a_source(category, asked):
     questions, sources, _, intro = load(category)
 
-    assert len(questions) == 5
+    assert len(questions) == asked
     assert sources
     assert intro
 

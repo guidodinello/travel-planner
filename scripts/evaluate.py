@@ -27,6 +27,8 @@ A source that mixes kinds of result is read at one kind only when it declares `o
 A category without prices (travel times, places) is answered with a reading: the source spec
 names the values (`values`) and each question fixes the range a right answer falls in
 (`expect`). A reading outside its range is not a usable result.
+A source declared `reading_private` has its reading checked and never written down: only
+whether it was inside the range is kept. Google's terms forbid storing its Maps content.
 """
 
 import argparse
@@ -69,6 +71,12 @@ PRICE_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 TOKEN = re.compile(r"\{([a-z_]+)(?:\|([^}]+))?\}")
 OMIT = object()
+
+# What is recorded for a source whose reading may not be stored (`reading_private`).
+# `money` adds "(not the expected answer)" to the last two.
+PRIVATE_INSIDE = "inside the expected range, value not stored"
+PRIVATE_OUTSIDE = "value not stored"
+PRIVATE_MISSING = "no reading"
 
 
 class AnswerIn(StrEnum):
@@ -270,7 +278,8 @@ def read_values(
     A question expects either a range, `[low, high]`, or one of a few answers,
     `{"one_of": [...]}`. The result is usable (`count` 1) only when every expected value is
     there and right. The reading is kept as text either way, so a wrong answer shows in the
-    report.
+    report. For a source declared `reading_private` the value is checked and dropped: the
+    reading says only whether it was inside the range.
     """
     shown = []
     right = True
@@ -291,13 +300,18 @@ def read_values(
         low, high = expected
         right = right and low <= number <= high
         shown.append(f"{number:.{how.get('digits', 0)}f}{how.get('unit', '')}")
+    usable = right and bool(shown)
+    if spec.get("reading_private"):
+        reading = PRIVATE_INSIDE if usable else PRIVATE_OUTSIDE if shown else PRIVATE_MISSING
+    else:
+        reading = ", ".join(shown) or None
     return {
-        "count": 1 if right and shown else 0,
+        "count": 1 if usable else 0,
         "lowest": None,
         "median": None,
         "currency": None,
         "lowest_stops": None,
-        "reading": ", ".join(shown) or None,
+        "reading": reading,
     }
 
 

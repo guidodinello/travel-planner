@@ -35,11 +35,11 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no | on | not compared |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
-| `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 1st of 2 |
+| `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
 | `virail` | Buses, and the cheapest connection of any kind | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5. [Trains](eval/trains.md): 2nd of 3, a train on 2 of 5 |
-| `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 2nd of 2, out: no travel times |
-| `google-maps` | Places, travel times with traffic and transit, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs `GOOGLE_MAPS_API_KEY` |
+| `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 3rd of 3, out: no travel times |
+| `google-maps` | Travel times by car, foot, bike and public transport, places, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite), [service terms, section 10](https://cloud.google.com/maps-platform/terms/maps-service-terms), [platform terms](https://cloud.google.com/maps-platform/terms), [demo key terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) | 2026-12-10 | verified | vendor-hosted | no | off | [Maps](eval/maps.md): 1st of 3; off by the owner's decision, see the notes |
 | `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `open-meteo` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `open-meteo-mcp-server` 2.5.8 (latest, published 2026-12-06: three days old) in `package-lock.json` | [repo README](https://github.com/cmer81/open-meteo-mcp) | 2026-12-09 | verified | pass, with one setting | no | on | [Weather](eval/weather.md): 1st of 2 |
 | `frankfurter` | Currency conversion (unofficial, Frankfurter data) | npm `frankfurter-mcp` 1.0.2 (latest, published 2026-10-18) in `package-lock.json` | The package's own README; its listed repository is a collection, [mrfentmen/awesome-mcps](https://github.com/mrfentmen/awesome-mcps). Data: [frankfurter.dev](https://frankfurter.dev) | 2026-12-09 | verified | pass | no | on | [Currency](eval/currency.md): 1st of 2 |
@@ -199,20 +199,64 @@ Notes from the last check:
   answered. `track_price_link` returns a page where a person can leave an email; it sends
   none itself.
 - **`osm`, measured 2026-12-10:** 2 of 6 direct connections to `routing.openstreetmap.de` timed
-  out; the server does not retry, so the tool reports "fetch failed". A repeat works.
-- **`google-maps`:** the tool list answers without a key; a real call answered "Permission
-  denied on the service". It needs a key in the `X-Goog-Api-Key` header. Google documents a
-  free demo key (personal Google account, 100 requests a day) and a free monthly allowance on a
-  billed project, so it is not excluded as needing payment: it is wired, unverified and off
-  until the owner supplies `GOOGLE_MAPS_API_KEY`. Its terms say Maps content must not be stored
-  and must be shown with its source: read them before putting its answers in a trip file.
+  out; the server does not retry, so the tool reports "fetch failed". A repeat works. In the
+  comparison of the same day 3 of its 12 route calls failed that way; each question was still
+  answered in at least one run of three.
+- **Maps comparison, 2026-12-10:** six questions, three runs. `google-maps` answered all six
+  inside the ranges fixed beforehand, 18 calls of 18, the public transport one included (Roma
+  Termini to the Colosseum). `osm` answered the five it has a tool for, with the same readings
+  as on 2026-12-09, and has no public transport. `openstreetmap` is out as before. Google's
+  values are not in the report: see the next note.
+- **`google-maps` ranked first and stays off; `osm` stays the maps source.** Owner's decision,
+  2026-12-10. Three reasons, none of them a measured result. The owner's key is a demo key,
+  and its terms allow evaluation and testing only ("Production use is strictly prohibited").
+  Google's terms forbid storing what it answers, so nothing from it could go into a trip
+  file, where `osm`'s travel times can. And on the five questions both can answer the
+  measurement does not separate them: both were inside every range. What Google adds is
+  public transport, measured on one question. Routing in `CLAUDE.md` is therefore: public
+  transport inside a city goes to `google-maps` in a session that has it, everything else
+  stays on `osm`. To switch it on: a key from a billed project in `GOOGLE_MAPS_API_KEY`
+  (Google's page states a free monthly allowance), then delete its name from
+  `disabledMcpjsonServers`.
+- **Google's terms on storing, read 2026-12-10.** Platform terms 3.2.3: "Customer will not
+  cache Google Maps Content except as expressly permitted under the Maps Service Specific
+  Terms", and no "pre-fetch, index, store, reshare, or rehost". Service terms 10.2.2 allow
+  two things for this product: a cache "for up to thirty (30) consecutive days for the
+  purpose of evaluating and optimizing the performance or display of the Grounded Output",
+  and the chat history of the person who asked, for up to two years. General service terms
+  A.3 allow keeping Google IDs such as `place_id`. 10.3 forbids separating Maps content from
+  the answer and using it to train or improve a model. The product page requires the Google
+  Maps source link right after the content it supports, and an LLM that neither stores nor
+  trains on the content: whether the Claude plan in use meets that is the owner's to check.
+  The rule that follows is in `CLAUDE.md`, "Google Maps".
+- **How the comparison respects that.** `eval/results/` and `docs/eval/` are public and
+  permanent, which is neither of the two permitted caches. The `google-maps` source spec
+  declares `reading_private`: `scripts/evaluate.py` compares the answer with the expected
+  range in memory and records only whether it was inside, plus the latency. A test fails if
+  a committed result holds anything else for `google-maps`. That a yes or no against a range
+  this project fixed, and a latency this project timed, are not Maps content is this
+  project's reading of the terms, not something the terms say. The platform terms also ask
+  that a published benchmark of the service can be replicated: the questions, the source
+  spec and the command are in this repository. Not settled: whether the platform terms'
+  clause against use "with or near a non-Google Map" covers this product; the comparison
+  shows no map.
+- **`google-maps`:** 6 tools: `compute_routes`, `search_places`, `search_along_route`,
+  `lookup_weather`, `resolve_names`, `resolve_maps_urls`. The tool list answers without a key;
+  a call needs one in the `X-Goog-Api-Key` header. With the owner's demo key (personal Google
+  account, 100 requests a day, counted per request) every call was answered. The live list
+  names parameters in camelCase (`travelMode`, `departureTime`, `textQuery`); Google's
+  reference pages write them in snake_case. The live list wins. `compute_routes` returns a
+  distance, a duration as text in seconds, a Google Maps link and a token; no steps, lines or
+  stops. `search_places` returns coordinates, Google Maps links and a summary. The smoke
+  case checks a distance and prints no value. Calls made on 2026-12-10 for this work: 2 to
+  learn the answer shape, 18 in the comparison and 2 in the smoke check: 22 of the day's 100.
 - **`mapbox`:** answers 401 and wants an OAuth sign-in to a Mapbox account. The smoke check
   reports it as `SKIP`.
 - **Weather comparison, 2026-12-09:** both Open-Meteo servers gave the same temperature on all
   five questions, the year-old one included; they read the same service. `open-meteo` is first
   on latency, which its cache flatters (see the report's notes). A third candidate, gbrigandi's
   `mcp-server-openmeteo`, is under "Failing or dropped". Google's maps server has a weather
-  tool; it is not compared because it needs a key.
+  tool; it is not compared.
 - **`open-meteo`:** 17 tools, no key. It loads a `.env` file from the directory it starts in;
   `DOTENV_CONFIG_PATH=/dev/null` in `.mcp.json` stops that. Its release was three days old when
   it was pinned: re-check it before the next upgrade.
