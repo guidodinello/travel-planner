@@ -132,6 +132,16 @@ these servers change, and several are unofficial.
 - "No sailing found" on `ferryhopper` means it had none to show for that date. Winter and
   far-ahead timetables are often not published: say that, and do not say the route does not
   run.
+- `virail` `search_transport` returns the 10 cheapest connections and nothing else, with no
+  filter by kind of transport. Where buses are cheaper than trains (Rome to Naples, Bologna to
+  Venice) the list holds no train at all, on any date. Never read that as "no trains run" or
+  "the timetable is not published": say that the source only showed its 10 cheapest, give the
+  `open_full_results` link, and look the train up with `tavily` or `firefox`.
+- A `virail` search it has not run before comes back empty after about 11 seconds: its server
+  closes the reply while the search is still running. That is not "no results". Wait about 15
+  seconds and send exactly the same search again; the repeat answers from its cache.
+- An `osm` error "fetch failed" means its public routing service refused the connection, which
+  it does now and then. Send the same request once more before reporting a failure.
 - Use `virail` only for `search_transport`, `resolve_place` and `get_price_calendar`. Its
   lodging, activity and car tools are not measured and are not routed.
 - `openstreetmap`, `google-maps` and `mapbox` are configured and switched off. `openstreetmap`
