@@ -29,7 +29,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 
 | Name | For | Pinned | Docs | Last checked | Status | Gate | Robots ignored | Enabled | Measured |
 |---|---|---|---|---|---|---|---|---|---|
-| `skiplagged` | Flights and hotels (also cars, not used yet) | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3 |
+| `skiplagged` | Flights, hotels and car hire | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3. [Cars](eval/cars.md): 3rd of 4, routed as the second car source, see the notes |
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
 | `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
@@ -37,7 +37,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
 | `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 1st of 2 |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
-| `virail` | Trains and buses | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5 |
+| `virail` | Buses, and the cheapest connection of any kind | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5. [Trains](eval/trains.md): 2nd of 3, a train on 2 of 5 |
 | `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 2nd of 2, out: no travel times |
 | `google-maps` | Places, travel times with traffic and transit, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs `GOOGLE_MAPS_API_KEY` |
 | `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
@@ -52,6 +52,12 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
 | `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
+| `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
+| `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
+| `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
+| `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 4th of 4 |
+| `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 3rd of 3, out: Italy only |
+| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | unverified | third-party hosted | no | off | not compared: needs `APIFY_API_TOKEN` |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
@@ -115,7 +121,77 @@ Notes from the last check:
   connections sorted by price, with no filter: Rome to Naples on three dates gave buses and
   carpools only (two regional train-plus-bus options a week ahead, no high-speed train), while
   Madrid to Barcelona gave 10 trains. So it cannot answer "which trains run" where buses are
-  cheaper.
+  cheaper. Trains are routed to `kombo` since 2026-12-10.
+- **Trains comparison, 2026-12-10:** `kombo` had a priced train on all five questions; `virail`,
+  read at its trains only, on two (and the one it had for Bologna to Venice needs a change);
+  `italian-trains` on the three Italian ones. `kombo` is on. It is not always the lowest:
+  it shows 25 trains a search, and `italian-trains` listed a cheaper one for Rome to Naples.
+- **`kombo`:** owner's decision, 2026-12-10: integrate it although Kombo does not document the
+  endpoint (it was found by trying the address and looks like the backend of Kombo's ChatGPT
+  app). It may change or close without notice; the smoke case will show it. One tool,
+  `search-trips`, read-only: one adult, one way, optional kind of transport and time window.
+  Its answer's text and structured content hold only a summary and a line telling the
+  assistant not to list the options; the trips are in the answer's `_meta`, next to the
+  operators' logos as pictures. An MCP client does not hand `_meta` to the model, so
+  `.mcp.json` starts `scripts/kombo_trains.py`, which makes the same call and returns the
+  trips as JSON. Whether Claude Code shows `_meta` was not tested: the pictures alone make
+  the raw answer unfit to pass on. Kombo marks local times as UTC; the wrapper drops the
+  mark. Every link carries Kombo's partner tag, passed on as returned. Its legal notice
+  allows personal and private use. On 2026-12-10 one fare was far off the operator's: a
+  regional train Rome to Naples at 44.40 EUR, 14.05 EUR on Trenitalia's own site for the
+  same train. The research found it selling fewer days ahead than the operators; the
+  comparison's 120-day question did return trains.
+- **`italian-trains`:** 8 tools, no key; the train ones are `search_train_locations`,
+  `search_train_journeys`, `get_train_status`, `get_station_board`. It asks `lefrecce.it` for
+  Trenitalia. For Italo it logs in anonymously, creates a booking on Italo's server to read
+  the price and deletes it: nothing is paid and no traveller detail is sent, but it is a
+  write on a seller's booking system, so this project asks it with `provider: "trenitalia"`
+  only (the orchestrator's choice, 2026-12-10; the owner can reverse it). That is a
+  parameter of each call, not a setting of the server: nothing but the rule in `CLAUDE.md`
+  keeps the Italo path off, which is one more reason it stays switched off. It takes
+  Trenitalia's station names, a search takes 7 to 17 s, and a price is the total for the
+  passengers asked. Needs Node 22.18 or later.
+- **`apify-trains`:** wired for the owner to try, not run. Apify's MCP server answers 401
+  without a token; `.mcp.json` sends `APIFY_API_TOKEN` as a bearer token and loads two
+  Actors only. Apify has a free plan with no card (its pricing page, read 2026-12-10); each
+  Actor charges about 1 USD per 1,000 trains from that credit. The smoke case's tool name
+  and arguments come from the Actors' pages and were not run: if the name is wrong the
+  smoke check lists the real ones.
+- **Cars comparison, 2026-12-10:** all four sources answered; `octotrip-cars` had no offer list
+  for Santorini. `cheapcarrent` was lowest on three questions (Malaga, Lisbon, Santorini) and
+  the DiscoverCars sources on two, by a wide margin (Rome, a week: 26 EUR against 64 EUR;
+  Palma, 5 days: 112 EUR against 145 EUR). Skiplagged prices in USD only, so it took no
+  price point and its third place says nothing about its prices.
+- **Car routing adds a second source to the winner.** `cheapcarrent` is the measured winner
+  and is on. `skiplagged` `sk_cars_search` is routed next to it: its server is on anyway, it
+  is vendor-run, and it returned 20 of more than 200 offers where `cheapcarrent` shows 8 of
+  its own marketplace. This is the orchestrator's choice (2026-12-10), not a measured result
+  and not the owner's decision. **Open for the owner:** DiscoverCars' inventory was much
+  cheaper on two of five questions and neither source of it is on, because both are run by
+  third parties; switching `carrentalbrain` on (delete its name from
+  `disabledMcpjsonServers`) would add it.
+- **`cheapcarrent`:** 2 tools, `list_locations` and `search_cars`, both read-only; no key. The
+  operator is an Estonian company, the repository sits on a personal account, and the npm
+  package its registry entry names is not published, so only the hosted server can be used.
+  `price` is one day and `totalPrice` the hire. EUR only, 12:00 only, 30 days at most, 8
+  offers a search, the driver's age accepted and ignored. It states a 17% online booking
+  fee with the rest paid at pick-up, 20 searches a minute per client, and that its API
+  logs the client's address. Its `partner` parameters route links through an affiliate
+  code: never sent. Its terms forbid commercial use without permission.
+- **`skiplagged` cars:** `sk_cars_search` takes an airport code only, has no driver age and
+  prices in USD; `totalPriceInDollars` is the hire. Its links say the offers come from
+  Priceline.
+- **`octotrip-cars`:** 1 tool, `search`; no key. Its README's own example was refused as an
+  automated client when sent with curl; this project's client, under its own name, is
+  answered. Its structured content is its text wrapped in one field, so the comparison reads
+  the text (`answer_in`). Offers are DiscoverCars', two cheapest per car category, with
+  deposit, excess and what is included; links are affiliate links.
+- **`carrentalbrain`:** 10 tools; `search_rentals` is the live search. Its instructions and
+  tool descriptions steer the assistant ("call this FIRST", ask for more results) and most
+  tools ask for the language the person writes in, to count it: data, not followed, never
+  sent. It states a limit of a few new searches per conversation; five in one session were
+  answered. `track_price_link` returns a page where a person can leave an email; it sends
+  none itself.
 - **`osm`, measured 2026-12-10:** 2 of 6 direct connections to `routing.openstreetmap.de` timed
   out; the server does not retry, so the tool reports "fetch failed". A repeat works.
 - **`google-maps`:** the tool list answers without a key; a real call answered "Permission
@@ -208,7 +284,7 @@ gateway, phones home, or asks for files it has no need for.
 
 What the gate cannot see: what is sent inside an encrypted connection to a declared host.
 
-Results, 2026-12-09. The three wired packages were installed from this repo's lockfiles, so
+Results, 2026-12-09, and 2026-12-10 for `italian-trains`. The three wired packages were installed from this repo's lockfiles, so
 what was judged is what runs.
 
 | Source | Verdict | Hosts reached | What was found |
@@ -225,8 +301,9 @@ what was judged is what runs.
 | `osm` (`osm-mcp` 0.3.2) | pass | `nominatim.openstreetmap.org`, `routing.openstreetmap.de` | Clean as shipped: with an empty environment it reached only the two services the one route request needs, started nothing and asked for no file outside its directory. Other tools reach `photon.komoot.io`, the Overpass mirrors and `valhalla1.openstreetmap.de`, all declared in its README; those were read in the source, not observed. |
 | `openstreetmap` (`openstreetmap-mcp` 0.3.0) | pass, with one setting | `nominatim.openstreetmap.org` | Run with `OSM_ENABLE_GEOCODING=true` and one place search: Nominatim only. Its login flow, which would open a local port and write a token file under `~/.config`, was read in the source and not run. |
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
+| `italian-trains` (`italian-travel-search` 0.3.8) | pass, asked for Trenitalia only | `www.lefrecce.it` | Clean as shipped with one Trenitalia search: one host, nothing started, no file outside its directory. Its Italo path (`biglietti.italotreno.com`, `api-biglietti.italotreno.com`: an anonymous login, a booking created and deleted) and its bus tools (FlixBus, Itabus, MarinoBus and two regional operators) were read in the source, not run. |
 
-Static review, same date:
+Static review, same dates:
 
 | Source | Publisher and age | Published package versus repository | Install scripts, child processes, dynamic code |
 |---|---|---|---|
@@ -242,8 +319,9 @@ Static review, same date:
 | `mcp-server-openmeteo` 0.1.0 | GitHub release of 2025-06, one maintainer, no licence file | A compiled binary with no checksum published; the hosts in it were read with `strings`. | Not applicable. |
 | `osm-mcp` 0.3.2 | npm, one maintainer, first release 2026-08 | Provenance attestation present. 2,873 readable lines, not minified. | None. Reads `ORS_API_KEY`, `OSM_USER_AGENT`, `OSM_CACHE_TTL`, `OSM_ALLOW_TOOLS`, `OSM_DENY_TOOLS` and one base address per service. 6 packages in its tree. |
 | `openstreetmap-mcp` 0.3.0 | npm, one maintainer, first release 2026-11-26: two weeks old | Provenance attestation present. 1,794 readable lines, not minified. | No child process or dynamic code. Reads the `OSM_*` variables in its README; with a login it reads and writes a token file in its config directory. 80 packages in its tree (it bundles a web server for a mode not used here). |
+| `italian-travel-search` 0.3.8 | npm, one maintainer, first release 2026-10-26, eight releases, this one five weeks old | Provenance attestation present. 1,896 readable lines, not minified. | None. Reads `HOST` and `PORT` for an HTTP mode not used here. 5 packages in its tree. |
 
-All 210 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+All 211 Node packages in `package-lock.json` have valid registry signatures (`npm audit
 signatures`); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
 
@@ -262,6 +340,15 @@ signatures`); no package in the tree has an install script, and installs run wit
 | Yelp | not wired | [repo](https://github.com/Yelp/yelp-mcp) | 2026-12-09 | Yelp's own server exists but is not published to npm or PyPI: it is cloned and run locally, so it cannot be pinned through a lockfile here. It also needs a Yelp API key. Not run. |
 | Tripadvisor | not wired | [Terra MCP docs](https://docs.terra.tripadvisor.com/reference/mcp) | 2026-12-09 | The one endpoint Tripadvisor documents (`https://docs.terra.tripadvisor.com/mcp`) answered a tool list without sign-in, but it is a developer tool: it browses the API reference and sends API requests that need a partner key. It has no traveller search. Directories also list an endpoint on `tamg.cloud`; no Tripadvisor page names it and it answered 403, so it is not wired. |
 | Booking.com | none | | 2026-12-09 | Its MCP server is for partners only. |
+| `virail` `search_rental_cars` | the live tool | [setup page](https://virail.ai/mcp-setup) | 2026-12-10 | Builds a link to a car search page and returns no price. Not a price source; `virail` itself stays in use for buses. |
+| Perceptlayer (Trainline data) | tool list only | [repo](https://github.com/pratik-dani/trainline-api) | 2026-12-10 | `https://api.perceptlayer.com/mcp` is a paid gateway to scraped data from hundreds of sites, with a key; Trainline protects its site with a bot challenge, which this project does not get around through someone else either. Not wired. |
+| `trvl-mcp` | 1.32.0, by reading | [npm](https://www.npmjs.com/package/trvl-mcp) | 2026-12-10 | Its car search needs a Skyscanner partner key; its README says it reads browser cookies and sends a daily telemetry ping. Not run. |
+| Trenitalia and Renfe servers installed from source | not wired | [api-mcp-trenitalia](https://github.com/jesuscurreripa/api-mcp-trenitalia), [renfe_mcp_server](https://github.com/belgrano9/renfe_mcp_server) | 2026-12-10 | Not published to npm or PyPI, so they cannot be pinned through a lockfile here. `italian-trains` reads the same Trenitalia service. |
+| Timetable-only rail servers | not wired | [Transitous](https://transitous.org), [rail-mcp](https://github.com/dalarso/rail-mcp) | 2026-12-10 | No prices for Italy or Spain. Transitous also limits its API to open-source, non-commercial projects. |
+| Deutsche Bahn based servers | not wired | [european-trains-mcp](https://github.com/oliver-virt/european-trains-mcp) | 2026-12-10 | Prices on DB-operated services only; `bahn.de`'s web API answered 403 from this machine. |
+| OUIGO's own server | tool list only | `https://mcp.ouigo.com` | 2026-12-10 | France and Belgium only: no Spanish station in its list. |
+| Trainline, Omio, SNCF Connect, Rail Europe, Rome2Rio | none | | 2026-12-10 | Each has a ChatGPT app or a partner integration and publishes no MCP address; Rome2Rio's answered 403. |
+| Other car hire servers | by reading | | 2026-12-10 | Gondola (sign-in, and tools that book and cancel), Wingie Enuygun (403), Apify's car scrapers (paid per search), and servers for one supplier or one region. |
 
 What stands in for them: `tavily_search` for lodging ideas and for Reddit threads, then the
 `firefox` fallback for a page that needs a real browser.

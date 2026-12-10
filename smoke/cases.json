@@ -390,5 +390,132 @@
       "coverage.passports",
       "coverage.destinations"
     ]
+  },
+  "cheapcarrent": {
+    "tool": "search_cars",
+    "arguments": {
+      "iata": "AGP",
+      "pickup_date": "{today+30|%Y-%m-%d}",
+      "return_date": "{today+33|%Y-%m-%d}",
+      "limit": 3
+    },
+    "expect": [
+      {
+        "path": "data",
+        "min_length": 1
+      },
+      {
+        "path": "data.0.totalPrice",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "data.0.totalPrice",
+      "data.0.currency"
+    ]
+  },
+  "octotrip-cars": {
+    "tool": "search",
+    "arguments": {
+      "location": "Malaga Airport",
+      "pickup_date": "{today+30|%Y-%m-%d}",
+      "dropoff_date": "{today+33|%Y-%m-%d}",
+      "currency": "EUR"
+    },
+    "expect": [
+      {
+        "text_matches": "price_per_day[^0-9]{1,8}\\d"
+      }
+    ]
+  },
+  "carrentalbrain": {
+    "tool": "search_rentals",
+    "arguments": {
+      "airport": "AGP",
+      "pickup_date": "{today+30|%Y-%m-%d}",
+      "dropoff_date": "{today+33|%Y-%m-%d}",
+      "pickup_time": "12:00",
+      "dropoff_time": "12:00",
+      "currency": "EUR",
+      "limit": 3
+    },
+    "expect": [
+      {
+        "path": "offers",
+        "min_length": 1
+      },
+      {
+        "path": "offers.0.total",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "offers.0.total",
+      "currency"
+    ]
+  },
+  "kombo": {
+    "tool": "search_trips",
+    "arguments": {
+      "origin": "Rome",
+      "destination": "Naples",
+      "date": "{today+30|%Y-%m-%d}",
+      "kind": "train"
+    },
+    "expect": [
+      {
+        "path": "trips",
+        "min_length": 1
+      },
+      {
+        "path": "trips.0.price",
+        "greater_than": 0
+      }
+    ],
+    "show": [
+      "count",
+      "trips.0.price",
+      "trips.0.currency"
+    ]
+  },
+  "italian-trains": {
+    "tool": "search_train_journeys",
+    "arguments": {
+      "origin": "Roma Termini",
+      "destination": "Napoli Centrale",
+      "date": "{today+30|%Y-%m-%d}",
+      "adults": 1,
+      "provider": "trenitalia",
+      "limit": 5
+    },
+    "expect": [
+      {
+        "path": "journeys",
+        "min_length": 1
+      },
+      {
+        "text_matches": "\"amount\": \\d"
+      }
+    ],
+    "show": [
+      "total"
+    ]
+  },
+  "apify-trains": {
+    "tool": "polyglot-data-slash-trenitalia-italo-train-prices",
+    "arguments": {
+      "routes": [
+        {
+          "from": "Roma Termini",
+          "to": "Napoli Centrale",
+          "date": "{today+30|%Y-%m-%d}"
+        }
+      ],
+      "operators": [
+        "trenitalia"
+      ],
+      "adults": 1
+    },
+    "expect": []
   }
 }

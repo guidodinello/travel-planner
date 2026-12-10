@@ -19,8 +19,8 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 ## Sources
 
 Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
-from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains and buses
-from `virail`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
+from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains from
+`kombo`, buses from `virail`, car hire from `cheapcarrent` and `skiplagged`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
 `easyonward`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
 browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
 vendors; the others can break when a site changes, and each one can be removed without
@@ -58,13 +58,14 @@ a network that breaks IPv6, that is the first thing to check.
 
 ## Secrets
 
-Two values and an optional third, supplied by you. They are never committed and Claude is told never to read them.
+Two values and two optional ones, supplied by you. They are never committed and Claude is told never to read them.
 
 | Variable | What it is | Where to get it |
 |---|---|---|
 | `TAVILY_API_KEY` | Tavily API key | [app.tavily.com](https://app.tavily.com) |
 | `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
 | `GOOGLE_MAPS_API_KEY` | Optional. A Google Maps demo key or API key, for the `google-maps` server, which is switched off until it is verified. | [Maps Demo Key](https://developers.google.com/maps/ai/grounding-lite): free, personal Google account, 100 requests a day. Read its terms first: Google does not allow its Maps content to be stored. |
+| `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, which is switched off and has not been run. Every search spends Apify credit. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
 
 `.mcp.json` only references the variables. `./run <command>` puts the values in the command's
 environment, from the first of these that exists:
@@ -110,6 +111,8 @@ unit tests for the script's own logic (`uv run pytest`).
 ./run scripts/evaluate.py maps               # travel times and a place lookup
 ./run scripts/evaluate.py ferries
 ./run scripts/evaluate.py rail-bus
+./run scripts/evaluate.py trains             # trains only, with a price
+./run scripts/evaluate.py cars               # car hire
 ./run scripts/evaluate.py weather
 ./run scripts/evaluate.py currency
 ./run scripts/evaluate.py visas
@@ -132,12 +135,17 @@ other answer does not count as a result.
 
 Lodging prices are compared per night. A source run with robots.txt ignored is capped to one
 run per question, and a source that prices in a currency it picks from the connection's
-location has its results counted and no price recorded.
+location has its results counted and no price recorded. A source that mixes kinds of result
+(trains with buses) is read at one kind only. Prices in different currencies are not
+compared: the lowest-price point is decided among the sources that share the currency most
+of them use.
 
 Every source stays in `.mcp.json`. The ones that did not win are switched off in
 `.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
 it on. Two sources are on by the owner's decision and not by rank: `fli`, third on flights, as
 the independent cross-check, and `airbnb`, which lists homes where the hotel winner does not.
+Skiplagged's car search is routed next to the car hire winner although it ranked third: it
+prices in USD only, so the comparison could not rank its prices (the registry says why).
 A source that needs a sign-in or a key nobody supplied is left out of the comparison. The smoke check and the comparison still run them, so their status stays known.
 
 ## Firefox fallback

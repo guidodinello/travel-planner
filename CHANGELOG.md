@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project bootstrap with dev-standards baseline
+- Train and car hire sources chosen by measurement: `kombo` for trains (through a thin
+  server of this repo's, `scripts/kombo_trains.py`), `cheapcarrent` for car hire with
+  Skiplagged's car search next to it; `italian-trains`, `apify-trains`, `carrentalbrain` and
+  `octotrip-cars` configured and switched off
+- Comparison harness reads a source at one kind of result (`only`), reads an answer from its
+  text when its structured content only wraps it (`answer_in`), and decides the lowest price
+  among the sources that share the majority currency
 - Lodging sources chosen by measurement: Skiplagged for hotels, Airbnb for homes; Trivago,
   MAQAMI and Google Hotels (through Smithery) configured and switched off
 - Weather, currency and visa sources chosen by measurement: `open-meteo`, `frankfurter` and,
