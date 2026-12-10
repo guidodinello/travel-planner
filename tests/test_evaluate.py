@@ -17,7 +17,9 @@ from evaluate import (
     combine,
     extract,
     fill,
+    follow,
     for_question,
+    from_answer,
     in_source_words,
     load,
     money,
@@ -658,3 +660,92 @@ def test_no_currency_in_the_majority_means_nobody_gets_the_point() -> None:
     }
 
     assert cheapest_shares(cells) == {}
+
+
+RUN_SUMMARY = {
+    "structuredContent": {
+        "runId": "run-1",
+        "status": "SUCCEEDED",
+        "storages": {"datasets": {"default": {"id": "set-1", "itemCount": 2}}},
+    }
+}
+READ_THE_DATASET = {
+    "tool": "get-dataset-items",
+    "arguments": {"datasetId": "{storages.datasets.default.id}", "limit": 1000},
+    "require": {"status": "SUCCEEDED"},
+}
+
+
+def answering(*answers):
+    """A stand-in for the server: records each call and gives the next prepared answer."""
+    calls = []
+    remaining = list(answers)
+
+    def call(tool, arguments):
+        calls.append((tool, arguments))
+        return remaining.pop(0)
+
+    return call, calls
+
+
+def test_a_follow_up_call_is_built_from_the_answer_before_it() -> None:
+    trains = {"structuredContent": {"items": [{"pricePerAdult": 12.9, "currency": "EUR"}]}}
+    call, calls = answering(trains)
+
+    last = follow([READ_THE_DATASET], RUN_SUMMARY, call)
+
+    assert calls == [("get-dataset-items", {"datasetId": "set-1", "limit": 1000})]
+    assert extract({"results": "items", "price": "pricePerAdult"}, result_document(last))[
+        "lowest"
+    ] == pytest.approx(12.9)
+
+
+def test_each_follow_up_call_reads_the_answer_of_the_one_before() -> None:
+    wait = {"tool": "get-actor-run", "arguments": {"runId": "{runId}", "waitSecs": 45}}
+    still_running = {"structuredContent": {"runId": "run-1", "status": "RUNNING"}}
+    call, calls = answering(RUN_SUMMARY, {"structuredContent": {"items": []}})
+
+    follow([wait, READ_THE_DATASET], still_running, call)
+
+    assert [tool for tool, _ in calls] == ["get-actor-run", "get-dataset-items"]
+    assert calls[0][1] == {"runId": "run-1", "waitSecs": 45}
+
+
+def test_a_job_that_has_not_finished_is_a_failure_not_a_part_of_its_results() -> None:
+    running = {"structuredContent": {**RUN_SUMMARY["structuredContent"], "status": "RUNNING"}}
+    call, calls = answering()
+
+    with pytest.raises(McpFailure, match="`status` is 'RUNNING' before `get-dataset-items`"):
+        follow([READ_THE_DATASET], running, call)
+    assert calls == []
+
+
+def test_an_answer_that_does_not_say_where_the_results_are_is_a_failure() -> None:
+    with pytest.raises(McpFailure, match="storages.datasets.default.id"):
+        from_answer(READ_THE_DATASET["arguments"], {"status": "SUCCEEDED"})
+
+
+def test_a_source_without_follow_up_calls_is_read_at_its_first_answer() -> None:
+    call, calls = answering()
+
+    assert follow([], RUN_SUMMARY, call) is RUN_SUMMARY
+    assert calls == []
+
+
+def test_a_value_from_the_answer_keeps_its_type_or_is_put_inside_text() -> None:
+    answer = {"count": 2, "run": {"id": "run-1"}}
+
+    assert from_answer({"n": "{count}", "name": "run {run.id}", "fixed": 7}, answer) == {
+        "n": 2,
+        "name": "run run-1",
+        "fixed": 7,
+    }
+
+
+def test_the_apify_source_waits_for_its_run_and_then_reads_the_whole_dataset() -> None:
+    _, sources, _, _ = load("trains")
+    for kind in sources["apify-trains"]["by_kind"]:
+        steps = for_question(sources["apify-trains"], {"kind": kind})["then"]
+        assert [step["tool"] for step in steps] == ["get-actor-run", "get-dataset-items"]
+        assert steps[-1]["require"] == {"status": "SUCCEEDED"}
+    assert sources["apify-trains"]["max_runs"] == 1
