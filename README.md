@@ -20,7 +20,7 @@ pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#
 
 Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
 from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains from
-`kombo`, buses from `virail`, car hire from `cheapcarrent` and `skiplagged`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
+`kombo`, buses from `virail`, car hire from `cheapcarrent`, `skiplagged` and `octotrip-cars`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
 `easyonward`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
 browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
 vendors; the others can break when a site changes, and each one can be removed without
