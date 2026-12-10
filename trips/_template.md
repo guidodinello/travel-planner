@@ -4,6 +4,7 @@ Status: idea | planning | decided | booked by owner | done
 Last updated: <yyyy-mm-dd>
 
 No passport, ID or card numbers in this file.
+Free text is written in Spanish: the page for the family copies it as it is.
 
 ## Basics
 
@@ -34,9 +35,16 @@ Every row carries its source and search date. Prices are search results, not quo
 
 ## Day by day
 
+One line per item: an optional time, a kind in brackets (`flight`, `lodging`, `car`, `train`,
+`bus`, `ferry`, `activity`), then what it is. Price, link and notes go on sub-lines. The
+`trip-page` skill builds the family's page from this section, so write it in Spanish.
+
 ### Day 1, <yyyy-mm-dd>
 
-- <time> <what> (<where>, <cost if known>, <source link>)
+- <HH:MM or HH:MM-HH:MM> [<kind>] <what and where>
+  - price: <price line: amount, currency (source, searched yyyy-mm-dd)>
+  - link: <source link>
+  - note: <anything a reader should know>
 
 ## Research notes
 
