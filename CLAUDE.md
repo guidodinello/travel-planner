@@ -29,7 +29,8 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | What travellers say (Reddit) | `tavily_search` with `include_domains: ["reddit.com"]` | No direct Reddit reader works. See the registry. |
 | Places, guides, the visual itinerary | `wanderlog` | Read tools freely. Write tools only as described below. |
 
-| A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback only. See "Firefox". |
+| The final price of a chosen flight, with bags and seats | `firefox`, if this session has it, on the airline's own site | After the three sources picked the flight. See "Prices" and "Firefox". |
+| A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback. See "Firefox". |
 
 `kiwi` dates are `dd/mm/yyyy`. `skiplagged` and `fli` dates are `yyyy-mm-dd`.
 
@@ -71,6 +72,13 @@ these servers change, and several are unofficial.
   `664 USD (Skiplagged, searched 2026-12-09)`. In a trip file too.
 - A price is what a search returned at that moment. Never present it as a quote or a guarantee.
 - Compare like for like: the same baggage and cabin. Kiwi results list baggage per itinerary.
+- A source's price may leave out a checked bag, a seat or a fare family. Unless the result says
+  what is included, treat the number as the floor, not the total.
+- Before a price is set against a quote from a travel agent or another seller, and before a
+  flight is recommended as the one to buy, read the total on the airline's own site with
+  `firefox`: the same flights, passengers and bags as the thing it is compared with. Write both
+  numbers and what each includes. Without `firefox`, or if the site answers with a bot
+  challenge, say that the comparison is still open and give the owner the link to check by hand.
 
 ## Skiplagged
 
@@ -189,7 +197,9 @@ what a person browsing would do:
 fallback"). It is not in `.mcp.json`, so a session may not have it, and the smoke check does not
 cover it.
 
-- Use it only when no other tool covers the page. Try `tavily` first.
+- It has two uses. The first is the final price check on a seller's own site (see "Prices"):
+  go as far as the page that shows the total with bags, and stop before any passenger or
+  payment form. The second is a page no other tool covers; for that, try `tavily` first.
 - It runs a dedicated Firefox profile, never the owner's main one. Never point it at another
   profile.
 - Never sign in to any account with it, never enter payment or card details, never submit a
