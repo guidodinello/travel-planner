@@ -110,6 +110,14 @@ Notes from the last check:
   question because this project's source description pointed at the wrong field, not because
   of Virail; the committed run is the corrected one. Its server ends the reply to a
   notification without closing it, which `scripts/mcpclient.py` now reads as an empty answer.
+  Measured 2026-12-10: a search it has not cached gets an empty reply (HTTP 200, no body) after
+  about 11 s, and the same search repeated later answers in 1 to 2 s. It returns the 10 cheapest
+  connections sorted by price, with no filter: Rome to Naples on three dates gave buses and
+  carpools only (two regional train-plus-bus options a week ahead, no high-speed train), while
+  Madrid to Barcelona gave 10 trains. So it cannot answer "which trains run" where buses are
+  cheaper.
+- **`osm`, measured 2026-12-10:** 2 of 6 direct connections to `routing.openstreetmap.de` timed
+  out; the server does not retry, so the tool reports "fetch failed". A repeat works.
 - **`google-maps`:** the tool list answers without a key; a real call answered "Permission
   denied on the service". It needs a key in the `X-Goog-Api-Key` header. Google documents a
   free demo key (personal Google account, 100 requests a day) and a free monthly allowance on a
