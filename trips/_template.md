@@ -38,12 +38,15 @@ Every row carries its source and search date. Prices are search results, not quo
 One line per item: an optional time, a kind in brackets (`flight`, `lodging`, `car`, `train`,
 `bus`, `ferry`, `activity`), then what it is. Price, link and notes go on sub-lines. The
 `trip-page` skill builds the family's page from this section, so write it in Spanish.
+`place:` is optional: the name of the place as a map knows it. The `wanderlog-sync` skill
+puts an item with a `place:` on the map; every other item becomes a note on its day.
 
 ### Day 1, <yyyy-mm-dd>
 
 - <HH:MM or HH:MM-HH:MM> [<kind>] <what and where>
   - price: <price line: amount, currency (source, searched yyyy-mm-dd)>
   - link: <source link>
+  - place: <name of the place on the map, only if it is one>
   - note: <anything a reader should know>
 
 ## Research notes

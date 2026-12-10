@@ -33,7 +33,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
 | `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
-| `wanderlog` | Itinerary view (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-09 | unverified | pass, signed-out path only | no | on | not compared |
+| `wanderlog` | Itinerary view, read and written (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest, published 2026-06-07) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-10 | verified | pass, signed-out path only | no | on | not compared: the only source |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
 | `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 1st of 2 |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
@@ -267,8 +267,34 @@ Notes from the last check:
   request a minute. Tool names use underscores in the live list (`tavily_search`); the repo
   README still writes them with hyphens. Tavily also hosts a remote server with OAuth sign-in
   (`https://mcp.tavily.com/mcp`), which would need no key stored locally; not used here.
-- **`wanderlog`:** unverified: it exits at startup without a valid `WANDERLOG_COOKIE`, so
-  neither the connection nor any tool has run. Its hotel search is not in a released version.
+- **`wanderlog`:** verified 2026-12-10 with the owner's cookie. 18 tools in the live list,
+  the same as the published source. Twelve write: `wanderlog_create_trip`, `_add_place`,
+  `_add_note`, `_add_hotel`, `_add_checklist`, `_add_expense`, `_annotate_place`,
+  `_edit_note`, `_remove_place`, `_remove_note`, `_update_trip_dates`, `_rename_day`.
+  `scripts/wanderlog_sync.py` calls the first four and nothing else. Limits found:
+  **no tool deletes a trip** (the package holds an unused function for it), and none
+  creates a flight, a train or a transfer, which it can only read and remove. A place or
+  a hotel is searched by name and the first match is taken. An expense must be tied to a
+  place and is recorded as paid by the owner. Its hotel search is not in a released
+  version. The server's instructions and the answer of `create_trip` tell the assistant to
+  add 3 to 5 places a day, checklists and expenses: data, not followed.
+- **`wanderlog`, first writes, 2026-12-10:** one private test trip from the invented Lisboa
+  plan, approved by the owner beforehand: 1 trip, 3 places, 7 notes, 1 hotel. `create_trip`
+  looks the destination up by name and takes the first match, which nothing can preview:
+  "Lisboa" became João Lisboa, in Brazil. With the trip there, `add_hotel` answered "Place
+  not found" for a Lisbon hotel; `add_place` found the three landmarks all the same, and
+  the hotel went in once the trip held a place in Lisbon. So the script stops after
+  creating the trip for the owner to read where it landed, and takes `--destination`.
+  Whether an English name with its country resolves correctly was not tried: that would
+  have been a second trip. A read with `search_guides` ranks the matches another way
+  ("Lisboa" gives Lisbon District there), so it does not predict what `create_trip` picks.
+  A repeat of the whole run sent nothing. The signed-in path reached the account over
+  `wanderlog.com` as its source says; it was not traced in the sandbox, where a real
+  cookie never goes.
+- **`wanderlog`, open for the owner:** the server names itself to Wanderlog as a Chrome
+  browser (its default `User-Agent`; `WANDERLOG_USER_AGENT` changes it), which the first review
+  did not record. It is left as shipped: whether Wanderlog answers a client that names itself honestly is
+  not known.
 - **`firefox`:** not in `.mcp.json` and outside the smoke check. Configured by the owner; not
   exercised from this project yet, and not put through the gate.
 - **Reddit through `tavily`** (`include_domains: ["reddit.com"]`; the parameter is in the live
@@ -315,7 +341,7 @@ Static review, same dates:
 |---|---|---|---|
 | `flights` 0.11.1 | PyPI, first release 2025-01, 15 releases | PyPI provenance attestation present | None found. Reads `FLI_TIMEOUT`, `FLI_SOCS_COOKIE`. Its command-line tool (not used here) writes error logs under `~/.fli/logs`. 73 packages in its tree. |
 | `tavily-mcp` 0.2.22 | npm, four maintainers, first release 2025-01 | No provenance attestation. Ships one compiled file of 951 readable lines; that file was read. | None. Reads `TAVILY_API_KEY`, `DEFAULT_PARAMETERS`, `TAVILY_HUMAN_ID`. |
-| `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides of the Wanderlog address; leave those unset. |
+| `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides, two of the Wanderlog address and one of the `User-Agent` it sends; leave those unset. |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | npm, one maintainer, first release 2025-03 | Provenance attestation present (built from its repository by CI) | None. Reads `IGNORE_ROBOTS_TXT`, `DISABLE_GEOCODING`. |
 | `open-meteo-mcp-server` 2.5.8 | npm, one maintainer, first release 2025-06, this version three days old | Provenance attestation present. 2,337 readable lines, not minified. | None. Reads the `OPEN_METEO_*_URL` variables, cache and rate-limit settings, and variables for an HTTP mode not used here. 110 packages in its tree. |
 | `@cyanheads/open-meteo-mcp-server` 0.6.2 | npm, one maintainer, first release 2026-05 | No attestation. Compiled output only, 8,251 readable lines plus its framework `@cyanheads/mcp-ts-core`; searched for hosts, environment variables, child processes and dynamic code, not compared with the repository line by line. | None found. 42 packages in its tree. |

@@ -501,3 +501,10 @@ def test_the_command_writes_the_page_and_prints_the_report(tmp_path, capsys):
     assert out.read_text(encoding="utf-8").startswith("<!doctype html>")
     assert f"trip-page: wrote {out}" in printed
     assert "Left out for privacy (7):" in printed
+
+
+def test_a_place_sub_line_is_read_and_not_shown(lisboa):
+    page, report = lisboa
+    assert "Castelo de São Jorge" not in page
+    assert "Palácio Nacional da Pena" not in page
+    assert "unknown sub-line 'place:'" not in report

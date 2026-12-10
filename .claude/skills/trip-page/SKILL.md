@@ -39,6 +39,7 @@ A day item is one line, with optional sub-lines:
 - The time is optional: `HH:MM` or `HH:MM-HH:MM`.
 - `price:` is the price line exactly as `CLAUDE.md` defines it, copied from where the trip
   file already records it. `link:` is one address. `note:` can repeat.
+- `place:` is for the `wanderlog-sync` skill and is not shown on the page.
 - The header total needs a Budget `**Total**` estimate written as a number and a currency code
   (`2400 USD`), and `Travellers` starting with how many travel (`2 adultos, 1 niña; ...`).
 

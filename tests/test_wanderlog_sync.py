@@ -1,0 +1,395 @@
+"""Tests for the Wanderlog sync: what is sent, what never is, and that nothing is sent twice.
+
+Every trip here is invented. Nothing reaches the network: the server is a recorder.
+"""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcpclient import McpFailure
+from trip_page import Report
+from wanderlog_sync import (
+    Sent,
+    State,
+    SyncRefused,
+    Tool,
+    apply,
+    build_plan,
+    linked_already,
+    load_state,
+    main,
+    preview,
+    save_state,
+)
+
+REPO = Path(__file__).resolve().parent.parent
+FIXTURE = REPO / "tests" / "fixtures" / "trip-page" / "2027-03-lisboa.md"
+TRIP_KEY = "abcdefinvented"
+WRITES = {Tool.CREATE_TRIP, Tool.ADD_PLACE, Tool.ADD_NOTE, Tool.ADD_HOTEL}
+
+# The fake values the fixture carries to prove they go nowhere.
+SENSITIVE = (
+    "X1234567",
+    "Calle Falsa",
+    "ZX81QP",
+    "4111",
+    "0012345678",
+    "QWE789",
+    "Rua Inventada",
+    "Marta",
+    "Julián",
+    "Emilia",
+    "4000 USD",
+    "sin gluten",
+    "Iberia",
+)
+
+
+def confirmed(text: str) -> str:
+    """The fixture as a trip the owner has decided and never synced."""
+    text = text.replace("Status: planning", "Status: decided")
+    return text.replace("https://wanderlog.com/view/inventado/lisboa", "")
+
+
+@pytest.fixture
+def lisboa() -> str:
+    return confirmed(FIXTURE.read_text(encoding="utf-8"))
+
+
+class Server:
+    """Stands in for the `wanderlog` server: records every call, answers like the real one."""
+
+    def __init__(self, trips: tuple[str, ...] = (), fail_on: int | None = None) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.trips = list(trips)
+        self.fail_on = fail_on
+
+    @property
+    def writes(self) -> list[tuple[str, dict[str, Any]]]:
+        return [call for call in self.calls if call[0] in WRITES]
+
+    def __call__(self, tool: str, arguments: dict[str, Any]) -> str:
+        if tool in WRITES and self.fail_on is not None and len(self.writes) == self.fail_on:
+            self.calls.append((tool, arguments))
+            raise McpFailure("no answer to tools/call within 150 s")
+        self.calls.append((tool, arguments))
+        if tool == Tool.LIST_TRIPS:
+            return "\n".join(f"• Un viaje [key: {key}]" for key in self.trips) or "No trips."
+        if tool == Tool.CREATE_TRIP:
+            self.trips.append(TRIP_KEY)
+            return f'Created "x" for Lisbon, Portugal. Key: {TRIP_KEY}\n\nNow build the itinerary.'
+        if tool == Tool.GET_TRIP_URL:
+            return f"https://wanderlog.com/plan/{arguments['trip_key']}"
+        return f"Added something to day {arguments.get('day', '')}."
+
+
+def run(text: str, server: Server, state: State | None = None, **options: Any) -> State:
+    """Sync until nothing is left: the run that creates the trip stops, the next one adds."""
+    state = state or State()
+    plan = build_plan(text, Report())
+    created_now = not state.trip_key
+    apply(plan, state, server, lambda _: None, lambda _: None, **options)
+    if created_now:
+        apply(plan, state, server, lambda _: None, lambda _: None, **options)
+    return state
+
+
+# ---------------------------------------------------------------- what the plan holds
+
+
+def test_the_trip_is_created_private_with_the_files_title_and_dates(lisboa):
+    plan = build_plan(lisboa, Report())
+    assert plan.create.tool == Tool.CREATE_TRIP
+    assert plan.create.arguments == {
+        "destination": "Lisboa",
+        "start_date": "2027-03-12",
+        "end_date": "2027-03-20",
+        "title": "Lisboa, marzo 2027",
+        "privacy": "private",
+    }
+
+
+def test_the_owner_can_name_the_trip_differently_in_wanderlog(lisboa):
+    plan = build_plan(lisboa, Report(), title="PRUEBA BORRAR - Lisboa inventada")
+    assert plan.create.arguments["title"] == "PRUEBA BORRAR - Lisboa inventada"
+    assert plan.create.arguments["destination"] == "Lisboa"
+
+
+def test_an_item_with_a_place_becomes_a_place_with_its_time_and_text(lisboa):
+    plan = build_plan(lisboa, Report())
+    places = [call.arguments for call in plan.calls if call.tool == Tool.ADD_PLACE]
+    assert [place["place"] for place in places] == [
+        "Castelo de São Jorge",
+        "Time Out Market Lisboa",
+        "Palácio Nacional da Pena",
+    ]
+    assert places[0] == {
+        "place": "Castelo de São Jorge",
+        "day": "2027-03-13",
+        "start_time": "10:00",
+        "note": "Actividad: Tranvía 28 y Castillo de San Jorge\n"
+        "Precio: 15 EUR (castelodesaojorge.pt, read 2026-12-09)\n"
+        "https://castelodesaojorge.pt/es/",
+    }
+
+
+def test_transport_and_items_without_a_place_become_notes_on_their_day(lisboa):
+    plan = build_plan(lisboa, Report())
+    notes = {
+        call.arguments["text"].splitlines()[0]: call
+        for call in plan.calls
+        if call.tool == Tool.ADD_NOTE
+    }
+    flight = notes[
+        "08:40-23:55 Vuelo: Montevideo (MVD) a Lisboa (LIS), TAP, una escala en San Pablo"
+    ]
+    assert flight.tool == Tool.ADD_NOTE
+    assert flight.arguments["day"] == "2027-03-12"
+    assert "Precio: 812 USD (Skiplagged, searched 2026-12-09)" in flight.arguments["text"]
+    assert notes["09:10-09:50 Tren: Lisboa Rossio a Sintra"].arguments["day"] == "2027-03-14"
+    assert notes["21:00 Taxi al hotel"].tool == Tool.ADD_NOTE
+
+
+def test_only_the_four_write_tools_are_planned(lisboa):
+    plan = build_plan(lisboa, Report())
+    assert {call.tool for call in plan.calls} <= {Tool.ADD_PLACE, Tool.ADD_NOTE, Tool.ADD_HOTEL}
+
+
+def test_lodging_with_a_place_becomes_a_hotel_until_the_next_stay_or_the_last_day():
+    text = (
+        "# Oporto, mayo 2027\n\nStatus: decided\n\n## Basics\n\n"
+        "- **Dates:** 2027-05-01 to 2027-05-06 (fixed)\n\n## Day by day\n"
+        "### Day 1, 2027-05-01\n- [lodging] Hotel del centro\n  - place: Hotel Inventado Uno\n"
+        "  - price: 80 EUR por noche (Skiplagged, searched 2026-12-09)\n"
+        "### Day 4, 2027-05-04\n- [lodging] Casa en el río\n  - place: Hotel Inventado Dos\n"
+        "### Day 6, 2027-05-06\n- [lodging] Hotel del aeropuerto\n  - place: Hotel Tres\n"
+    )
+    report = Report()
+    plan = build_plan(text, report)
+    hotels = [call.arguments for call in plan.calls if call.tool == Tool.ADD_HOTEL]
+    assert hotels == [
+        {"hotel": "Hotel Inventado Uno", "check_in": "2027-05-01", "check_out": "2027-05-04"},
+        {"hotel": "Hotel Inventado Dos", "check_in": "2027-05-04", "check_out": "2027-05-06"},
+    ]
+    notes = [call.arguments["text"] for call in plan.calls if call.tool == Tool.ADD_NOTE]
+    assert notes[0].endswith("Precio: 80 EUR por noche (Skiplagged, searched 2026-12-09)")
+    assert "Hotel del aeropuerto" in notes[-1]
+    assert "no night" in report.text()
+
+
+# ---------------------------------------------------------------- what is never sent
+
+
+def test_nothing_sensitive_or_outside_the_itinerary_reaches_the_server(lisboa):
+    server = Server()
+    run(lisboa, server)
+    sent = json.dumps(server.calls, ensure_ascii=False)
+    for value in SENSITIVE:
+        assert value not in sent, value
+
+
+def test_what_was_left_out_for_privacy_is_reported(lisboa):
+    report = Report()
+    build_plan(lisboa, report)
+    text = report.text()
+    assert "Left out for privacy" in text
+    assert "whole item dropped" in text
+
+
+def test_a_place_line_that_looks_sensitive_is_dropped_and_the_item_becomes_a_note():
+    text = (
+        "# Oporto, mayo 2027\n\nStatus: decided\n\n## Basics\n\n"
+        "- **Dates:** 2027-05-01 to 2027-05-02 (fixed)\n\n## Day by day\n"
+        "### Day 1, 2027-05-01\n- 10:00 [activity] Visita\n  - place: Calle Falsa 1234\n"
+    )
+    report = Report()
+    plan = build_plan(text, report)
+    assert [call.tool for call in plan.calls] == [Tool.ADD_NOTE]
+    assert "'place' sub-line dropped" in report.text()
+
+
+# ---------------------------------------------------------------- when it refuses
+
+
+@pytest.mark.parametrize("status", ["idea", "planning", ""])
+def test_a_plan_that_is_not_confirmed_is_refused(status):
+    text = confirmed(FIXTURE.read_text(encoding="utf-8")).replace(
+        "Status: decided", f"Status: {status}"
+    )
+    with pytest.raises(SyncRefused, match="not confirmed"):
+        build_plan(text, Report())
+
+
+@pytest.mark.parametrize("status", ["decided", "booked by owner", "done"])
+def test_a_confirmed_plan_is_accepted(lisboa, status):
+    build_plan(lisboa.replace("Status: decided", f"Status: {status}"), Report())
+
+
+def test_a_day_outside_the_trips_dates_is_refused(lisboa):
+    with pytest.raises(SyncRefused, match="outside the trip's dates"):
+        build_plan(lisboa.replace("### Day 5, 2027-03-16", "### Day 5, 2027-04-16"), Report())
+
+
+def test_a_trip_without_two_dates_is_refused(lisboa):
+    with pytest.raises(SyncRefused, match="two dates"):
+        build_plan(lisboa.replace("2027-03-12 to 2027-03-20 (fixed)", "marzo"), Report())
+
+
+def test_the_wanderlog_link_already_in_a_trip_file_is_found():
+    assert linked_already(FIXTURE.read_text(encoding="utf-8")) == (
+        "https://wanderlog.com/view/inventado/lisboa"
+    )
+
+
+# ---------------------------------------------------------------- sending, once
+
+
+def test_apply_sends_exactly_the_previewed_calls_in_order(lisboa):
+    server = Server()
+    plan = build_plan(lisboa, Report())
+    run(lisboa, server)
+    assert server.calls[0] == (Tool.LIST_TRIPS, {})
+    assert server.writes[0] == (Tool.CREATE_TRIP, plan.create.arguments)
+    assert server.writes[1:] == [
+        (call.tool, {"trip_key": TRIP_KEY, **call.arguments}) for call in plan.calls
+    ]
+
+
+def test_the_run_that_creates_the_trip_stops_for_the_owner_to_check_the_place(lisboa):
+    server, state, log = Server(), State(), []
+    writes = apply(build_plan(lisboa, Report()), state, server, lambda _: None, log.append)
+    assert writes == 1
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+    assert "Lisbon, Portugal" in log[0]
+    assert log[1].startswith("STOPPED after creating the trip")
+    assert state.trip_key == TRIP_KEY
+
+
+def test_the_owner_can_say_how_wanderlog_should_look_the_place_up(lisboa):
+    plan = build_plan(lisboa, Report(), destination="Lisbon, Portugal")
+    assert plan.create.arguments["destination"] == "Lisbon, Portugal"
+    assert plan.create.arguments["title"] == "Lisboa, marzo 2027"
+
+
+def test_a_second_run_sends_nothing(lisboa):
+    server = Server()
+    state = run(lisboa, server)
+    first = len(server.writes)
+    run(lisboa, server, state)
+    assert first == 11
+    assert len(server.writes) == first
+
+
+def test_a_new_item_is_the_only_thing_a_later_run_sends(lisboa):
+    server = Server()
+    state = run(lisboa, server)
+    before = len(server.writes)
+    later = lisboa.replace(
+        "- 21:00 [taxi] Taxi al hotel", "- 21:00 [taxi] Taxi al hotel\n- 22:00 Cena"
+    )
+    run(later, server, state)
+    assert server.writes[before:] == [
+        (Tool.ADD_NOTE, {"trip_key": TRIP_KEY, "text": "22:00 Cena", "day": "2027-03-16"})
+    ]
+
+
+def test_a_changed_item_is_reported_and_the_trip_is_not_created_again(lisboa):
+    server = Server()
+    state = run(lisboa, server)
+    changed = lisboa.replace("Lisboa Rossio a Sintra", "Lisboa Oriente a Sintra")
+    shown = preview(build_plan(changed, Report()), state, Report())
+    assert "Changed since the last sync: sent before from line" in shown
+    run(changed, server, state)
+    assert [tool for tool, _ in server.writes].count(Tool.CREATE_TRIP) == 1
+
+
+def test_a_run_that_dies_midway_resumes_without_repeating_what_went_through(lisboa):
+    server = Server(fail_on=4)
+    state = State()
+    with pytest.raises(McpFailure):
+        run(lisboa, server, state)
+    lost = server.writes[-1]
+    server.fail_on = None
+    run(lisboa, server, state)
+    sent = [json.dumps(call, sort_keys=True) for call in server.writes]
+    # The call that got no answer may have gone through: it is not sent again by itself.
+    assert sent.count(json.dumps(lost, sort_keys=True)) == 1
+    assert len(sent) == len(set(sent)) == 11
+    assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
+
+    run(lisboa, server, state, resend_uncertain=True)
+    assert len(server.writes) == 12
+    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+
+
+def test_a_create_that_got_no_answer_is_never_repeated_by_itself(lisboa):
+    server = Server(fail_on=0)
+    state = State()
+    with pytest.raises(McpFailure):
+        run(lisboa, server, state)
+    server.fail_on = None
+    with pytest.raises(SyncRefused, match="started creating the trip"):
+        run(lisboa, server, state)
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+
+
+def test_a_trip_deleted_in_wanderlog_stops_the_run_before_any_write(lisboa):
+    server = Server()
+    state = run(lisboa, server)
+    gone = Server()
+    with pytest.raises(SyncRefused, match="no longer in the Wanderlog account"):
+        run(lisboa, gone, state)
+    assert gone.writes == []
+
+
+def test_the_state_survives_being_saved_and_read(tmp_path, lisboa):
+    state = run(lisboa, Server())
+    path = tmp_path / "trip.wanderlog.json"
+    save_state(path, state)
+    again = load_state(path)
+    assert again is not None
+    assert (again.trip_key, again.calls) == (TRIP_KEY, state.calls)
+    assert load_state(tmp_path / "missing.json") is None
+
+
+def test_a_state_file_that_cannot_be_read_is_not_replaced(tmp_path):
+    path = tmp_path / "trip.wanderlog.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(SyncRefused, match="cannot be read"):
+        load_state(path)
+
+
+# ---------------------------------------------------------------- the command
+
+
+def test_the_preview_shows_every_call_and_sends_nothing(tmp_path, lisboa, capsys, monkeypatch):
+    def no_server():
+        raise AssertionError("a preview must not start the server")
+
+    monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
+    trip = tmp_path / "2027-03-lisboa.md"
+    trip.write_text(lisboa, encoding="utf-8")
+    assert main([str(trip)]) == 0
+    out = capsys.readouterr().out
+    assert "To send: 11 of 11 calls." in out
+    assert "[new] wanderlog_create_trip" in out
+    assert "place: Castelo de São Jorge" in out
+    assert "preview only, nothing was sent" in out
+    assert not (tmp_path / "2027-03-lisboa.wanderlog.json").exists()
+    for value in SENSITIVE:
+        assert value not in out.split("Left out for privacy")[0], value
+
+
+def test_the_command_refuses_a_file_that_already_links_a_trip(tmp_path, capsys):
+    trip = tmp_path / "2027-03-lisboa.md"
+    text = FIXTURE.read_text(encoding="utf-8").replace("Status: planning", "Status: decided")
+    trip.write_text(text, encoding="utf-8")
+    assert main([str(trip), "--apply"]) == 2
+    assert "would duplicate the trip" in capsys.readouterr().err
+
+
+def test_the_command_refuses_to_keep_its_state_in_a_tracked_folder(capsys):
+    assert main([str(FIXTURE), "--apply"]) == 2
+    assert "is not ignored" in capsys.readouterr().err

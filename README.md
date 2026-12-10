@@ -33,9 +33,8 @@ The [source registry](docs/tools.md) is the one place that says which version is
 its docs are, when it was last checked and whether it works. It also lists what was tried and
 dropped (Reddit without an API key) and why, and each source's security gate verdict.
 
-**Not yet verified:** `tavily` and `wanderlog` have not run with real credentials, and the
-`new-trip` skill has not run end to end. The registry has the details. If the first real run
-shows a mistake, fix it there and in the configuration.
+**Not yet verified:** the `new-trip` skill has not run end to end. The registry has the
+details. If the first real run shows a mistake, fix it there and in the configuration.
 
 ## Setup
 
@@ -214,6 +213,18 @@ your own:
 ```bash
 scripts/trip_page.py tests/fixtures/trip-page/2027-03-lisboa.md --out /tmp/lisboa.html
 ```
+
+## Wanderlog sync
+
+`scripts/wanderlog_sync.py trips/<trip>.md` shows, without sending anything, the calls that
+would create a confirmed trip in your Wanderlog account: the trip, a place for each day item
+with a `place:` line, a hotel for a `lodging` item with one, and a note for everything else
+(Wanderlog's server cannot create flights or transfers). `./run scripts/wanderlog_sync.py
+trips/<trip>.md --apply` sends them: the first run creates the trip and stops so you can
+check where Wanderlog placed it, the second adds the items. It keeps
+`trips/<trip>.wanderlog.json` so a repeat sends nothing twice. It only adds, and no tool
+can delete a Wanderlog trip: that is done by hand. In a session, ask to sync the trip to
+Wanderlog: the `wanderlog-sync` skill runs it and waits for your yes after the preview.
 
 ## Development
 
