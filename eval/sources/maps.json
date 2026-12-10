@@ -1,5 +1,5 @@
 {
-  "_readme": "How each maps source is asked. `by_kind` gives the tool for each kind of question (`route`, `place`); a kind that is missing is a question the source cannot answer. `values` names where each reading sits in the answer, with `scale` to turn it into the question's unit. `translate` puts a question's neutral value in the source's words. Parameter names come from each server's live tool list.",
+  "_readme": "How each maps source is asked. `by_kind` gives the tool for each kind of question (`route`, `place`); a kind that is missing is a question the source cannot answer. `values` names where each reading sits in the answer, with `scale` to turn it into the question's unit. `translate` puts a question's neutral value in the source's words. Parameter names come from each server's live tool list. A source declared `reading_private` is checked against the range and its value is never written: Google's terms forbid storing Maps content (docs/tools.md). Its `departureTime` is written with the offset of Central European winter time, for a question that sets `depart_in_days`.",
   "osm": {
     "server": "osm",
     "vendor_hosted": false,
@@ -39,6 +39,79 @@
           },
           "longitude": {
             "path": "results.0.lon",
+            "digits": 4
+          }
+        }
+      }
+    }
+  },
+  "google-maps": {
+    "server": "google-maps",
+    "vendor_hosted": true,
+    "reading_private": true,
+    "translate": {
+      "mode": {
+        "drive": "DRIVE",
+        "walk": "WALK",
+        "transit": "TRANSIT"
+      }
+    },
+    "by_kind": {
+      "route": {
+        "tool": "compute_routes",
+        "arguments": {
+          "origin": {
+            "address": "{origin}"
+          },
+          "destination": {
+            "address": "{destination}"
+          },
+          "travelMode": "{mode}",
+          "departureTime": "{depart_in_days|%Y-%m-%dT10:00:00+01:00}"
+        },
+        "values": {
+          "minutes": {
+            "path": "routes.0.duration",
+            "pattern": "^(\\d+(?:\\.\\d+)?)s$",
+            "scale": 0.016666666666666666,
+            "unit": " min"
+          }
+        }
+      },
+      "transit": {
+        "tool": "compute_routes",
+        "arguments": {
+          "origin": {
+            "address": "{origin}"
+          },
+          "destination": {
+            "address": "{destination}"
+          },
+          "travelMode": "{mode}",
+          "departureTime": "{depart_in_days|%Y-%m-%dT10:00:00+01:00}"
+        },
+        "values": {
+          "minutes": {
+            "path": "routes.0.duration",
+            "pattern": "^(\\d+(?:\\.\\d+)?)s$",
+            "scale": 0.016666666666666666,
+            "unit": " min"
+          }
+        }
+      },
+      "place": {
+        "tool": "search_places",
+        "arguments": {
+          "textQuery": "{place}",
+          "pageSize": 1
+        },
+        "values": {
+          "latitude": {
+            "path": "places.0.location.latitude",
+            "digits": 4
+          },
+          "longitude": {
+            "path": "places.0.location.longitude",
             "digits": 4
           }
         }

@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trip template get a kind and sub-lines
 - Comparison harness reads a number from a sentence and maps a source's wording to a fixed
   set of answers
+- Maps comparison with `google-maps` and a public transport question: it ranked first and
+  stays switched off (a demo key is for testing only); rules for Google Maps content, which
+  may not be stored; the harness checks a `reading_private` source's answer without
+  recording it
 - Maps and ground transport sources chosen by measurement: `osm` for travel times and places,
   `ferryhopper` for ferries, `virail` for trains and buses; `openstreetmap`, `google-maps` and
   `mapbox` configured and switched off
