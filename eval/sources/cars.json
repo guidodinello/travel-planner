@@ -1,0 +1,68 @@
+{
+  "_readme": "How each car hire source is asked. Same fields as eval/sources/flights.json. `price` is the total for the whole hire. `answer_in: text` is for a source whose structured content only wraps its text. Pick-up and return are at 12:00 on every source that takes a time. Parameter names come from each server's live tool list.",
+  "skiplagged-cars": {
+    "server": "skiplagged",
+    "vendor_hosted": true,
+    "tool": "sk_cars_search",
+    "arguments": {
+      "pickupLocation": "{iata}",
+      "pickupDate": "{pickup_in_days|%Y-%m-%d}",
+      "dropoffDate": "{dropoff_in_days|%Y-%m-%d}",
+      "pickupTime": "12:00",
+      "dropoffTime": "12:00",
+      "limit": 20
+    },
+    "results": "results",
+    "price": "totalPriceInDollars",
+    "item_currency": "priceCurrency"
+  },
+  "cheapcarrent": {
+    "server": "cheapcarrent",
+    "vendor_hosted": true,
+    "tool": "search_cars",
+    "arguments": {
+      "iata": "{iata}",
+      "pickup_date": "{pickup_in_days|%Y-%m-%d}",
+      "return_date": "{dropoff_in_days|%Y-%m-%d}",
+      "limit": 8
+    },
+    "results": "data",
+    "price": "totalPrice",
+    "item_currency": "currency"
+  },
+  "octotrip-cars": {
+    "server": "octotrip-cars",
+    "vendor_hosted": false,
+    "tool": "search",
+    "answer_in": "text",
+    "arguments": {
+      "location": "{place}",
+      "pickup_date": "{pickup_in_days|%Y-%m-%d}",
+      "dropoff_date": "{dropoff_in_days|%Y-%m-%d}",
+      "pickup_time": "12:00",
+      "dropoff_time": "12:00",
+      "currency": "EUR"
+    },
+    "results": "results",
+    "price": "price",
+    "item_currency": "currency"
+  },
+  "carrentalbrain": {
+    "server": "carrentalbrain",
+    "vendor_hosted": false,
+    "tool": "search_rentals",
+    "max_runs": 1,
+    "arguments": {
+      "airport": "{iata}",
+      "pickup_date": "{pickup_in_days|%Y-%m-%d}",
+      "dropoff_date": "{dropoff_in_days|%Y-%m-%d}",
+      "pickup_time": "12:00",
+      "dropoff_time": "12:00",
+      "currency": "EUR",
+      "limit": 20
+    },
+    "results": "offers",
+    "price": "total",
+    "root_currency": "currency"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "_readme": "Fixed questions for the car hire comparison. Public airports and relative dates only: no personal data. `pickup_in_days` and `dropoff_in_days` are days from the day the script runs. `iata` is the airport's code and `place` its name, for a source that takes one or the other.",
+  "intro": [
+    "A price is what a search returned at that moment, not a quote. Each cell is the lowest",
+    "total for the whole hire that the source returned (median over the runs), for the",
+    "cheapest car of any size."
+  ],
+  "notes": "Every source was asked for the same hire: pick-up and return at the airport at 12:00, any size of car, the driver's age left at the source's default. Each price is the total for the hire. Skiplagged prices in USD only and the other three in EUR. Prices in different currencies are not compared, so the lowest-price point was decided among the EUR sources and Skiplagged's rank says nothing about its prices. What a total includes is not normalised (excess, mileage limit, deposit, fees paid at the desk), so check before comparing two offers. `cheapcarrent` lists its own marketplace, at most 8 offers a search. `carrentalbrain` and `octotrip-cars` both read DiscoverCars, which is why their prices match: that is one data point, not two. `carrentalbrain` allows only a few searches per conversation and was run once. `octotrip-cars` returned no offer list for Santorini.",
+  "questions": [
+    {
+      "id": "airport-spain",
+      "label": "Malaga airport, 3 days, in 30 days",
+      "iata": "AGP",
+      "place": "Malaga Airport",
+      "pickup_in_days": 30,
+      "dropoff_in_days": 33
+    },
+    {
+      "id": "airport-italy-week",
+      "label": "Rome Fiumicino airport, 7 days, in 60 days",
+      "iata": "FCO",
+      "place": "Rome Fiumicino Airport",
+      "pickup_in_days": 60,
+      "dropoff_in_days": 67
+    },
+    {
+      "id": "short-notice",
+      "label": "Lisbon airport, 2 days, in 7 days",
+      "iata": "LIS",
+      "place": "Lisbon Airport",
+      "pickup_in_days": 7,
+      "dropoff_in_days": 9
+    },
+    {
+      "id": "far-ahead-island",
+      "label": "Palma de Mallorca airport, 5 days, in 150 days",
+      "iata": "PMI",
+      "place": "Palma de Mallorca Airport",
+      "pickup_in_days": 150,
+      "dropoff_in_days": 155
+    },
+    {
+      "id": "hard-small-island",
+      "label": "Santorini airport, 4 days, in 45 days (hard: small island, off season)",
+      "iata": "JTR",
+      "place": "Santorini Airport",
+      "pickup_in_days": 45,
+      "dropoff_in_days": 49
+    }
+  ]
+}

@@ -22,6 +22,7 @@ The ranking rule is fixed here, before any run:
 A lodging source's price is compared per night: one that prices the whole stay is divided
 by the nights of the question. A source may be capped to fewer runs with `max_runs`.
 A source declared `price_private` has its results counted but no price recorded.
+A source that mixes kinds of result is read at one kind only when it declares `only`.
 
 A category without prices (travel times, places) is answered with a reading: the source spec
 names the values (`values`) and each question fixes the range a right answer falls in
@@ -34,6 +35,7 @@ import re
 import statistics
 import sys
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -67,6 +69,13 @@ PRICE_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 TOKEN = re.compile(r"\{([a-z_]+)(?:\|([^}]+))?\}")
 OMIT = object()
+
+
+class AnswerIn(StrEnum):
+    """Where a source's data sits in its answer."""
+
+    STRUCTURED = "structured"
+    TEXT = "text"
 
 
 class PriceCovers(StrEnum):
@@ -292,6 +301,22 @@ def read_values(
     }
 
 
+def of_the_kind(spec: dict[str, Any], item: Any) -> bool:
+    """Whether a result is of the kind the comparison is about.
+
+    A source that mixes kinds (trains with buses) names the field that says which (`only`:
+    `path` and the pattern it `matches`). A result made of several parts counts only when
+    every part matches; one without the field does not count.
+    """
+    if "only" not in spec:
+        return True
+    value = optional(item, spec["only"]["path"])
+    parts = value if isinstance(value, list) else [value]
+    return bool(parts) and all(
+        isinstance(part, str) and re.search(spec["only"]["matches"], part) for part in parts
+    )
+
+
 def cheapest_offer(spec: dict[str, Any], item: Any) -> tuple[float, Any] | None:
     """The lowest price of one result and the object that holds it.
 
@@ -323,7 +348,7 @@ def extract(spec: dict[str, Any], document: Any, nights: int | None = None) -> d
         divisor = nights
     priced = []
     for item in items:
-        offer = cheapest_offer(spec, item)
+        offer = cheapest_offer(spec, item) if of_the_kind(spec, item) else None
         if offer is not None:
             priced.append((offer[0] / divisor, item, offer[1]))
     if not priced:
@@ -384,6 +409,16 @@ class Sessions:
             self.drop(server)
 
 
+def answer_document(spec: dict[str, Any], result: dict[str, Any]) -> Any:
+    """The data of an answer, from where the source spec says it is (`answer_in`).
+
+    A source whose structured content is only a wrapper around its text is read at its text.
+    """
+    if AnswerIn(spec.get("answer_in", AnswerIn.STRUCTURED)) is AnswerIn.TEXT:
+        return result_document({"content": result.get("content", [])})
+    return result_document(result)
+
+
 def data_of(result: dict[str, Any]) -> Any:
     """The data of an answer, or None for one that is only a sentence."""
     try:
@@ -409,7 +444,7 @@ def measure(
         if "values" in spec:
             values = read_values(spec, data_of(result), question["expect"], result_text(result))
         else:
-            values = extract(spec, result_document(result), stay_nights(question))
+            values = extract(spec, answer_document(spec, result), stay_nights(question))
         return Measurement(source, question["id"], run, seconds, None, **values)
     except McpFailure as failure:
         sessions.drop(spec["server"])
@@ -464,11 +499,15 @@ def tabulate(
 def cheapest_shares(cells: dict[str, Cell]) -> dict[str, float]:
     """For one question: which sources have the lowest price. Ties share the point.
 
-    Prices in different currencies are not compared: nobody gets the point.
+    Prices in different currencies are not compared. The point is decided among the sources
+    that price in the currency most of them use; a source in another currency cannot take
+    it. With no such majority nobody gets the point.
     """
     priced = {name: cell for name, cell in cells.items() if cell.lowest is not None}
-    if not priced or len({cell.currency for cell in priced.values()}) > 1:
+    by_currency = Counter(cell.currency for cell in priced.values()).most_common(2)
+    if not by_currency or (len(by_currency) > 1 and by_currency[0][1] == by_currency[1][1]):
         return {}
+    priced = {name: cell for name, cell in priced.items() if cell.currency == by_currency[0][0]}
     floor = min(cell.lowest for cell in priced.values() if cell.lowest is not None)
     winners = [
         name
