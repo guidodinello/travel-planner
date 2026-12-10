@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for visas, `easyonward` (a tie the measurement did not separate; `visamundi` ranked first);
   `open-meteo-cyanheads`, `wesbos-currency`, `visamundi`, `orizn` and `tavily-remote`
   configured and switched off
+- `trip-page` skill and `scripts/trip_page.py`: one offline HTML page per trip, in Spanish, for
+  family to read on a phone; a privacy filter that fails closed; "Day by day" items in the
+  trip template get a kind and sub-lines
 - Comparison harness reads a number from a sentence and maps a source's wording to a fixed
   set of answers
 - Maps and ground transport sources chosen by measurement: `osm` for travel times and places,

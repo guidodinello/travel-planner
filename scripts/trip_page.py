@@ -1,0 +1,1108 @@
+#!/usr/bin/env -S uv run --frozen python
+"""Trip page: turn one trip file into one self-contained HTML page for family to read.
+
+    scripts/trip_page.py trips/2027-03-lisboa.md          writes trips/2027-03-lisboa.html
+    scripts/trip_page.py <trip.md> --out /some/dir/x.html  writes there instead
+
+The trip file is the source of truth; the page is regenerated from it and never edited. The
+same trip file always gives the same bytes: nothing here reads the clock or the network.
+
+Three steps, in this order:
+
+1. parse   the sections the page uses ("Basics", "Day by day", "Flights", "Lodging",
+           "Budget", "Open questions"). Every other section is never read into the page.
+2. screen  every text and link against the privacy rules. A hit is left out and listed in
+           the run report: the control fails closed.
+3. render  the screened trip, and nothing else, as HTML with inline CSS and inline SVG.
+
+The page loads nothing when it opens: no script, image, font or stylesheet, and a
+Content-Security-Policy that makes the browser refuse one. Links are plain anchors.
+
+The output is written only where git ignores it (trips/), or outside the repo.
+Standard library only.
+"""
+
+import argparse
+import html
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from enum import StrEnum
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+# --------------------------------------------------------------------------------------
+# The trip file's structure (it is written in English; the free text in it is Spanish)
+# --------------------------------------------------------------------------------------
+
+SECTION_BASICS = "Basics"
+SECTION_DAYS = "Day by day"
+SECTION_BUDGET = "Budget"
+SECTION_QUESTIONS = "Open questions"
+COMPARED_SECTIONS = {"Flights": "Vuelos", "Lodging": "Alojamiento"}
+
+# A decision with one of these values is still open.
+OPEN_DECISIONS = {"", "open", "abierta", "abierto", "a definir"}
+
+# Columns of a comparison table that get their own place on an option card.
+COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT = (
+    "Price",
+    "Source",
+    "Searched",
+    "Link",
+    "Verdict",
+)
+SPECIAL_COLUMNS = {COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT}
+
+
+class Kind(StrEnum):
+    FLIGHT = "flight"
+    LODGING = "lodging"
+    CAR = "car"
+    TRAIN = "train"
+    BUS = "bus"
+    FERRY = "ferry"
+    ACTIVITY = "activity"
+    OTHER = "other"
+
+
+class Sub(StrEnum):
+    """The sub-lines a day item can carry."""
+
+    PRICE = "price"
+    LINK = "link"
+    NOTE = "note"
+
+
+# Spanish label and icon (the inside of a 24x24 stroked <svg>) for each kind.
+KINDS: dict[Kind, tuple[str, str]] = {
+    Kind.FLIGHT: (
+        "Vuelo",
+        '<path d="M12 2.5v19M12 9l-9 5v2l9-3M12 9l9 5v2l-9-3M12 18l-3 2v1.5l3-1 3 1V20z"/>',
+    ),
+    Kind.LODGING: (
+        "Alojamiento",
+        '<path d="M3 6v13M3 15h18v4M11 15v-5h7a3 3 0 0 1 3 3v2"/>'
+        '<circle cx="7" cy="11.5" r="1.7"/>',
+    ),
+    Kind.CAR: (
+        "Auto",
+        '<path d="M4 16.5H3v-3.5l2-1 2-4h8.5l3 4 2.5 1v3.5h-1M8.5 16.5h7M6 12h12"/>'
+        '<circle cx="6.5" cy="16.5" r="2"/><circle cx="17.5" cy="16.5" r="2"/>',
+    ),
+    Kind.TRAIN: (
+        "Tren",
+        '<rect x="6" y="3" width="12" height="14" rx="3"/>'
+        '<path d="M6 10.5h12M9.5 17l-2 4M14.5 17l2 4"/>'
+        '<circle cx="9.5" cy="13.7" r=".6"/><circle cx="14.5" cy="13.7" r=".6"/>',
+    ),
+    Kind.BUS: (
+        "Ómnibus",
+        '<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M3.5 11h17M9 5v6M15 5v6"/>'
+        '<circle cx="7.5" cy="18.5" r="1.5"/><circle cx="16.5" cy="18.5" r="1.5"/>',
+    ),
+    Kind.FERRY: (
+        "Barco",
+        '<path d="M3 13h18l-2.5 5h-13zM7 13V8.5h10V13M12 8.5V4.5M2.5 21.5c1.6-1 3.2-1 4.8 0s3.2 1 '
+        '4.7 0 3.2-1 4.8 0 3.1 1 4.7 0"/>',
+    ),
+    Kind.ACTIVITY: (
+        "Actividad",
+        '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-2.9-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/>',
+    ),
+    Kind.OTHER: ("", '<circle cx="12" cy="12" r="4"/>'),
+}
+
+MONTHS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+# Currency codes an amount may be written with. An amount next to one of these is a price,
+# so its digits are not read as a document or card number.
+CURRENCIES = [
+    "USD",
+    "EUR",
+    "UYU",
+    "ARS",
+    "BRL",
+    "CLP",
+    "COP",
+    "PEN",
+    "MXN",
+    "PYG",
+    "BOB",
+    "GBP",
+    "CHF",
+    "JPY",
+    "CAD",
+    "AUD",
+    "NZD",
+    "SEK",
+    "NOK",
+    "DKK",
+    "PLN",
+    "CZK",
+    "HUF",
+    "RON",
+    "BGN",
+    "ISK",
+    "TRY",
+    "ZAR",
+    "CNY",
+    "INR",
+    "KRW",
+    "THB",
+    "ILS",
+    "MAD",
+    "HKD",
+    "SGD",
+    "IDR",
+    "MYR",
+    "PHP",
+]
+
+# --------------------------------------------------------------------------------------
+# Parsed trip
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """A piece of text from the trip file and the line it came from."""
+
+    text: str
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    line: int
+    start: str
+    end: str
+    kind: Kind
+    title: str
+    price: Line | None = None
+    link: Line | None = None
+    notes: tuple[Line, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Day:
+    line: int
+    number: str
+    when: date | None
+    label: str
+    items: tuple[Item, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Option:
+    line: int
+    cells: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    label: str
+    options: tuple[Option, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Trip:
+    title: Line
+    updated: Line
+    dates: Line
+    travellers: Line
+    total: Line
+    days: tuple[Day, ...]
+    comparisons: tuple[Comparison, ...]
+    questions: tuple[Line, ...]
+
+
+@dataclass(slots=True)
+class Report:
+    """What the run left out for privacy, and what else the owner should know."""
+
+    omitted: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def omit(self, line: int, what: str, reason: str) -> None:
+        self.omitted.append(f"line {line}: {what}: {reason}")
+
+    def note(self, line: int, message: str) -> None:
+        self.notes.append(f"line {line}: {message}" if line else message)
+
+    def text(self) -> str:
+        out = []
+        if self.omitted:
+            out.append(f"Left out for privacy ({len(self.omitted)}):")
+            out += [f"  {entry}" for entry in self.omitted]
+        else:
+            out.append("Left out for privacy: nothing.")
+        if self.notes:
+            out.append(f"Notes ({len(self.notes)}):")
+            out += [f"  {entry}" for entry in self.notes]
+        return "\n".join(out)
+
+
+# --------------------------------------------------------------------------------------
+# Parse
+# --------------------------------------------------------------------------------------
+
+PLACEHOLDER = re.compile(r"<[A-Za-z][^<>]*>")
+HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
+DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
+BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
+ITEM = re.compile(r"^- (.*)$")
+SUB_LINE = re.compile(r"^\s{2,}- (.*)$")
+SUB_KEYED = re.compile(r"^([A-Za-z]+):\s*(.*)$")
+ITEM_HEAD = re.compile(
+    r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
+)
+DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
+OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+URL = re.compile(r"https?://[^\s<>\"')\]]+")
+MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
+
+
+def clean(text: str) -> str:
+    """The text, or nothing if it is still a placeholder from the template."""
+    text = text.strip()
+    return "" if PLACEHOLDER.search(text) else text
+
+
+def sections(lines: list[str]) -> dict[str, list[Line]]:
+    found: dict[str, list[Line]] = {}
+    current: list[Line] | None = None
+    for number, raw in enumerate(lines, start=1):
+        heading = HEADING2.match(raw)
+        if heading:
+            current = found.setdefault(heading.group(1), [])
+        elif current is not None:
+            current.append(Line(raw.rstrip("\n"), number))
+    return found
+
+
+def parse_date(text: str) -> date | None:
+    match = ISO_DATE.search(text)
+    if not match:
+        return None
+    try:
+        return date.fromisoformat(match.group())
+    except ValueError:
+        return None
+
+
+def parse_table(body: list[Line]) -> list[Option]:
+    rows = [line for line in body if line.text.lstrip().startswith("|")]
+    if len(rows) < 3:
+        return []
+
+    def cells(line: Line) -> list[str]:
+        return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
+
+    header = cells(rows[0])
+    options = []
+    for row in rows[2:]:
+        values = dict(zip(header, (clean(cell) for cell in cells(row)), strict=False))
+        if any(values.values()):
+            options.append(Option(row.number, values))
+    return options
+
+
+def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
+    # Every part of ITEM_HEAD is optional, so it matches any line.
+    start, end, kind_text, title = re.match(ITEM_HEAD, line.text).groups()  # type: ignore[union-attr]
+    title = title.strip()
+    if not title or PLACEHOLDER.search(line.text):
+        return None
+    kind = Kind.OTHER
+    if kind_text is None:
+        report.note(line.number, "no [kind] on this item, shown with the neutral icon")
+    else:
+        try:
+            kind = Kind(kind_text.strip().lower())
+        except ValueError:
+            report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
+    price = link = None
+    notes = []
+    for sub in subs:
+        keyed = SUB_KEYED.match(sub.text)
+        if not keyed:
+            notes.append(sub)
+            continue
+        value = Line(keyed.group(2).strip(), sub.number)
+        try:
+            key = Sub(keyed.group(1).lower())
+        except ValueError:
+            report.note(sub.number, f"unknown sub-line '{keyed.group(1)}:', not shown")
+            continue
+        if not clean(value.text):
+            continue
+        if key is Sub.PRICE:
+            price = value
+        elif key is Sub.LINK:
+            link = value
+        else:
+            notes.append(value)
+    return Item(line.number, start or "", end or "", kind, title, price, link, tuple(notes))
+
+
+def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
+    days: list[Day] = []
+    heading: tuple[int, str, str] | None = None
+    items: list[Item] = []
+    pending: tuple[Line, list[Line]] | None = None
+
+    def close_item() -> None:
+        nonlocal pending
+        if pending:
+            item = parse_item(pending[0], pending[1], report)
+            if item:
+                items.append(item)
+        pending = None
+
+    def close_day() -> None:
+        nonlocal items
+        close_item()
+        if heading and items:
+            number, day_number, label = heading
+            when = parse_date(label)
+            days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
+        items = []
+
+    for line in body:
+        day = DAY_HEADING.match(line.text)
+        if day:
+            close_day()
+            heading = (line.number, day.group(1), day.group(2) or "")
+            continue
+        if heading is None:
+            continue
+        sub = SUB_LINE.match(line.text)
+        if sub and pending:
+            pending[1].append(Line(sub.group(1).strip(), line.number))
+            continue
+        item = ITEM.match(line.text)
+        if item:
+            close_item()
+            pending = (Line(item.group(1).strip(), line.number), [])
+    close_day()
+    return tuple(days)
+
+
+def parse(text: str, report: Report) -> Trip:
+    lines = text.splitlines()
+    parts = sections(lines)
+
+    title = updated = Line("", 0)
+    for number, raw in enumerate(lines, start=1):
+        if raw.startswith("## "):
+            break
+        if raw.startswith("# ") and not title.text:
+            title = Line(clean(raw[2:].split(",")[0]), number)
+        if raw.startswith("Last updated:"):
+            updated = Line(clean(raw.split(":", 1)[1]), number)
+
+    basics: dict[str, Line] = {}
+    for line in parts.get(SECTION_BASICS, []):
+        match = BASIC.match(line.text)
+        if match:
+            basics[match.group(1)] = Line(clean(match.group(2)), line.number)
+
+    total = Line("", 0)
+    for option in parse_table(parts.get(SECTION_BUDGET, [])):
+        if option.cells.get("Item", "").strip("* ").lower() == "total":
+            total = Line(option.cells.get("Estimate", "").strip("* "), option.line)
+
+    comparisons = []
+    for name, label in COMPARED_SECTIONS.items():
+        body = parts.get(name, [])
+        decision = ""
+        for line in body:
+            match = DECISION.match(line.text)
+            if match:
+                decision = clean(match.group(1))
+        if name in parts and decision.strip(" .").lower() in OPEN_DECISIONS:
+            comparisons.append(Comparison(label, tuple(parse_table(body))))
+
+    questions = []
+    for line in parts.get(SECTION_QUESTIONS, []):
+        match = OPEN_QUESTION.match(line.text)
+        if match and clean(match.group(1)):
+            questions.append(Line(match.group(1).strip(), line.number))
+
+    return Trip(
+        title=title,
+        updated=updated,
+        dates=basics.get("Dates", Line("", 0)),
+        travellers=basics.get("Travellers", Line("", 0)),
+        total=total,
+        days=parse_days(parts.get(SECTION_DAYS, []), report),
+        comparisons=tuple(comparisons),
+        questions=tuple(questions),
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Screen: the privacy rules. Each rule is a name, the reason the report gives, and a test.
+# --------------------------------------------------------------------------------------
+
+_CUR = "|".join(CURRENCIES)
+MONEY = re.compile(rf"(?:\b\d[\d.,]*\s?(?:{_CUR})\b|\b(?:{_CUR})\s?\d[\d.,]*|[$€£]\s?\d[\d.,]*)")
+DIGIT_RUN = re.compile(r"\d(?:[ .\-]?\d){6,}")
+UPPER_TOKEN = re.compile(r"(?<![A-Za-z0-9])[A-Z0-9]{6,}(?![A-Za-z0-9])")
+FLIGHT_NUMBER = re.compile(r"(?=[A-Z0-9]{0,1}[A-Z])[A-Z0-9]{2}\d{1,4}[A-Z]?")
+ID_TOKEN = re.compile(r"[A-Za-z0-9]{5,}")
+IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
+
+DOCUMENT_WORDS = re.compile(
+    r"\b(?:pasaportes?|passports?|dni|c[eé]dula|documento|document|licencia|carn[eé]t?)\b|\bID\b"
+    r"|\bC\.I\.",
+    re.IGNORECASE,
+)
+BIRTH_WORDS = re.compile(r"\b(?:nacimiento|naci[oó]|born|birth|dob)\b", re.IGNORECASE)
+PAYMENT_WORDS = re.compile(r"\b(?:tarjeta|card|cvv|cvc|cbu|iban|cuenta)\b", re.IGNORECASE)
+BOOKING_WORDS = re.compile(
+    r"\b(?:pnr|localizador|record locator|e-?ticket|confirmation"
+    r"|c[oó]digo de (?:reserva|confirmaci[oó]n)|n[uú]mero de (?:reserva|confirmaci[oó]n)"
+    r"|reserva n[º°o.]|booking (?:ref|reference|code|number))",
+    re.IGNORECASE,
+)
+ADDRESS_WORDS = re.compile(r"\b(?:domicilio|direcci[oó]n|address)\b", re.IGNORECASE)
+STREET = re.compile(
+    r"(?:\b(?:calle|av\.|avda\.?|avenida|bulevar|bvar\.?|rambla|pasaje|rua|travessa|praça"
+    r"|street|road|avenue|boulevard|blvd\.?|rue|strasse|straße|piazza|viale)|\bc/)"
+    r"\s*[^,;()\d]{1,40}?,?\s*(?:n[º°o]\.?\s*)?\d{1,5}\b"
+    r"|\b\d{1,5}\s+(?:[A-Za-z]+\s){1,3}(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|drive)\b",
+    re.IGNORECASE,
+)
+
+# A link whose query string names one of these carries a booking or a person, not a search.
+LINK_PARAMETER_WORDS = (
+    "pnr",
+    "booking",
+    "confirmation",
+    "reserva",
+    "locator",
+    "lastname",
+    "last_name",
+    "surname",
+    "apellido",
+    "email",
+    "token",
+)
+
+
+def _numbers_only(text: str) -> str:
+    """The text without the numbers that are known to be harmless: dates and prices."""
+    return MONEY.sub(" ", ISO_DATE.sub(" ", text))
+
+
+def _has_id_token(text: str) -> bool:
+    return any(
+        sum(char.isdigit() for char in token) >= 4
+        for token in ID_TOKEN.findall(_numbers_only(text))
+    )
+
+
+def _booking_shaped(text: str) -> bool:
+    for token in UPPER_TOKEN.findall(text):
+        if token.isdigit() or FLIGHT_NUMBER.fullmatch(token):
+            continue
+        if not token.isalpha() or len(token) == 6:
+            return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    name: str
+    reason: str
+    hit: Callable[[str], bool]
+
+
+TEXT_RULES: tuple[Rule, ...] = (
+    Rule(
+        "document",
+        "looks like a document or ID number",
+        lambda t: bool(DOCUMENT_WORDS.search(t)) and _has_id_token(t),
+    ),
+    Rule(
+        "birth",
+        "looks like a date of birth",
+        lambda t: bool(BIRTH_WORDS.search(t)) and any(char.isdigit() for char in t),
+    ),
+    Rule(
+        "payment",
+        "looks like payment details",
+        lambda t: bool(IBAN.search(t)) or (bool(PAYMENT_WORDS.search(t)) and _has_id_token(t)),
+    ),
+    Rule(
+        "long-number",
+        "has a long number (document, card or phone)",
+        lambda t: bool(DIGIT_RUN.search(_numbers_only(t))),
+    ),
+    Rule(
+        "booking-word",
+        "mentions a booking reference",
+        lambda t: bool(BOOKING_WORDS.search(t)),
+    ),
+    Rule(
+        "booking-code",
+        "has a code shaped like a booking reference (a word in capitals also looks like one)",
+        _booking_shaped,
+    ),
+    Rule(
+        "address",
+        "looks like a street address",
+        lambda t: bool(ADDRESS_WORDS.search(t) or STREET.search(t)),
+    ),
+)
+
+
+def _bad_scheme(url: str) -> bool:
+    try:
+        return urlsplit(url).scheme.lower() not in ("http", "https") or not urlsplit(url).netloc
+    except ValueError:
+        return True
+
+
+def _personal_parameter(url: str) -> bool:
+    names = [name.lower() for name, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)]
+    return any(word in name for name in names for word in LINK_PARAMETER_WORDS)
+
+
+# Links carry long ids in their path (a listing, a search), so the text rules do not apply.
+LINK_RULES: tuple[Rule, ...] = (
+    Rule("link-scheme", "the link is not a plain http(s) address", _bad_scheme),
+    Rule(
+        "link-parameter",
+        "the link carries a booking or personal parameter",
+        lambda url: not _bad_scheme(url) and _personal_parameter(url),
+    ),
+)
+
+
+def link_reason(url: str) -> str | None:
+    return next((rule.reason for rule in LINK_RULES if rule.hit(url)), None)
+
+
+def text_reason(text: str) -> str | None:
+    """Why this text must be left out, or None. Links inside it are judged as links."""
+    urls = [match.group(2) for match in MD_LINK.finditer(text)]
+    rest = MD_LINK.sub(lambda match: f" {match.group(1)} ", text)
+    urls += URL.findall(rest)
+    rest = URL.sub(" ", rest)
+    for url in urls:
+        reason = link_reason(url)
+        if reason:
+            return reason
+    return next((rule.reason for rule in TEXT_RULES if rule.hit(rest)), None)
+
+
+def first_url(text: str) -> str:
+    """The address in a link field: a bare URL or a markdown link. Else the text itself."""
+    markdown = MD_LINK.search(text)
+    if markdown:
+        return markdown.group(2)
+    bare = URL.search(text)
+    return bare.group() if bare else text.strip()
+
+
+@dataclass(frozen=True, slots=True)
+class Screened:
+    """A trip that went through the privacy rules. The only thing `render` accepts."""
+
+    trip: Trip
+
+
+def screen(trip: Trip, report: Report) -> Screened:
+    def header(value: Line, name: str) -> Line:
+        reason = text_reason(value.text)
+        if reason:
+            report.omit(value.number, f"header field '{name}' dropped", reason)
+            return Line("", value.number)
+        return value
+
+    def sub_text(value: Line | None, name: str) -> Line | None:
+        if value is None:
+            return None
+        reason = text_reason(value.text)
+        if reason:
+            report.omit(value.number, f"'{name}' sub-line dropped, its item stays", reason)
+            return None
+        return value
+
+    def sub_link(value: Line | None) -> Line | None:
+        if value is None:
+            return None
+        url = first_url(value.text)
+        reason = link_reason(url)
+        if reason:
+            report.omit(value.number, "'link' sub-line dropped, its item stays", reason)
+            return None
+        return Line(url, value.number)
+
+    def item(original: Item) -> Item | None:
+        reason = text_reason(original.title)
+        if reason:
+            report.omit(original.line, "whole item dropped (the hit is in the item line)", reason)
+            return None
+        notes = tuple(n for n in (sub_text(note, "note") for note in original.notes) if n)
+        return Item(
+            original.line,
+            original.start,
+            original.end,
+            original.kind,
+            original.title,
+            sub_text(original.price, "price"),
+            sub_link(original.link),
+            notes,
+        )
+
+    def option(original: Option) -> Option | None:
+        cells = dict(original.cells)
+        link = cells.get(COL_LINK, "")
+        if link:
+            url = first_url(link)
+            reason = link_reason(url)
+            if reason:
+                report.omit(original.line, "link of this option dropped, the option stays", reason)
+                url = ""
+            cells[COL_LINK] = url
+        for name, value in cells.items():
+            reason = None if name == COL_LINK else text_reason(value)
+            if reason:
+                report.omit(original.line, f"whole option dropped (the hit is in '{name}')", reason)
+                return None
+        return Option(original.line, cells)
+
+    days = []
+    for day in trip.days:
+        label = day.label
+        reason = text_reason(label)
+        if reason:
+            report.omit(day.line, "day heading text dropped, the day stays", reason)
+            label = ""
+        kept = tuple(i for i in (item(original) for original in day.items) if i)
+        if kept:
+            days.append(Day(day.line, day.number, day.when, label, kept))
+
+    comparisons = tuple(
+        Comparison(c.label, tuple(o for o in (option(original) for original in c.options) if o))
+        for c in trip.comparisons
+    )
+
+    questions = []
+    for question in trip.questions:
+        reason = text_reason(question.text)
+        if reason:
+            report.omit(question.number, "open question dropped", reason)
+        else:
+            questions.append(question)
+
+    return Screened(
+        Trip(
+            title=header(trip.title, "title"),
+            updated=header(trip.updated, "Last updated"),
+            dates=header(trip.dates, "Dates"),
+            travellers=header(trip.travellers, "Travellers"),
+            total=header(trip.total, "Budget total"),
+            days=tuple(days),
+            comparisons=comparisons,
+            questions=tuple(questions),
+        )
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Words and numbers for the reader
+# --------------------------------------------------------------------------------------
+
+PRICE_LINE = re.compile(
+    r"^(?P<amount>.+?)\s*\((?P<source>[^,()]+),\s*"
+    r"(?:searched|read|buscado(?: el)?|le[ií]do(?: el)?)\s+(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
+    re.IGNORECASE,
+)
+AMOUNT = re.compile(rf"^(?P<number>\d[\d.,]*)\s*(?P<currency>{_CUR})\b")
+SEPARATORS = re.compile(r"[;:(]")
+
+
+def long_date(day: date, year: bool = True) -> str:
+    text = f"{day.day} de {MONTHS[day.month - 1]}"
+    return f"{text} de {day.year}" if year else text
+
+
+def short_date(day: date) -> str:
+    return f"{day.day} {MONTHS[day.month - 1][:3]} {day.year}"
+
+
+def date_range(text: str) -> str:
+    """'2027-03-12 to 2027-03-20 (fixed)' as '12 al 20 de marzo de 2027'. Else as written."""
+    found = []
+    for raw in ISO_DATE.findall(text):
+        try:
+            found.append(date.fromisoformat(raw))
+        except ValueError:
+            return text
+    if len(found) == 1:
+        return long_date(found[0])
+    if len(found) != 2:
+        return text
+    start, end = found
+    if (start.year, start.month) == (end.year, end.month):
+        return f"{start.day} al {long_date(end)}"
+    return f"{long_date(start, year=start.year != end.year)} al {long_date(end)}"
+
+
+def parse_number(text: str) -> float | None:
+    """A written amount as a number: 2400, 2.400, 2,400 or 2400.50. Anything unclear: None."""
+    if re.fullmatch(r"\d+", text):
+        return float(text)
+    if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", text):
+        return float(re.sub(r"[.,]", "", text))
+    if re.fullmatch(r"\d+[.,]\d{1,2}", text):
+        return float(text.replace(",", "."))
+    return None
+
+
+def traveller_count(text: str) -> int:
+    """How many people travel: the numbers written before the names, else the names."""
+    head = SEPARATORS.split(text, maxsplit=1)[0]
+    numbers = [int(n) for n in re.findall(r"\d+", head)]
+    if numbers:
+        return sum(numbers)
+    names = [name for name in re.split(r",|\by\b|\band\b", text) if name.strip()]
+    return len(names) if text.strip() else 0
+
+
+def per_person(total: str, travellers: str) -> str:
+    """'800 USD' from the budget total and the travellers, or nothing if either is unclear."""
+    match = AMOUNT.match(total.strip())
+    count = traveller_count(travellers)
+    if not match or count <= 0 or match.end() != len(total.strip()):
+        return ""
+    number = parse_number(match.group("number"))
+    if number is None:
+        return ""
+    each = f"{round(number / count):,}".replace(",", ".")
+    return f"{each} {match.group('currency')}"
+
+
+# --------------------------------------------------------------------------------------
+# Render
+# --------------------------------------------------------------------------------------
+
+CSS = """
+:root{color-scheme:light dark;--bg:#f6f4ee;--card:#ffffff;--text:#1c1d1f;--muted:#51565c;
+--accent:#0a5f63;--tint:#dcefee;--line:#cfd6d6;--todo-bg:#fff3d1;--todo-line:#9a5b00;
+--todo-text:#3b2a00}
+@media (prefers-color-scheme:dark){:root{--bg:#111315;--card:#1b1e21;--text:#f2f1ed;
+--muted:#b7bcc2;--accent:#79d6d1;--tint:#1d3d3d;--line:#3a4044;--todo-bg:#30270f;
+--todo-line:#f0b84a;--todo-text:#fbe9bf}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:18px/1.55 system-ui,-apple-system,
+"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:anywhere}
+main{max-width:44rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+h1{font-size:2.1rem;line-height:1.15;margin:0 0 .25rem}
+h2{font-size:1.45rem;margin:2.25rem 0 1rem}
+h3{font-size:1.15rem;margin:0 0 1rem}
+p{margin:0}
+.hero{background:var(--card);border-radius:1rem;padding:1.5rem 1.25rem;border:1px solid var(--line)}
+.when{font-size:1.2rem;color:var(--muted)}
+.facts{margin:1.25rem 0 0;display:grid;gap:1rem}
+.facts dt{font-size:.9rem;color:var(--muted)}
+.facts dd{margin:0;font-size:1.2rem;font-weight:600}
+.day{background:var(--card);border-radius:1rem;padding:1.25rem 1rem .5rem;margin:0 0 1rem;
+border:1px solid var(--line)}
+.daynum{display:inline-block;background:var(--tint);color:var(--accent);border-radius:999px;
+padding:.1rem .7rem;margin-right:.4rem;font-size:.95rem}
+.items{list-style:none;margin:0;padding:0}
+.item{position:relative;display:grid;grid-template-columns:2.75rem 1fr;gap:.85rem;
+padding-bottom:1.35rem}
+.item::before{content:"";position:absolute;left:1.32rem;top:2.9rem;bottom:.15rem;width:2px;
+background:var(--line)}
+.item:last-child::before{display:none}
+.icon{width:2.75rem;height:2.75rem;border-radius:50%;background:var(--tint);color:var(--accent);
+display:grid;place-items:center}
+svg{width:1.75rem;height:1.75rem;fill:none;stroke:currentColor;stroke-width:1.8;
+stroke-linecap:round;stroke-linejoin:round}
+.meta{font-size:.95rem;color:var(--muted);font-weight:600}
+.title{font-size:1.15rem;font-weight:650;line-height:1.35}
+.price{margin-top:.35rem;font-weight:650}
+.source{display:block;font-size:.9rem;font-weight:400;color:var(--muted)}
+.note{margin-top:.35rem;color:var(--muted)}
+a{color:var(--accent);text-underline-offset:.15em}
+.link{display:inline-block;margin-top:.5rem;padding:.45rem .9rem;border:2px solid var(--accent);
+border-radius:999px;font-weight:650;text-decoration:none}
+.todo{background:var(--todo-bg);color:var(--todo-text);border:2px dashed var(--todo-line);
+border-radius:1rem;padding:.25rem 1rem 1.25rem;margin-top:2.25rem}
+.todo h2{margin-top:1rem}
+.todo h3{margin:1.25rem 0 .6rem}
+.todo .lead{margin-bottom:.5rem}
+.todo ul{margin:0;padding-left:1.25rem}
+.todo li{margin-bottom:.5rem}
+.option{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.8rem;
+padding:.9rem 1rem;margin:0 0 .75rem}
+.empty{color:var(--muted)}
+footer{margin-top:2rem;font-size:.95rem;color:var(--muted)}
+footer p{margin-bottom:.4rem}
+@media (min-width:40rem){main{padding-top:2.5rem}.facts{grid-template-columns:1fr 1fr}
+.hero{padding:2rem}.day{padding:1.5rem 1.5rem .75rem}.todo{padding:.25rem 1.5rem 1.5rem}}
+@media print{:root{--bg:#fff;--card:#fff;--text:#000;--muted:#333;--accent:#0a4a4d;
+--tint:#e6f0f0;--line:#999;--todo-bg:#fff;--todo-line:#000;--todo-text:#000}
+body{font-size:12pt}main{max-width:none;padding:0}
+.item,.option,.hero,h2,h3{break-inside:avoid}h2,h3{break-after:avoid}}
+"""
+
+CSP = "default-src 'none'; style-src 'unsafe-inline'"
+
+
+def esc(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def anchor(url: str, label: str, css: str = "") -> str:
+    cls = f' class="{css}"' if css else ""
+    return f'<a{cls} href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>'
+
+
+def host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def inline(text: str) -> str:
+    """Free text as HTML: escaped, with its links as anchors and bold markers removed."""
+    out = []
+    position = 0
+    pattern = re.compile(rf"{MD_LINK.pattern}|({URL.pattern})")
+    for match in pattern.finditer(text):
+        out.append(esc(text[position : match.start()].replace("**", "")))
+        label, target, bare = match.groups()
+        url = bare or target
+        if link_reason(url):
+            out.append(esc(label or ""))
+        else:
+            out.append(anchor(url, label or host(url)))
+        position = match.end()
+    out.append(esc(text[position:].replace("**", "")))
+    return "".join(out)
+
+
+def price_html(text: str) -> str:
+    match = PRICE_LINE.match(text)
+    if not match:
+        return f'<p class="price">{inline(text)}</p>'
+    searched = date.fromisoformat(match.group("date"))
+    source = f"{match.group('source').strip()} · buscado el {short_date(searched)}"
+    return (
+        f'<p class="price">{inline(match.group("amount"))}'
+        f'<span class="source">{esc(source)}</span></p>'
+    )
+
+
+def icon(kind: Kind) -> str:
+    shape = KINDS[kind][1]
+    return f'<span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true">{shape}</svg></span>'
+
+
+def item_html(item: Item) -> str:
+    when = f"{item.start} a {item.end}" if item.end else item.start
+    meta = " · ".join(part for part in (KINDS[item.kind][0], when) if part)
+    body = []
+    if meta:
+        body.append(f'<p class="meta">{esc(meta)}</p>')
+    body.append(f'<p class="title">{inline(item.title)}</p>')
+    if item.price:
+        body.append(price_html(item.price.text))
+    body += [f'<p class="note">{inline(note.text)}</p>' for note in item.notes]
+    if item.link:
+        body.append(anchor(item.link.text, f"Ver en {host(item.link.text)}", "link"))
+    return f'<li class="item">{icon(item.kind)}<div>{"".join(body)}</div></li>'
+
+
+def day_html(day: Day) -> str:
+    if day.when:
+        label = f"{WEEKDAYS[day.when.weekday()].capitalize()} {long_date(day.when, year=False)}"
+    else:
+        label = day.label
+    items = "".join(item_html(item) for item in day.items)
+    return (
+        f'<article class="day"><h3><span class="daynum">Día {esc(day.number)}</span>'
+        f'{esc(label)}</h3><ol class="items">{items}</ol></article>'
+    )
+
+
+def option_html(option: Option) -> str:
+    cells = option.cells
+    plain = [value for name, value in cells.items() if name not in SPECIAL_COLUMNS and value]
+    body = []
+    if plain:
+        body.append(f'<p class="title">{inline(plain[0])}</p>')
+    if plain[1:]:
+        body.append(f'<p class="note">{inline(" · ".join(plain[1:]))}</p>')
+    if cells.get(COL_PRICE):
+        source = cells.get(COL_SOURCE, "")
+        searched = parse_date(cells.get(COL_SEARCHED, ""))
+        detail = " · ".join(
+            part
+            for part in (source, f"buscado el {short_date(searched)}" if searched else "")
+            if part
+        )
+        tail = f'<span class="source">{esc(detail)}</span>' if detail else ""
+        body.append(f'<p class="price">{inline(cells[COL_PRICE])}{tail}</p>')
+    if cells.get(COL_VERDICT):
+        body.append(f'<p class="note">{inline(cells[COL_VERDICT])}</p>')
+    if cells.get(COL_LINK):
+        body.append(anchor(cells[COL_LINK], f"Ver en {host(cells[COL_LINK])}", "link"))
+    return f'<div class="option">{"".join(body)}</div>'
+
+
+def todo_html(trip: Trip) -> str:
+    parts = []
+    for comparison in trip.comparisons:
+        parts.append(f"<h3>{esc(comparison.label)}: falta elegir</h3>")
+        if comparison.options:
+            parts.append('<p class="lead">Estas son las opciones que estamos mirando:</p>')
+            parts += [option_html(option) for option in comparison.options]
+        else:
+            parts.append("<p>Todavía no hay opciones anotadas.</p>")
+    if trip.questions:
+        parts.append("<h3>Preguntas abiertas</h3><ul>")
+        parts += [f"<li>{inline(question.text)}</li>" for question in trip.questions]
+        parts.append("</ul>")
+    if not parts:
+        parts.append("<p>Por ahora no queda nada por decidir.</p>")
+    return f'<section class="todo"><h2>Falta decidir</h2>{"".join(parts)}</section>'
+
+
+def render(screened: Screened, report: Report) -> str:
+    trip = screened.trip
+    title = trip.title.text or "Nuestro viaje"
+    each = per_person(trip.total.text, trip.travellers.text)
+    if not each:
+        report.note(
+            trip.total.number,
+            "estimated total per person shown as 'a definir': it needs a Budget **Total** "
+            "estimate like '2400 USD' and a number of travellers",
+        )
+    facts = [
+        ("Viajan", trip.travellers.text or "A definir"),
+        ("Estimado por persona", each or "A definir"),
+    ]
+    facts_html = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in facts)
+    when = date_range(trip.dates.text) if trip.dates.text else "Fechas a definir"
+    days = "".join(day_html(day) for day in trip.days) or (
+        '<p class="empty">Todavía no armamos el plan día por día.</p>'
+    )
+    updated = parse_date(trip.updated.text)
+    footer = [
+        "Los precios son lo que mostró cada búsqueda ese día. No son reservas y pueden cambiar.",
+    ]
+    if updated:
+        footer.insert(0, f"Actualizado el {long_date(updated)}.")
+    footer_html = "".join(f"<p>{esc(line)}</p>" for line in footer)
+    return (
+        '<!doctype html>\n<html lang="es">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{CSP}">\n'
+        '<meta name="referrer" content="no-referrer">\n'
+        '<meta name="color-scheme" content="light dark">\n'
+        f"<title>{esc(title)}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n"
+        f'<header class="hero"><h1>{esc(title)}</h1><p class="when">{esc(when)}</p>'
+        f'<dl class="facts">{facts_html}</dl></header>\n'
+        f"<section><h2>Día por día</h2>{days}</section>\n"
+        f"{todo_html(trip)}\n"
+        f"<footer>{footer_html}</footer>\n</main>\n</body>\n</html>\n"
+    )
+
+
+def build(text: str) -> tuple[str, Report]:
+    """The page for a trip file's text, and the run report."""
+    report = Report()
+    screened = screen(parse(text, report), report)
+    return render(screened, report), report
+
+
+# --------------------------------------------------------------------------------------
+# Writing the file
+# --------------------------------------------------------------------------------------
+
+
+def output_refusal(path: Path) -> str | None:
+    """Why the page must not be written at this path, or None.
+
+    A page holds personal data and this repo is public: inside a git repository the path
+    must be ignored. If git cannot answer, the answer is no.
+    """
+    folder = path.resolve().parent
+    if not folder.is_dir():
+        return f"the folder {folder} does not exist"
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if top.returncode != 0:
+            if "not a git repository" in top.stderr:
+                return None
+            return f"git could not say whether {path} is inside a repository"
+        ignored = subprocess.run(
+            ["git", "-C", str(folder), "check-ignore", "-q", str(path.resolve())],
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        return f"git could not be run to check the output path ({error})"
+    if ignored.returncode == 0:
+        return None
+    return (
+        f"{path} is inside a git repository and is not ignored: the page holds personal "
+        "data. Keep the trip file under trips/, or pass --out with a path outside the repo"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Render a trip file as one offline HTML page.")
+    parser.add_argument("trip", type=Path, help="the trip file, trips/<yyyy-mm>-<destination>.md")
+    parser.add_argument("--out", type=Path, help="write here instead of next to the trip file")
+    args = parser.parse_args(argv)
+
+    if not args.trip.is_file():
+        print(f"trip-page: no such trip file: {args.trip}", file=sys.stderr)
+        return 2
+    out = args.out or args.trip.with_suffix(".html")
+    refusal = output_refusal(out)
+    if refusal:
+        print(f"trip-page: refusing to write: {refusal}", file=sys.stderr)
+        return 2
+
+    page, report = build(args.trip.read_text(encoding="utf-8"))
+    out.write_text(page, encoding="utf-8")
+    print(f"trip-page: wrote {out}")
+    print(report.text())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

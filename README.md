@@ -193,6 +193,20 @@ versions; read what changed in the server before merging one. `npm audit` curren
 issues in the HTTP transport code of the MCP SDK these servers bundle; they run over stdio here,
 which does not use that code.
 
+## Trip page
+
+`scripts/trip_page.py trips/<trip>.md` writes `trips/<trip>.html`: one page in Spanish for
+people who will read the trip on a phone, to send as a file. It is self-contained (inline CSS
+and icons, no script) and loads nothing from the network, so it opens offline and prints to
+PDF. It leaves out anything that looks like a document number, payment details, a booking
+reference or a street address, and prints what it left out. In a session, ask for the trip
+page: the `trip-page` skill prepares the trip file and runs it. To see one without a trip of
+your own:
+
+```bash
+scripts/trip_page.py tests/fixtures/trip-page/2027-03-lisboa.md --out /tmp/lisboa.html
+```
+
 ## Development
 
 ```bash

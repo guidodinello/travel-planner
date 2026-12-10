@@ -18,7 +18,9 @@ throughout (prices, never claim a booking, no document numbers).
 2. **Create the file.** Copy `trips/_template.md` to `trips/<yyyy-mm>-<destination>.md`
    (month of departure, destination in lowercase with hyphens, for example
    `trips/2027-03-madrid.md`). If the file exists, stop and ask whether to continue that trip
-   instead. Fill in "Basics", set `Status: planning` and today's date.
+   instead. Fill in "Basics", set `Status: planning` and today's date. Write the file's free
+   text in Spanish: the `trip-page` skill, an optional later step, copies it onto a page for
+   the family.
 
 3. **Search flights on all three sources.**
    - Fixed dates: `skiplagged` `sk_flights_search`, `kiwi` `search-flight` and `fli` `search_flights` for the outbound date, and

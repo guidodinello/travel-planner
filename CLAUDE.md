@@ -227,6 +227,10 @@ cover it.
   commit message, a pull request or an issue.
 - Record decisions and the options considered, each with its price line as above. Keep rejected
   options with the reason: they answer "why not X" later.
+- The page for the family (`trips/<trip>.html`) is made by the `trip-page` skill with
+  `scripts/trip_page.py`, from the trip file and nothing else. Never edit it by hand. Free text
+  in a trip file is written in Spanish, because the page copies it. The page is personal data
+  like the trip file: it stays under `trips/`.
 - Wanderlog is a view of the trip, not the store. Write to it (create a trip, add or remove
   places, notes, expenses) only when the owner asks to sync, and only what the trip file already
   says. After a sync, put the Wanderlog link in the trip file.
