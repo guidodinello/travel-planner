@@ -502,7 +502,7 @@
     ]
   },
   "apify-trains": {
-    "tool": "polyglot-data-slash-trenitalia-italo-train-prices",
+    "tool": "polyglot-data--trenitalia-italo-train-prices",
     "arguments": {
       "routes": [
         {
@@ -516,6 +516,15 @@
       ],
       "adults": 1
     },
-    "expect": []
+    "expect": [
+      {
+        "path": "status",
+        "equals": "SUCCEEDED"
+      },
+      {
+        "path": "storages.datasets.default.itemCount",
+        "greater_than": 0
+      }
+    ]
   }
 }

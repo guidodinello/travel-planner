@@ -65,7 +65,7 @@ Two values and two optional ones, supplied by you. They are never committed and 
 | `TAVILY_API_KEY` | Tavily API key | [app.tavily.com](https://app.tavily.com) |
 | `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
 | `GOOGLE_MAPS_API_KEY` | Optional. A Google Maps demo key or API key, for the `google-maps` server, which is switched off until it is verified. | [Maps Demo Key](https://developers.google.com/maps/ai/grounding-lite): free, personal Google account, 100 requests a day. Read its terms first: Google does not allow its Maps content to be stored. |
-| `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, which is switched off and has not been run. Every search spends Apify credit. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
+| `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, which is switched off. Every search spends Apify credit. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
 
 `.mcp.json` only references the variables. `./run <command>` puts the values in the command's
 environment, from the first of these that exists:
