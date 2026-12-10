@@ -57,7 +57,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
 | `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
 | `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 3rd of 3, out: Italy only |
-| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | unverified | third-party hosted | no | off | not compared: needs `APIFY_API_TOKEN` |
+| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | verified | third-party hosted | no | off | not compared yet: key supplied 2026-12-10 |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
@@ -151,7 +151,8 @@ Notes from the last check:
   keeps the Italo path off, which is one more reason it stays switched off. It takes
   Trenitalia's station names, a search takes 7 to 17 s, and a price is the total for the
   passengers asked. Needs Node 22.18 or later.
-- **`apify-trains`:** wired for the owner to try, not run. Apify's MCP server answers 401
+- **`apify-trains`, first run 2026-12-10:** with the owner's token, one Trenitalia search (Rome to Naples) took about 30 s and found 67 trains. The answer is a run summary; the trains are read with a second call, `get-dataset-items`, on the dataset id it names. The tool names join owner and Actor with two hyphens (`polyglot-data--trenitalia-italo-train-prices`). It is not in the trains comparison yet. Earlier note, before the key:
+  wired for the owner to try, not run. Apify's MCP server answers 401
   without a token; `.mcp.json` sends `APIFY_API_TOKEN` as a bearer token and loads two
   Actors only. Apify has a free plan with no card (its pricing page, read 2026-12-10); each
   Actor charges about 1 USD per 1,000 trains from that credit. The smoke case's tool name
