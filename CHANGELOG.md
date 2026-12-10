@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project bootstrap with dev-standards baseline
+- `wanderlog-sync` skill and `scripts/wanderlog_sync.py`: a confirmed trip file is created in
+  the owner's Wanderlog account (trip, places, hotels, a note for each transfer), after a
+  preview, without sending anything twice; day items take an optional `place:` sub-line
 - Train and car hire sources chosen by measurement: `kombo` for trains (through a thin
   server of this repo's, `scripts/kombo_trains.py`), `cheapcarrent` for car hire with
   Skiplagged's car search next to it; `italian-trains`, `apify-trains`, `carrentalbrain` and

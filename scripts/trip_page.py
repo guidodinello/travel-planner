@@ -75,6 +75,9 @@ class Sub(StrEnum):
     PRICE = "price"
     LINK = "link"
     NOTE = "note"
+    # The name of the place as a map knows it. Read by scripts/wanderlog_sync.py; the page
+    # does not show it.
+    PLACE = "place"
 
 
 # Spanish label and icon (the inside of a 24x24 stroked <svg>) for each kind.
@@ -199,6 +202,7 @@ class Item:
     price: Line | None = None
     link: Line | None = None
     notes: tuple[Line, ...] = ()
+    place: Line | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,7 +351,7 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
-    price = link = None
+    price = link = place = None
     notes = []
     for sub in subs:
         keyed = SUB_KEYED.match(sub.text)
@@ -366,9 +370,11 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             price = value
         elif key is Sub.LINK:
             link = value
+        elif key is Sub.PLACE:
+            place = value
         else:
             notes.append(value)
-    return Item(line.number, start or "", end or "", kind, title, price, link, tuple(notes))
+    return Item(line.number, start or "", end or "", kind, title, price, link, tuple(notes), place)
 
 
 def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
@@ -682,6 +688,7 @@ def screen(trip: Trip, report: Report) -> Screened:
             sub_text(original.price, "price"),
             sub_link(original.link),
             notes,
+            sub_text(original.place, "place"),
         )
 
     def option(original: Option) -> Option | None:
