@@ -65,7 +65,7 @@ Two values and two optional ones, supplied by you. They are never committed and 
 | `TAVILY_API_KEY` | Tavily API key | [app.tavily.com](https://app.tavily.com) |
 | `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
 | `GOOGLE_MAPS_API_KEY` | Optional. A Google Maps demo key or API key, for the `google-maps` server, which is switched off until it is verified. | [Maps Demo Key](https://developers.google.com/maps/ai/grounding-lite): free, personal Google account, 100 requests a day. Read its terms first: Google does not allow its Maps content to be stored. |
-| `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, which is switched off. Every search spends Apify credit. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
+| `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, the second train source. Every search spends Apify credit (about 0.05 to 0.10 USD), and so does every smoke check. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
 
 `.mcp.json` only references the variables. `./run <command>` puts the values in the command's
 environment, from the first of these that exists:
@@ -133,9 +133,10 @@ minutes, coordinates, a temperature, a rate, or what a passport needs. Each of i
 fixes beforehand the range a right answer falls in, or the few answers that are right; any
 other answer does not count as a result.
 
-Lodging prices are compared per night. A source run with robots.txt ignored is capped to one
-run per question, and a source that prices in a currency it picks from the connection's
-location has its results counted and no price recorded. A source that mixes kinds of result
+Lodging prices are compared per night. A source run with robots.txt ignored, or one that
+spends the owner's credit on every search (`apify-trains`), is capped to one run per question.
+A source that starts a job and answers with where its results are is followed to them. A
+source that prices in a currency it picks from the connection's location has its results counted and no price recorded. A source that mixes kinds of result
 (trains with buses) is read at one kind only. Prices in different currencies are not
 compared: the lowest-price point is decided among the sources that share the currency most
 of them use.
