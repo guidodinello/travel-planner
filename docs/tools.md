@@ -35,11 +35,11 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view, read and written (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest, published 2026-06-07) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-10 | verified | pass, signed-out path only | no | on | not compared: the only source |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
-| `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 1st of 2 |
+| `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
 | `virail` | Buses, and the cheapest connection of any kind | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5. [Trains](eval/trains.md): 2nd of 3, a train on 2 of 5 |
-| `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 2nd of 2, out: no travel times |
-| `google-maps` | Places, travel times with traffic and transit, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs `GOOGLE_MAPS_API_KEY` |
+| `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 3rd of 3, out: no travel times |
+| `google-maps` | Travel times by car, foot, bike and public transport, places, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite), [service terms, section 10](https://cloud.google.com/maps-platform/terms/maps-service-terms), [platform terms](https://cloud.google.com/maps-platform/terms), [demo key terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) | 2026-12-10 | verified | vendor-hosted | no | off | [Maps](eval/maps.md): 1st of 3; off by the owner's decision, see the notes |
 | `mapbox` | Maps and routing | Vendor-hosted at `https://mcp.mapbox.com/mcp`, no version | [Mapbox MCP server](https://docs.mapbox.com/api/guides/mcp-server/) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
 | `open-meteo` | Weather forecasts and past weather (unofficial, Open-Meteo data) | npm `open-meteo-mcp-server` 2.5.8 (latest, published 2026-12-06: three days old) in `package-lock.json` | [repo README](https://github.com/cmer81/open-meteo-mcp) | 2026-12-09 | verified | pass, with one setting | no | on | [Weather](eval/weather.md): 1st of 2 |
 | `frankfurter` | Currency conversion (unofficial, Frankfurter data) | npm `frankfurter-mcp` 1.0.2 (latest, published 2026-10-18) in `package-lock.json` | The package's own README; its listed repository is a collection, [mrfentmen/awesome-mcps](https://github.com/mrfentmen/awesome-mcps). Data: [frankfurter.dev](https://frankfurter.dev) | 2026-12-09 | verified | pass | no | on | [Currency](eval/currency.md): 1st of 2 |
@@ -56,8 +56,8 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
 | `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
-| `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 3rd of 3, out: Italy only |
-| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | verified | third-party hosted | no | off | not compared yet: key supplied 2026-12-10 |
+| `italian-trains` | Trains in Italy: Trenitalia and Italo (unofficial) | npm `italian-travel-search` 0.3.8 (latest, published 2026-11-05) in `package-lock.json` | [repo README](https://github.com/Alexxanddr/italian-travel-search) | 2026-12-10 | verified | pass, asked for Trenitalia only | no | off | [Trains](eval/trains.md): 4th of 4, out: Italy only |
+| `apify-trains` | Train fares in Italy and Spain through two Apify Actors | Third-party hosted at `https://mcp.apify.com/?tools=...`: Apify hosts it, the Actors are individuals', no version | [Apify MCP docs](https://docs.apify.com/platform/integrations/mcp), [Italy Actor](https://apify.com/polyglot-data/trenitalia-italo-train-prices), [Spain Actor](https://apify.com/phantom-x64/spain-train-fares-scraper) | 2026-12-10 | verified | third-party hosted | no | on | [Trains](eval/trains.md): 1st of 4 on one run a question, routed as the second train source, see the notes |
 | `firefox` | Fallback browser for pages no server covers | npm `@mozilla/firefox-mcp` 0.11.1, by `npx` in the owner's local Claude config (0.11.2 is the latest) | [repo README](https://github.com/mozilla/firefox-mcp) | 2026-12-09 | unverified | not run | no | owner's config | not compared |
 
 Notes from the last check:
@@ -126,6 +126,23 @@ Notes from the last check:
   read at its trains only, on two (and the one it had for Bologna to Venice needs a change);
   `italian-trains` on the three Italian ones. `kombo` is on. It is not always the lowest:
   it shows 25 trains a search, and `italian-trains` listed a cheaper one for Rome to Naples.
+- **Trains comparison with `apify-trains`, 2026-12-10 (second run of the day):** the
+  numbers are in [eval/trains.md](eval/trains.md). `apify-trains` had a priced train on all
+  five questions and the lowest or level price on each, because it returns the whole day
+  where `kombo` returns 25 trains and `virail` its 10 cheapest connections. It was run once
+  per question, the others three times, so its row is one reading. Its Trenitalia prices
+  matched `italian-trains`, which reads `lefrecce.it`, on two of the three Italian
+  questions and were 3% lower on the third; it had Italo on all three. It is slow: 16 to
+  44 s a search against 3 to 5 s for `kombo`.
+- **Train routing adds `apify-trains` to the winner of the first run.** The ranking rule
+  puts it first, but `kombo` stays the first source asked: it is ten times faster, costs
+  nothing and covers every country, while `apify-trains` spends the owner's credit on
+  every search, covers Italy, Spain and Trenitalia's Milan to Paris, and is two Actors
+  written by individuals. `apify-trains` is on for one use: the whole day of a chosen
+  route and date, with Italo next to Trenitalia. This is the orchestrator's choice
+  (2026-12-10), made by a rule written before the run (Italo priced on the three Italian
+  questions, Trenitalia within 10% of `italian-trains`); the owner can reverse it by adding
+  the name back to `disabledMcpjsonServers`.
 - **`kombo`:** owner's decision, 2026-12-10: integrate it although Kombo does not document the
   endpoint (it was found by trying the address and looks like the backend of Kombo's ChatGPT
   app). It may change or close without notice; the smoke case will show it. One tool,
@@ -151,13 +168,32 @@ Notes from the last check:
   keeps the Italo path off, which is one more reason it stays switched off. It takes
   Trenitalia's station names, a search takes 7 to 17 s, and a price is the total for the
   passengers asked. Needs Node 22.18 or later.
-- **`apify-trains`, first run 2026-12-10:** with the owner's token, one Trenitalia search (Rome to Naples) took about 30 s and found 67 trains. The answer is a run summary; the trains are read with a second call, `get-dataset-items`, on the dataset id it names. The tool names join owner and Actor with two hyphens (`polyglot-data--trenitalia-italo-train-prices`). It is not in the trains comparison yet. Earlier note, before the key:
-  wired for the owner to try, not run. Apify's MCP server answers 401
-  without a token; `.mcp.json` sends `APIFY_API_TOKEN` as a bearer token and loads two
-  Actors only. Apify has a free plan with no card (its pricing page, read 2026-12-10); each
-  Actor charges about 1 USD per 1,000 trains from that credit. The smoke case's tool name
-  and arguments come from the Actors' pages and were not run: if the name is wrong the
-  smoke check lists the real ones.
+- **`apify-trains`:** Apify's MCP server answers 401 without a token; `.mcp.json` sends
+  `APIFY_API_TOKEN` as a bearer token and loads two Actors only. The live list has six
+  tools: the two Actors (`polyglot-data--trenitalia-italo-train-prices`,
+  `phantom-x64--spain-train-fares-scraper`; owner and Actor joined with two hyphens) and
+  four Apify adds by itself, `get-actor-run`, `get-dataset-items`,
+  `get-key-value-store-record` and `abort-actor-run`. An Actor tool waits at most 45 s
+  (`waitSecs`) and answers with a run summary: `status`, `runId` and the dataset id at
+  `storages.datasets.default.id`. The trains are read with `get-dataset-items`, whose
+  `limit` defaults to 20. A run that is still `RUNNING` is waited for with
+  `get-actor-run`. The Italian Actor takes city or station names and asks Trenitalia,
+  Italo and Ouigo Spain; its Italo results are direct trains only. The Spanish Actor has
+  Renfe and Ouigo, no Iryo, and its page says Renfe trips from 2027-01-25 are on a booking
+  system it does not read yet. The Italian Actor's page says it "does not log in or buy
+  tickets" and reads "the operators' own booking systems"; it does not say whether reading
+  an Italo price opens a booking as `italian-trains` does, and its code runs on Apify
+  where it cannot be read. That is not verified.
+- **`apify-trains`, cost (Apify's run records, 2026-12-10):** the Italian Actor charges
+  0.001 USD for each train saved and 0.00005 USD for a start; the Spanish one 0.001 USD a
+  train and no start. No platform usage is charged on top. Measured: 0.104 USD for Rome to
+  Naples with both operators (104 trains), 0.050 USD for Bologna to Venice (50), 0.083 USD
+  for Milan to Rome (83), 0.021 USD for Madrid to Barcelona (21), 0.002 USD for Milan to
+  Paris (2), 0.067 USD for the smoke case (Trenitalia only, 67). Neither the Italian Actor
+  nor `get-dataset-items` can cap what a run saves. Apify's free plan includes 5 USD a
+  month with no card, not carried over, and blocks the account when it is used up (its
+  pricing page, read 2026-12-10). The comparison made six runs, one trial and five
+  questions, for 0.36 USD. Every smoke check is one more run.
 - **Cars comparison, 2026-12-10:** all four sources answered; `octotrip-cars` had no offer list
   for Santorini. `cheapcarrent` was lowest on three questions (Malaga, Lisbon, Santorini) and
   the DiscoverCars sources on two, by a wide margin (Rome, a week: 26 EUR against 64 EUR;
@@ -199,20 +235,64 @@ Notes from the last check:
   answered. `track_price_link` returns a page where a person can leave an email; it sends
   none itself.
 - **`osm`, measured 2026-12-10:** 2 of 6 direct connections to `routing.openstreetmap.de` timed
-  out; the server does not retry, so the tool reports "fetch failed". A repeat works.
-- **`google-maps`:** the tool list answers without a key; a real call answered "Permission
-  denied on the service". It needs a key in the `X-Goog-Api-Key` header. Google documents a
-  free demo key (personal Google account, 100 requests a day) and a free monthly allowance on a
-  billed project, so it is not excluded as needing payment: it is wired, unverified and off
-  until the owner supplies `GOOGLE_MAPS_API_KEY`. Its terms say Maps content must not be stored
-  and must be shown with its source: read them before putting its answers in a trip file.
+  out; the server does not retry, so the tool reports "fetch failed". A repeat works. In the
+  comparison of the same day 3 of its 12 route calls failed that way; each question was still
+  answered in at least one run of three.
+- **Maps comparison, 2026-12-10:** six questions, three runs. `google-maps` answered all six
+  inside the ranges fixed beforehand, 18 calls of 18, the public transport one included (Roma
+  Termini to the Colosseum). `osm` answered the five it has a tool for, with the same readings
+  as on 2026-12-09, and has no public transport. `openstreetmap` is out as before. Google's
+  values are not in the report: see the next note.
+- **`google-maps` ranked first and stays off; `osm` stays the maps source.** Owner's decision,
+  2026-12-10. Three reasons, none of them a measured result. The owner's key is a demo key,
+  and its terms allow evaluation and testing only ("Production use is strictly prohibited").
+  Google's terms forbid storing what it answers, so nothing from it could go into a trip
+  file, where `osm`'s travel times can. And on the five questions both can answer the
+  measurement does not separate them: both were inside every range. What Google adds is
+  public transport, measured on one question. Routing in `CLAUDE.md` is therefore: public
+  transport inside a city goes to `google-maps` in a session that has it, everything else
+  stays on `osm`. To switch it on: a key from a billed project in `GOOGLE_MAPS_API_KEY`
+  (Google's page states a free monthly allowance), then delete its name from
+  `disabledMcpjsonServers`.
+- **Google's terms on storing, read 2026-12-10.** Platform terms 3.2.3: "Customer will not
+  cache Google Maps Content except as expressly permitted under the Maps Service Specific
+  Terms", and no "pre-fetch, index, store, reshare, or rehost". Service terms 10.2.2 allow
+  two things for this product: a cache "for up to thirty (30) consecutive days for the
+  purpose of evaluating and optimizing the performance or display of the Grounded Output",
+  and the chat history of the person who asked, for up to two years. General service terms
+  A.3 allow keeping Google IDs such as `place_id`. 10.3 forbids separating Maps content from
+  the answer and using it to train or improve a model. The product page requires the Google
+  Maps source link right after the content it supports, and an LLM that neither stores nor
+  trains on the content: whether the Claude plan in use meets that is the owner's to check.
+  The rule that follows is in `CLAUDE.md`, "Google Maps".
+- **How the comparison respects that.** `eval/results/` and `docs/eval/` are public and
+  permanent, which is neither of the two permitted caches. The `google-maps` source spec
+  declares `reading_private`: `scripts/evaluate.py` compares the answer with the expected
+  range in memory and records only whether it was inside, plus the latency. A test fails if
+  a committed result holds anything else for `google-maps`. That a yes or no against a range
+  this project fixed, and a latency this project timed, are not Maps content is this
+  project's reading of the terms, not something the terms say. The platform terms also ask
+  that a published benchmark of the service can be replicated: the questions, the source
+  spec and the command are in this repository. Not settled: whether the platform terms'
+  clause against use "with or near a non-Google Map" covers this product; the comparison
+  shows no map.
+- **`google-maps`:** 6 tools: `compute_routes`, `search_places`, `search_along_route`,
+  `lookup_weather`, `resolve_names`, `resolve_maps_urls`. The tool list answers without a key;
+  a call needs one in the `X-Goog-Api-Key` header. With the owner's demo key (personal Google
+  account, 100 requests a day, counted per request) every call was answered. The live list
+  names parameters in camelCase (`travelMode`, `departureTime`, `textQuery`); Google's
+  reference pages write them in snake_case. The live list wins. `compute_routes` returns a
+  distance, a duration as text in seconds, a Google Maps link and a token; no steps, lines or
+  stops. `search_places` returns coordinates, Google Maps links and a summary. The smoke
+  case checks a distance and prints no value. Calls made on 2026-12-10 for this work: 2 to
+  learn the answer shape, 18 in the comparison and 2 in the smoke check: 22 of the day's 100.
 - **`mapbox`:** answers 401 and wants an OAuth sign-in to a Mapbox account. The smoke check
   reports it as `SKIP`.
 - **Weather comparison, 2026-12-09:** both Open-Meteo servers gave the same temperature on all
   five questions, the year-old one included; they read the same service. `open-meteo` is first
   on latency, which its cache flatters (see the report's notes). A third candidate, gbrigandi's
   `mcp-server-openmeteo`, is under "Failing or dropped". Google's maps server has a weather
-  tool; it is not compared because it needs a key.
+  tool; it is not compared.
 - **`open-meteo`:** 17 tools, no key. It loads a `.env` file from the directory it starts in;
   `DOTENV_CONFIG_PATH=/dev/null` in `.mcp.json` stops that. Its release was three days old when
   it was pinned: re-check it before the next upgrade.

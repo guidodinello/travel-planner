@@ -263,7 +263,12 @@
       },
       "travelMode": "DRIVE"
     },
-    "expect": []
+    "expect": [
+      {
+        "path": "routes.0.distanceMeters",
+        "greater_than": 100000
+      }
+    ]
   },
   "mapbox": {
     "sign_in": "oauth"

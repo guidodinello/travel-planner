@@ -23,10 +23,14 @@ A lodging source's price is compared per night: one that prices the whole stay i
 by the nights of the question. A source may be capped to fewer runs with `max_runs`.
 A source declared `price_private` has its results counted but no price recorded.
 A source that mixes kinds of result is read at one kind only when it declares `only`.
+A source whose tool starts a job and answers with where the results will be declares `then`:
+the calls that follow, each built from the answer before it. The last answer is the one read.
 
 A category without prices (travel times, places) is answered with a reading: the source spec
 names the values (`values`) and each question fixes the range a right answer falls in
 (`expect`). A reading outside its range is not a usable result.
+A source declared `reading_private` has its reading checked and never written down: only
+whether it was inside the range is kept. Google's terms forbid storing its Maps content.
 """
 
 import argparse
@@ -36,9 +40,11 @@ import statistics
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from enum import StrEnum
+from functools import partial
 from typing import Any
 
 from mcpclient import (
@@ -69,6 +75,12 @@ PRICE_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 TOKEN = re.compile(r"\{([a-z_]+)(?:\|([^}]+))?\}")
 OMIT = object()
+
+# What is recorded for a source whose reading may not be stored (`reading_private`).
+# `money` adds "(not the expected answer)" to the last two.
+PRIVATE_INSIDE = "inside the expected range, value not stored"
+PRIVATE_OUTSIDE = "value not stored"
+PRIVATE_MISSING = "no reading"
 
 
 class AnswerIn(StrEnum):
@@ -270,7 +282,8 @@ def read_values(
     A question expects either a range, `[low, high]`, or one of a few answers,
     `{"one_of": [...]}`. The result is usable (`count` 1) only when every expected value is
     there and right. The reading is kept as text either way, so a wrong answer shows in the
-    report.
+    report. For a source declared `reading_private` the value is checked and dropped: the
+    reading says only whether it was inside the range.
     """
     shown = []
     right = True
@@ -291,13 +304,18 @@ def read_values(
         low, high = expected
         right = right and low <= number <= high
         shown.append(f"{number:.{how.get('digits', 0)}f}{how.get('unit', '')}")
+    usable = right and bool(shown)
+    if spec.get("reading_private"):
+        reading = PRIVATE_INSIDE if usable else PRIVATE_OUTSIDE if shown else PRIVATE_MISSING
+    else:
+        reading = ", ".join(shown) or None
     return {
-        "count": 1 if right and shown else 0,
+        "count": 1 if usable else 0,
         "lowest": None,
         "median": None,
         "currency": None,
         "lowest_stops": None,
-        "reading": ", ".join(shown) or None,
+        "reading": reading,
     }
 
 
@@ -427,6 +445,51 @@ def data_of(result: dict[str, Any]) -> Any:
         return None
 
 
+# In a follow-up call's arguments: `{runId}` or `{storages.datasets.default.id}`, a dotted path
+# into the answer before it.
+ANSWER_TOKEN = re.compile(r"\{([A-Za-z0-9_.]+)\}")
+
+
+def from_answer(template: Any, document: Any) -> Any:
+    """Build a follow-up call's arguments from the answer before it.
+
+    `{path}` becomes the value at that path in the answer, keeping its type when the token
+    is the whole string. A path the answer does not have is a failure: the job did not say
+    where its results are.
+    """
+    if isinstance(template, dict):
+        return {key: from_answer(value, document) for key, value in template.items()}
+    if isinstance(template, list):
+        return [from_answer(value, document) for value in template]
+    if not isinstance(template, str):
+        return template
+    whole = ANSWER_TOKEN.fullmatch(template)
+    if whole:
+        return lookup(document, whole[1])
+    return ANSWER_TOKEN.sub(lambda match: str(lookup(document, match[1])), template)
+
+
+def follow(
+    steps: list[dict[str, Any]],
+    result: dict[str, Any],
+    call: Callable[[str, dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Make the calls a source declares under `then` and return the last answer.
+
+    Each step names a `tool` and its `arguments`, filled from the answer before it. A step
+    may `require` values in that answer (`{"status": "SUCCEEDED"}`): reading the results of
+    a job that has not finished would give a part of them, so anything else is a failure.
+    """
+    for step in steps:
+        document = result_document(result)
+        for path, wanted in step.get("require", {}).items():
+            actual = lookup(document, path)
+            if actual != wanted:
+                raise McpFailure(f"`{path}` is {actual!r} before `{step['tool']}`, not {wanted!r}")
+        result = call(step["tool"], from_answer(step["arguments"], document))
+    return result
+
+
 def measure(
     source: str, spec: dict[str, Any], sessions: Sessions, question: dict[str, Any], run: int
 ) -> Measurement:
@@ -440,6 +503,7 @@ def measure(
             raise McpFailure(f"tool `{spec['tool']}` not offered")
         started = time.monotonic()  # time the search, not the server start
         result = call_tool_result(session, spec["tool"], arguments)
+        result = follow(spec.get("then", []), result, partial(call_tool_result, session))
         seconds = time.monotonic() - started
         if "values" in spec:
             values = read_values(spec, data_of(result), question["expect"], result_text(result))

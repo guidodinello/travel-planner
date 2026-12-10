@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server of this repo's, `scripts/kombo_trains.py`), `cheapcarrent` for car hire with
   Skiplagged's car search next to it; `italian-trains`, `apify-trains`, `carrentalbrain` and
   `octotrip-cars` configured and switched off
+- `apify-trains` measured in the trains comparison and switched on as the second train
+  source: the whole day of a route in Italy or Spain, Italo next to Trenitalia
+- Comparison harness follows a source that starts a job and answers with where its results
+  are (`then`)
 - Comparison harness reads a source at one kind of result (`only`), reads an answer from its
   text when its structured content only wraps it (`answer_in`), and decides the lowest price
   among the sources that share the majority currency
@@ -31,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trip template get a kind and sub-lines
 - Comparison harness reads a number from a sentence and maps a source's wording to a fixed
   set of answers
+- Maps comparison with `google-maps` and a public transport question: it ranked first and
+  stays switched off (a demo key is for testing only); rules for Google Maps content, which
+  may not be stored; the harness checks a `reading_private` source's answer without
+  recording it
 - Maps and ground transport sources chosen by measurement: `osm` for travel times and places,
   `ferryhopper` for ferries, `virail` for trains and buses; `openstreetmap`, `google-maps` and
   `mapbox` configured and switched off

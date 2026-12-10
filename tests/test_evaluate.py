@@ -9,6 +9,9 @@ from datetime import date
 import pytest
 from evaluate import (
     DOCS_DIR,
+    PRIVATE_INSIDE,
+    PRIVATE_MISSING,
+    PRIVATE_OUTSIDE,
     RESULTS_DIR,
     Cell,
     Measurement,
@@ -17,7 +20,9 @@ from evaluate import (
     combine,
     extract,
     fill,
+    follow,
     for_question,
+    from_answer,
     in_source_words,
     load,
     money,
@@ -406,6 +411,87 @@ def test_a_missing_or_non_numeric_reading_is_not_usable():
     assert read_values({"values": {}}, {"duration_s": 90}, {"minutes": [1, 2]})["count"] == 0
 
 
+PRIVATE_MINUTES = {**MINUTES, "reading_private": True}
+
+
+def test_a_private_reading_inside_its_range_counts_and_its_value_is_not_kept():
+    values = read_values(PRIVATE_MINUTES, {"duration_s": 12412}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (1, PRIVATE_INSIDE)
+
+
+def test_a_private_reading_outside_its_range_does_not_count_and_its_value_is_not_kept():
+    values = read_values(PRIVATE_MINUTES, {"duration_s": 207}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (0, PRIVATE_OUTSIDE)
+
+
+def test_a_private_source_that_gave_no_reading_says_so():
+    values = read_values(PRIVATE_MINUTES, {}, {"minutes": [160, 240]})
+
+    assert (values["count"], values["reading"]) == (0, PRIVATE_MISSING)
+
+
+def test_no_private_marker_holds_a_number():
+    assert not any(
+        character.isdigit()
+        for marker in (PRIVATE_INSIDE, PRIVATE_OUTSIDE, PRIVATE_MISSING)
+        for character in marker
+    )
+
+
+def test_google_maps_is_compared_without_storing_what_it_answered():
+    """Google's terms forbid storing Maps content: the spec must say so, and no committed
+    result may hold a value from it."""
+    _, sources, _, _ = load("maps")
+    stored = [
+        measurement["reading"]
+        for results in RESULTS_DIR.glob("*.json")
+        for measurement in json.loads(results.read_text())["measurements"]
+        if measurement["source"] == "google-maps" and measurement.get("reading")
+    ]
+
+    assert sources["google-maps"]["reading_private"] is True
+    assert set(stored) <= {PRIVATE_INSIDE, PRIVATE_OUTSIDE, PRIVATE_MISSING}
+    assert all(
+        measurement["lowest"] is None
+        for results in RESULTS_DIR.glob("*.json")
+        for measurement in json.loads(results.read_text())["measurements"]
+        if measurement["source"] == "google-maps"
+    )
+
+
+def test_a_duration_written_as_seconds_in_text_is_read_as_minutes():
+    _, sources, _, _ = load("maps")
+    spec = for_question(sources["google-maps"], {"kind": "transit"})
+
+    values = read_values(
+        {**spec, "reading_private": False},
+        {"routes": [{"duration": "600s"}]},
+        {"minutes": [5, 30]},
+    )
+
+    assert (values["count"], values["reading"]) == (1, "10 min")
+
+
+def test_a_departure_time_is_sent_only_for_a_question_that_sets_one():
+    questions, sources, _, _ = load("maps")
+    by_id = {question["id"]: question for question in questions}
+
+    def arguments(question_id):
+        question = by_id[question_id]
+        spec = for_question(sources["google-maps"], question)
+        return fill(spec["arguments"], in_source_words(question, spec), TODAY)
+
+    transit = arguments("transit-inside-a-city")
+    drive = arguments("drive-between-cities")
+
+    assert transit["travelMode"] == "TRANSIT"
+    assert transit["departureTime"] == "2027-01-15T10:00:00+01:00"
+    assert drive["travelMode"] == "DRIVE"
+    assert "departureTime" not in drive
+
+
 def test_a_cell_shows_its_reading_and_marks_one_outside_the_range():
     inside = Cell(1, (), 1, None, None, None, 1.0, "207 min")
     outside = Cell(1, (), 0, None, None, None, 1.0, "3 min")
@@ -500,11 +586,11 @@ def test_result_document_reads_json_that_follows_a_sentence():
     assert result_document(result) == [{"price": 25}]
 
 
-@pytest.mark.parametrize("category", ["maps", "ferries", "rail-bus"])
-def test_every_ground_category_has_five_questions_and_a_source(category):
+@pytest.mark.parametrize(("category", "asked"), [("maps", 6), ("ferries", 5), ("rail-bus", 5)])
+def test_every_ground_category_has_its_questions_and_a_source(category, asked):
     questions, sources, _, intro = load(category)
 
-    assert len(questions) == 5
+    assert len(questions) == asked
     assert sources
     assert intro
 
@@ -658,3 +744,92 @@ def test_no_currency_in_the_majority_means_nobody_gets_the_point() -> None:
     }
 
     assert cheapest_shares(cells) == {}
+
+
+RUN_SUMMARY = {
+    "structuredContent": {
+        "runId": "run-1",
+        "status": "SUCCEEDED",
+        "storages": {"datasets": {"default": {"id": "set-1", "itemCount": 2}}},
+    }
+}
+READ_THE_DATASET = {
+    "tool": "get-dataset-items",
+    "arguments": {"datasetId": "{storages.datasets.default.id}", "limit": 1000},
+    "require": {"status": "SUCCEEDED"},
+}
+
+
+def answering(*answers):
+    """A stand-in for the server: records each call and gives the next prepared answer."""
+    calls = []
+    remaining = list(answers)
+
+    def call(tool, arguments):
+        calls.append((tool, arguments))
+        return remaining.pop(0)
+
+    return call, calls
+
+
+def test_a_follow_up_call_is_built_from_the_answer_before_it() -> None:
+    trains = {"structuredContent": {"items": [{"pricePerAdult": 12.9, "currency": "EUR"}]}}
+    call, calls = answering(trains)
+
+    last = follow([READ_THE_DATASET], RUN_SUMMARY, call)
+
+    assert calls == [("get-dataset-items", {"datasetId": "set-1", "limit": 1000})]
+    assert extract({"results": "items", "price": "pricePerAdult"}, result_document(last))[
+        "lowest"
+    ] == pytest.approx(12.9)
+
+
+def test_each_follow_up_call_reads_the_answer_of_the_one_before() -> None:
+    wait = {"tool": "get-actor-run", "arguments": {"runId": "{runId}", "waitSecs": 45}}
+    still_running = {"structuredContent": {"runId": "run-1", "status": "RUNNING"}}
+    call, calls = answering(RUN_SUMMARY, {"structuredContent": {"items": []}})
+
+    follow([wait, READ_THE_DATASET], still_running, call)
+
+    assert [tool for tool, _ in calls] == ["get-actor-run", "get-dataset-items"]
+    assert calls[0][1] == {"runId": "run-1", "waitSecs": 45}
+
+
+def test_a_job_that_has_not_finished_is_a_failure_not_a_part_of_its_results() -> None:
+    running = {"structuredContent": {**RUN_SUMMARY["structuredContent"], "status": "RUNNING"}}
+    call, calls = answering()
+
+    with pytest.raises(McpFailure, match="`status` is 'RUNNING' before `get-dataset-items`"):
+        follow([READ_THE_DATASET], running, call)
+    assert calls == []
+
+
+def test_an_answer_that_does_not_say_where_the_results_are_is_a_failure() -> None:
+    with pytest.raises(McpFailure, match="storages.datasets.default.id"):
+        from_answer(READ_THE_DATASET["arguments"], {"status": "SUCCEEDED"})
+
+
+def test_a_source_without_follow_up_calls_is_read_at_its_first_answer() -> None:
+    call, calls = answering()
+
+    assert follow([], RUN_SUMMARY, call) is RUN_SUMMARY
+    assert calls == []
+
+
+def test_a_value_from_the_answer_keeps_its_type_or_is_put_inside_text() -> None:
+    answer = {"count": 2, "run": {"id": "run-1"}}
+
+    assert from_answer({"n": "{count}", "name": "run {run.id}", "fixed": 7}, answer) == {
+        "n": 2,
+        "name": "run run-1",
+        "fixed": 7,
+    }
+
+
+def test_the_apify_source_waits_for_its_run_and_then_reads_the_whole_dataset() -> None:
+    _, sources, _, _ = load("trains")
+    for kind in sources["apify-trains"]["by_kind"]:
+        steps = for_question(sources["apify-trains"], {"kind": kind})["then"]
+        assert [step["tool"] for step in steps] == ["get-actor-run", "get-dataset-items"]
+        assert steps[-1]["require"] == {"status": "SUCCEEDED"}
+    assert sources["apify-trains"]["max_runs"] == 1
