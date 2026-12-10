@@ -160,6 +160,36 @@ def test_an_open_decision_lists_its_options_under_still_to_decide(lisboa):
     assert "Skiplagged · buscado el 9 dic 2026" in todo
 
 
+def test_each_table_in_a_compared_section_is_read_with_its_own_header():
+    flights = (
+        "## Flights\n"
+        "\n"
+        "### Long haul\n"
+        "\n"
+        "| Route | Price | Source |\n"
+        "|---|---|---|\n"
+        "| Montevideo a Lisboa | 900 USD | Kiwi |\n"
+        "\n"
+        "### Inside Portugal\n"
+        "\n"
+        "| Leg | Source | Price |\n"
+        "|---|---|---|\n"
+        "| Lisboa a Oporto | Kiwi | 40 EUR |\n"
+        "\n"
+        "**Decision:** open\n"
+        "\n"
+    )
+    page, _ = build(trip().replace("## Budget", flights + "## Budget"))
+    todo = page.split('<section class="todo">')[1]
+
+    assert todo.count('class="option"') == 2
+    assert "Montevideo a Lisboa" in todo
+    assert '<p class="title">Lisboa a Oporto</p>' in todo
+    assert '<p class="price">40 EUR' in todo
+    assert "Leg" not in todo
+    assert "---" not in todo
+
+
 def test_a_made_decision_does_not_list_its_options(lisboa):
     page, _ = lisboa
 
