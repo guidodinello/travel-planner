@@ -310,19 +310,26 @@ def parse_date(text: str) -> date | None:
 
 
 def parse_table(body: list[Line]) -> list[Option]:
-    rows = [line for line in body if line.text.lstrip().startswith("|")]
-    if len(rows) < 3:
-        return []
+    """The rows of every table in `body`, each read with its own header row."""
+    tables: list[list[Line]] = [[]]
+    for line in body:
+        if line.text.lstrip().startswith("|"):
+            tables[-1].append(line)
+        elif tables[-1]:
+            tables.append([])
 
     def cells(line: Line) -> list[str]:
         return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
 
-    header = cells(rows[0])
     options = []
-    for row in rows[2:]:
-        values = dict(zip(header, (clean(cell) for cell in cells(row)), strict=False))
-        if any(values.values()):
-            options.append(Option(row.number, values))
+    for rows in tables:
+        if len(rows) < 3:
+            continue
+        header = cells(rows[0])
+        for row in rows[2:]:
+            values = dict(zip(header, (clean(cell) for cell in cells(row)), strict=False))
+            if any(values.values()):
+                options.append(Option(row.number, values))
     return options
 
 
