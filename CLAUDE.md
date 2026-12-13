@@ -25,7 +25,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Trains on a date, with times and prices | `kombo` `search_trips` | Trains only, at most 25 per search. See "Trains". |
 | Every train of one day in Italy or Spain, Italo against Trenitalia | `apify-trains`, the Actor tool, then `get-dataset-items` | About 40 s and it spends Apify credit: one search for a chosen route and date. See "Trains". |
 | Buses on a date, or the cheapest way of any kind | `virail` `search_transport` | It mixes trains, buses, flights and carpools: read the connection. |
-| Car hire for set dates | `cheapcarrent` `search_cars`, `skiplagged` `sk_cars_search` **and** `octotrip-cars` `search` | Three inventories, two currencies. See "Car hire". |
+| Car hire for set dates | `cheapcarrent` `search_cars`, `skiplagged` `sk_cars_search` **and** `octotrip-cars` `search` | Three inventories, two currencies. Returned in another city: not `cheapcarrent`. See "Car hire". |
 | Weather forecast, or past weather, for a place | `open-meteo` `weather_forecast`, `weather_archive` (`geocoding` for the coordinates) | See "Weather, money and visas". |
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
@@ -35,6 +35,9 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 
 | The final price of a chosen flight, with bags and seats | `firefox`, if this session has it, on the airline's own site | After the three sources picked the flight. See "Prices" and "Firefox". |
 | A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback. See "Firefox". |
+
+No source answers an airport-to-city transfer or a low-cost carrier's checked bag: the
+registry's "Gaps" says so. Give the operator's site instead.
 
 `kiwi` dates are `dd/mm/yyyy`. `skiplagged` and `fli` dates are `yyyy-mm-dd`.
 
@@ -129,6 +132,13 @@ these servers change, and several are unofficial.
   pass `partner` or `partner_sub_id`.
 - `skiplagged` `sk_cars_search` takes an airport code only. For a city, use its main airport
   and say so.
+- A one-way hire (returned in another place) goes to `skiplagged` (`dropoffLocation`) and
+  `octotrip-cars` (`dropoff_location`) only. `cheapcarrent` has no return place: it prices a
+  return to the pick-up place, so never show its price for a one-way hire.
+- Naming an airport: `cheapcarrent` takes `iata` from `list_locations` with `airports_only:
+  true`; `skiplagged` takes the IATA code. `octotrip-cars` takes free text and its schema
+  gives no exact form for an airport; once it read "Naples Airport" as Naples Downtown
+  (2026-12-12). Check the place named in its answer before using its offers.
 - Send a car source the place and the dates, and the driver's age only when the owner gave it
   for this search. Nothing else about the traveller.
 - `octotrip-cars` `search` is also asked, since the owner switched it on (2026-12-10): it
@@ -246,6 +256,10 @@ hold in any session that has it. The terms they come from are linked in the regi
   around the time the owner cares about. A few windows for one date; never a sweep over many
   dates.
 - Times are local to the station. Take cities by name ("Rome", "Naples").
+- On an Italian route `kombo` can leave Trenitalia out: once (Rome to Naples, 2026-12-12) it
+  returned 2 trains, both Italo, for a time window where `apify-trains` listed 94 for the
+  day, most Trenitalia. When its list has no Trenitalia train, say so and, if the owner
+  wants that route and date, ask `apify-trains`.
 - Kombo sells fewer days ahead than the operators do. An empty list, or a list with one
   operator missing, far ahead means Kombo is not selling it yet: say that, never that no
   train runs, and give the operator's own site.
