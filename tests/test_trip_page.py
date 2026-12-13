@@ -249,6 +249,9 @@ def test_the_same_trip_file_gives_the_same_bytes():
         ("Código de reserva en el mail", "mentions a booking reference"),
         ("Vuelo confirmado, ZX81QP", "has a code shaped like a booking reference"),
         ("Vuelo confirmado, QWKRTP", "has a code shaped like a booking reference"),
+        ("PRUEBA KXPLMB - Norte de Portugal", "has a code shaped like a booking reference"),
+        ("Reserva PRUEBA1", "has a code shaped like a booking reference"),
+        ("Hotel en NAPOLI", "has a code shaped like a booking reference"),
         ("Remise desde Calle Falsa 1234", "looks like a street address"),
         ("Nos juntamos en Av. Italia 2020", "looks like a street address"),
         ("Pickup at 12 Baker Street", "looks like a street address"),
@@ -276,10 +279,40 @@ def test_text_that_looks_sensitive_is_refused_with_its_reason(text, reason):
         "Paseo por la Rambla, 2 horas",
         "Apartamento en https://www.airbnb.com/rooms/1234567890123",
         "Vuelo IB6012 y después el U21234",
+        "PRUEBA - Norte de Portugal",
+        "PRUEBA BORRAR - Lisboa inventada",
     ],
 )
 def test_ordinary_trip_text_is_kept(text):
     assert text_reason(text) is None
+
+
+def test_a_title_starting_with_a_word_in_capitals_that_is_not_a_code_is_shown():
+    text = trip("- 10:00 [activity] Paseo\n").replace(
+        "# Madrid, marzo 2027", "# PRUEBA - Norte de Portugal, marzo 2027"
+    )
+    page, report = build(text)
+
+    assert "PRUEBA - Norte de Portugal" in page
+    assert "header field 'title' dropped" not in report.text()
+
+
+def test_a_title_with_an_all_letter_code_is_still_dropped():
+    text = trip("- 10:00 [activity] Paseo\n").replace(
+        "# Madrid, marzo 2027", "# Oporto KXPLMB, marzo 2027"
+    )
+    page, report = build(text)
+
+    assert "KXPLMB" not in page
+    assert "header field 'title' dropped" in report.text()
+
+
+def test_a_checkout_line_is_not_shown_as_a_note():
+    page, report = build(trip("- [lodging] Hotel\n  - checkout: 2027-03-14\n"))
+
+    assert "2027-03-14" not in page
+    assert "checkout" not in page
+    assert "unknown sub-line" not in report.text()
 
 
 def test_a_hit_in_the_item_line_drops_the_whole_item_and_the_report_says_so():
