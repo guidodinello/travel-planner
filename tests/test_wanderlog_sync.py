@@ -21,6 +21,7 @@ from wanderlog_sync import (
     load_state,
     main,
     preview,
+    require_destination,
     save_state,
 )
 
@@ -103,7 +104,7 @@ def test_the_trip_is_created_private_with_the_files_title_and_dates(lisboa):
     plan = build_plan(lisboa, Report())
     assert plan.create.tool == Tool.CREATE_TRIP
     assert plan.create.arguments == {
-        "destination": "Lisboa",
+        "destination": "Lisbon, Portugal",
         "start_date": "2027-03-12",
         "end_date": "2027-03-20",
         "title": "Lisboa, marzo 2027",
@@ -114,7 +115,7 @@ def test_the_trip_is_created_private_with_the_files_title_and_dates(lisboa):
 def test_the_owner_can_name_the_trip_differently_in_wanderlog(lisboa):
     plan = build_plan(lisboa, Report(), title="PRUEBA BORRAR - Lisboa inventada")
     assert plan.create.arguments["title"] == "PRUEBA BORRAR - Lisboa inventada"
-    assert plan.create.arguments["destination"] == "Lisboa"
+    assert plan.create.arguments["destination"] == "Lisbon, Portugal"
 
 
 def test_an_item_with_a_place_becomes_a_place_with_its_time_and_text(lisboa):
@@ -177,6 +178,138 @@ def test_lodging_with_a_place_becomes_a_hotel_until_the_next_stay_or_the_last_da
     assert notes[0].endswith("Precio: 80 EUR por noche (Skiplagged, searched 2026-12-09)")
     assert "Hotel del aeropuerto" in notes[-1]
     assert "no night" in report.text()
+
+
+def oporto(days: str, heading: str = "Oporto, mayo 2027", basics: str = "") -> str:
+    """An invented confirmed trip from 2027-05-01 to 2027-05-06 with the given days."""
+    return (
+        f"# {heading}\n\nStatus: decided\n\n## Basics\n\n"
+        f"- **Dates:** 2027-05-01 to 2027-05-06 (fixed)\n{basics}\n## Day by day\n{days}"
+    )
+
+
+ONE_STAY = "### Day 1, 2027-05-01\n- [lodging] Hotel\n  - place: Hotel Inventado Uno\n"
+
+
+def hotels(text: str) -> list[dict[str, str]]:
+    return [c.arguments for c in build_plan(text, Report()).calls if c.tool == Tool.ADD_HOTEL]
+
+
+def test_the_last_stay_ends_on_its_checkout_not_on_the_trips_end():
+    # The trip ends the day the flight home lands; the hotel was left the day before.
+    text = oporto(ONE_STAY + "  - checkout: 2027-05-05\n")
+    assert hotels(text) == [
+        {"hotel": "Hotel Inventado Uno", "check_in": "2027-05-01", "check_out": "2027-05-05"}
+    ]
+
+
+def test_a_last_stay_without_a_checkout_is_refused_rather_than_guessed():
+    with pytest.raises(SyncRefused, match="line 11: the last stay needs a `checkout"):
+        build_plan(oporto(ONE_STAY), Report())
+
+
+def test_a_checkout_can_end_a_stay_before_the_next_one_starts():
+    text = oporto(
+        ONE_STAY + "  - checkout: 2027-05-02\n"
+        "### Day 3, 2027-05-03\n- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
+        "  - checkout: 2027-05-05\n"
+    )
+    assert [(h["check_in"], h["check_out"]) for h in hotels(text)] == [
+        ("2027-05-01", "2027-05-02"),
+        ("2027-05-03", "2027-05-05"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("checkout", "message"),
+    [
+        ("2027-05-01", "not after check-in"),
+        ("2027-05-07", "after the trip's dates"),
+        ("2027-05-04", "after the next stay starts"),
+        ("pronto", "needs a yyyy-mm-dd date"),
+    ],
+)
+def test_a_checkout_that_cannot_be_right_is_refused(checkout, message):
+    text = oporto(
+        ONE_STAY + f"  - checkout: {checkout}\n"
+        "### Day 3, 2027-05-03\n- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
+        "  - checkout: 2027-05-05\n"
+    )
+    with pytest.raises(SyncRefused, match=message):
+        build_plan(text, Report())
+
+
+def test_the_checkout_line_is_not_sent_as_text():
+    text = oporto(ONE_STAY + "  - checkout: 2027-05-05\n")
+    sent = json.dumps([c.arguments for c in build_plan(text, Report()).calls])
+    assert "checkout" not in sent
+
+
+# ---------------------------------------------------------------- where the trip is created
+
+
+MULTI_CITY = "PRUEBA - Norte de Portugal, marzo 2027"
+DAY = "### Day 1, 2027-05-01\n- 10:00 [activity] Paseo\n"
+
+
+def test_the_destination_is_never_taken_from_the_heading(lisboa):
+    without = lisboa.replace("- **Wanderlog destination:** Lisbon, Portugal\n", "")
+    plan = build_plan(without, Report())
+    assert plan.create.arguments["destination"] == ""
+    with pytest.raises(SyncRefused, match="no destination for Wanderlog"):
+        require_destination(plan, State())
+
+
+def test_a_multi_city_heading_with_the_destination_field_is_created_where_the_field_says():
+    text = oporto(DAY, heading=MULTI_CITY, basics="- **Wanderlog destination:** Porto, Portugal\n")
+    plan = build_plan(text, Report())
+    assert plan.create.arguments["destination"] == "Porto, Portugal"
+    assert plan.create.arguments["title"] == MULTI_CITY
+
+
+def test_the_destination_flag_overrides_the_field():
+    text = oporto(DAY, basics="- **Wanderlog destination:** Porto, Portugal\n")
+    plan = build_plan(text, Report(), destination="Braga, Portugal")
+    assert plan.create.arguments["destination"] == "Braga, Portugal"
+
+
+def test_no_trip_is_created_without_a_destination():
+    server = Server()
+    plan = build_plan(oporto(DAY, heading=MULTI_CITY), Report())
+    with pytest.raises(SyncRefused, match="no destination"):
+        apply(plan, State(), server, lambda _: None, lambda _: None)
+    assert server.writes == []
+
+
+def test_a_trip_already_created_gets_its_items_without_a_destination():
+    server = Server(trips=(TRIP_KEY,))
+    state = State(trip_key=TRIP_KEY, create_status=Sent.DONE)
+    plan = build_plan(oporto(DAY), Report())
+    apply(plan, state, server, lambda _: None, lambda _: None)
+    assert [tool for tool, _ in server.writes] == [Tool.ADD_NOTE]
+
+
+def test_the_command_refuses_a_trip_with_no_destination(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    trip.write_text(oporto(DAY, heading=MULTI_CITY), encoding="utf-8")
+    assert main([str(trip)]) == 2
+    assert "Wanderlog destination" in capsys.readouterr().err
+
+
+def test_a_heading_left_out_for_privacy_names_the_trip_after_its_destination():
+    text = oporto(
+        DAY, heading="Oporto KXPLMB, mayo 2027", basics="- **Wanderlog destination:** Porto\n"
+    )
+    report = Report()
+    plan = build_plan(text, report)
+    assert plan.create.arguments["title"] == "Porto"
+    assert "Pass --title" in report.text()
+
+
+def test_a_title_given_is_used_whatever_the_heading():
+    text = oporto(DAY, heading="Oporto KXPLMB", basics="- **Wanderlog destination:** Porto\n")
+    plan = build_plan(text, Report(), title="Viaje de prueba")
+    assert plan.create.arguments["title"] == "Viaje de prueba"
 
 
 # ---------------------------------------------------------------- what is never sent
@@ -268,8 +401,8 @@ def test_the_run_that_creates_the_trip_stops_for_the_owner_to_check_the_place(li
 
 
 def test_the_owner_can_say_how_wanderlog_should_look_the_place_up(lisboa):
-    plan = build_plan(lisboa, Report(), destination="Lisbon, Portugal")
-    assert plan.create.arguments["destination"] == "Lisbon, Portugal"
+    plan = build_plan(lisboa, Report(), destination="Lisbon, Lisbon District, Portugal")
+    assert plan.create.arguments["destination"] == "Lisbon, Lisbon District, Portugal"
     assert plan.create.arguments["title"] == "Lisboa, marzo 2027"
 
 

@@ -14,6 +14,7 @@ Free text is written in Spanish: the page for the family copies it as it is.
 - **Budget:** <total or per person, with currency> (<hard limit | guide>)
 - **Purpose and must-haves:** <what would make this trip a success>
 - **Constraints:** <baggage, direct flights only, mobility, diet, work days>
+- **Wanderlog destination:** <one city in English, country; only for the wanderlog-sync skill>
 
 ## Flights
 
@@ -40,6 +41,8 @@ One line per item: an optional time, a kind in brackets (`flight`, `lodging`, `c
 `trip-page` skill builds the family's page from this section, so write it in Spanish.
 `place:` is optional: the name of the place as a map knows it. The `wanderlog-sync` skill
 puts an item with a `place:` on the map; every other item becomes a note on its day.
+`checkout:` goes on a `lodging` item with a `place:`: the day you leave it. The last stay needs
+it; the others end at the next stay unless it says otherwise.
 
 ### Day 1, <yyyy-mm-dd>
 
@@ -47,6 +50,7 @@ puts an item with a `place:` on the map; every other item becomes a note on its 
   - price: <price line: amount, currency (source, searched yyyy-mm-dd)>
   - link: <source link>
   - place: <name of the place on the map, only if it is one>
+  - checkout: <yyyy-mm-dd, on a lodging item: the day you leave>
   - note: <anything a reader should know>
 
 ## Research notes

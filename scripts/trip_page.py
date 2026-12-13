@@ -78,6 +78,9 @@ class Sub(StrEnum):
     # The name of the place as a map knows it. Read by scripts/wanderlog_sync.py; the page
     # does not show it.
     PLACE = "place"
+    # On a `lodging` item: the day the traveller leaves it, yyyy-mm-dd. Read by
+    # scripts/wanderlog_sync.py; the page does not show it.
+    CHECKOUT = "checkout"
 
 
 # Spanish label and icon (the inside of a 24x24 stroked <svg>) for each kind.
@@ -203,6 +206,7 @@ class Item:
     link: Line | None = None
     notes: tuple[Line, ...] = ()
     place: Line | None = None
+    checkout: Line | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,7 +355,7 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
-    price = link = place = None
+    price = link = place = checkout = None
     notes = []
     for sub in subs:
         keyed = SUB_KEYED.match(sub.text)
@@ -372,9 +376,13 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             link = value
         elif key is Sub.PLACE:
             place = value
+        elif key is Sub.CHECKOUT:
+            checkout = value
         else:
             notes.append(value)
-    return Item(line.number, start or "", end or "", kind, title, price, link, tuple(notes), place)
+    return Item(
+        line.number, start or "", end or "", kind, title, price, link, tuple(notes), place, checkout
+    )
 
 
 def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
@@ -481,6 +489,10 @@ _CUR = "|".join(CURRENCIES)
 MONEY = re.compile(rf"(?:\b\d[\d.,]*\s?(?:{_CUR})\b|\b(?:{_CUR})\s?\d[\d.,]*|[$€£]\s?\d[\d.,]*)")
 DIGIT_RUN = re.compile(r"\d(?:[ .\-]?\d){6,}")
 UPPER_TOKEN = re.compile(r"(?<![A-Za-z0-9])[A-Z0-9]{6,}(?![A-Za-z0-9])")
+# Words in capitals that are not booking codes. No rule on the shape of a word can tell PRUEBA
+# from an all-letter code such as KXPLMB, so each word is named here, whole, once it has been
+# seen dropped. Any other 6-letter word in capitals (NAPOLI) is still dropped and reported.
+NOT_CODES = frozenset({"PRUEBA", "BORRAR"})
 FLIGHT_NUMBER = re.compile(r"(?=[A-Z0-9]{0,1}[A-Z])[A-Z0-9]{2}\d{1,4}[A-Z]?")
 ID_TOKEN = re.compile(r"[A-Za-z0-9]{5,}")
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
@@ -537,7 +549,7 @@ def _has_id_token(text: str) -> bool:
 
 def _booking_shaped(text: str) -> bool:
     for token in UPPER_TOKEN.findall(text):
-        if token.isdigit() or FLIGHT_NUMBER.fullmatch(token):
+        if token.isdigit() or token in NOT_CODES or FLIGHT_NUMBER.fullmatch(token):
             continue
         if not token.isalpha() or len(token) == 6:
             return True
@@ -689,6 +701,7 @@ def screen(trip: Trip, report: Report) -> Screened:
             sub_link(original.link),
             notes,
             sub_text(original.place, "place"),
+            sub_text(original.checkout, "checkout"),
         )
 
     def option(original: Option) -> Option | None:
