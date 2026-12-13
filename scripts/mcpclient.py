@@ -52,6 +52,15 @@ class McpFailure(Exception):
     """A server could not be started or did not answer usefully. The message says why."""
 
 
+class ToolError(McpFailure):
+    """A tool answered with `isError`. `text` is its whole answer, for a caller that must tell
+    one kind of error from another; the message keeps a short form of it."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(f"tool returned an error: {' '.join(text.split())[:160]}")
+        self.text = text
+
+
 class MissingSecret(McpFailure):
     """The configuration names an environment variable that has no value."""
 
@@ -306,7 +315,7 @@ def call_tool_result(
         raise McpFailure(f"call failed: {reply.get('error')}")
     result = reply["result"]
     if result.get("isError"):
-        raise McpFailure(f"tool returned an error: {' '.join(result_text(result).split())[:160]}")
+        raise ToolError(result_text(result))
     return result
 
 

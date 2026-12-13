@@ -366,7 +366,8 @@ Notes from the last check:
   the same as the published source. Twelve write: `wanderlog_create_trip`, `_add_place`,
   `_add_note`, `_add_hotel`, `_add_checklist`, `_add_expense`, `_annotate_place`,
   `_edit_note`, `_remove_place`, `_remove_note`, `_update_trip_dates`, `_rename_day`.
-  `scripts/wanderlog_sync.py` calls the first four and nothing else. Limits found:
+  `scripts/wanderlog_sync.py` calls the first four, and reads with `_list_trips`,
+  `_get_trip_url` and `_search_places`, and nothing else. Limits found:
   **no tool deletes a trip** (the package holds an unused function for it), and none
   creates a flight, a train or a transfer, which it can only read and remove. A place or
   a hotel is searched by name and the first match is taken. An expense must be tied to a
@@ -386,6 +387,21 @@ Notes from the last check:
   A repeat of the whole run sent nothing. The signed-in path reached the account over
   `wanderlog.com` as its source says; it was not traced in the sandbox, where a real
   cookie never goes.
+- **`wanderlog`, errors and the place check, 2026-12-12:** an error answer is text with
+  `isError: true` and nothing else: the error's `code` (`place_not_found`, ...) is dropped
+  by its `toUserMessage`, so `scripts/wanderlog_sync.py` tells a refusal from an unknown
+  outcome by text. `isError` alone does not mean nothing was written: `add_place` answers
+  with it when the op that sets the note or the time fails after the place went in. Three
+  first lines are thrown before any write in 0.3.1 and are recorded as refused: `Place not
+  found` (the first autocomplete result has no place id; the first real sync hit it on call
+  10 of 35), `No place found matching "` (`add_place`) and `No hotel found matching "`
+  (`add_hotel`). Every other error stays uncertain. Re-read those lines in `dist/` on an
+  upgrade. `_search_places` with `response_format: "detailed"` makes the same autocomplete
+  request as `add_place` and `add_hotel` (trip centre, 15 km radius) and prints each
+  result's `place_id` (`undefined` when it has none), so the script checks every name
+  before the first item write. The centre moves to the trip's first place once one is in,
+  so the check predicts the match, it does not guarantee it. The live list matched the
+  source on 2026-12-12.
 - **`wanderlog`, open for the owner:** the server names itself to Wanderlog as a Chrome
   browser (its default `User-Agent`; `WANDERLOG_USER_AGENT` changes it), which the first review
   did not record. It is left as shipped: whether Wanderlog answers a client that names itself honestly is
