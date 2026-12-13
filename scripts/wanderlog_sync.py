@@ -35,8 +35,10 @@ from typing import Any
 
 from mcpclient import MCP_CONFIG, McpFailure, call_tool, handshake, open_session
 from trip_page import (
+    BASIC,
     ISO_DATE,
     KINDS,
+    SECTION_BASICS,
     URL,
     Day,
     Item,
@@ -45,6 +47,7 @@ from trip_page import (
     clean,
     output_refusal,
     parse,
+    parse_date,
     screen,
     sections,
     text_reason,
@@ -52,6 +55,13 @@ from trip_page import (
 
 SERVER = "wanderlog"
 SECTION_WANDERLOG = "Wanderlog"
+# The Basics field that names the place Wanderlog looks the trip up by.
+DESTINATION_FIELD = "Wanderlog destination"
+NO_DESTINATION = (
+    f"no destination for Wanderlog. Add `- **{DESTINATION_FIELD}:** <city in English>, "
+    "<country>` under Basics (or pass --destination). It is never taken from the heading: "
+    "Wanderlog takes the first place that matches the name, and no tool deletes a trip"
+)
 # A plan is confirmed once the owner has decided it. Anything else is still moving.
 CONFIRMED_STATUSES = ("decided", "booked by owner", "done")
 STATUS = re.compile(r"^Status:\s*(.*?)\s*$", re.MULTILINE)
@@ -147,26 +157,70 @@ def _note_call(item: Item, day: str) -> Call:
 
 
 def _stay_ends(days: tuple[Day, ...], last_day: date) -> dict[int, date]:
-    """Check-out date of each stay, by the line of its item.
+    """Check-out date of each stay that has a night, by the line of its item.
 
-    A stay runs until the next `lodging` item that names a place, or until the last day.
+    A stay ends at its `checkout:` sub-line, or else on the day of the next `lodging` item
+    that names a place. The last stay has no next one: it needs a `checkout:`, because the
+    trip's end date may be the day the flight home lands, a night after the hotel. A stay
+    that starts on the last day has no night and is left out. Raises SyncRefused.
     """
     stays = [
-        (item.line, day.when)
+        (item, day.when)
         for day in days
         for item in day.items
         if item.kind is Kind.LODGING and item.place and day.when
     ]
-    following = [*(when for _, when in stays[1:]), last_day]
-    return {line: end for (line, _), end in zip(stays, following, strict=False)}
+    ends: dict[int, date] = {}
+    for index, (item, check_in) in enumerate(stays):
+        assert check_in is not None
+        following = stays[index + 1][1] if index + 1 < len(stays) else None
+        if item.checkout is None:
+            if following is not None:
+                ends[item.line] = following
+            elif check_in < last_day:
+                raise SyncRefused(
+                    f"line {item.line}: the last stay needs a `checkout: yyyy-mm-dd` sub-line, "
+                    "the day you leave it. It is not taken from the trip's end date, which may "
+                    "be the day the flight home lands"
+                )
+            continue
+        checkout = parse_date(item.checkout.text)
+        if checkout is None:
+            raise SyncRefused(f"line {item.checkout.number}: `checkout:` needs a yyyy-mm-dd date")
+        if checkout <= check_in:
+            raise SyncRefused(
+                f"line {item.checkout.number}: checkout {checkout} is not after check-in {check_in}"
+            )
+        if checkout > last_day:
+            raise SyncRefused(
+                f"line {item.checkout.number}: checkout {checkout} is after the trip's dates"
+            )
+        if following is not None and checkout > following:
+            raise SyncRefused(
+                f"line {item.checkout.number}: checkout {checkout} is after the next stay "
+                f"starts ({following})"
+            )
+        ends[item.line] = checkout
+    return ends
+
+
+def destination_field(text: str) -> str:
+    """The `Wanderlog destination` field under Basics, or ""."""
+    for line in sections(text.splitlines()).get(SECTION_BASICS, []):
+        match = BASIC.match(line.text)
+        if match and match.group(1).strip().lower() == DESTINATION_FIELD.lower():
+            return clean(match.group(2))
+    return ""
 
 
 def build_plan(text: str, report: Report, title: str = "", destination: str = "") -> Plan:
     """The calls a trip file turns into. Raises SyncRefused if it must not be synced.
 
-    `title` names the trip in Wanderlog, and `destination` is the name Wanderlog looks the
-    place up by, when the owner wants something else than the file's heading. They are what
-    the owner typed, so the privacy rules do not judge them.
+    `title` names the trip in Wanderlog instead of the file's heading. `destination` is the
+    name Wanderlog looks the place up by; without it, the `Wanderlog destination` field. Both
+    are what the owner typed, so the privacy rules do not judge them. The destination is never
+    taken from the heading, and it may be empty here: `require_destination` refuses that
+    before the trip is created, while a trip already created can still get its items.
     """
     status = STATUS.search(text)
     status_text = status.group(1).lower() if status else ""
@@ -178,14 +232,18 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         )
 
     trip = screen(parse(text, report), report).trip
-    destination = destination or trip.title.text
-    if not destination:
-        raise SyncRefused("the trip file has no usable title (`# <Destination>, <month year>`)")
+    destination = destination or destination_field(text)
     if not title:
         heading = HEADING1.search(text)
-        title = clean(heading.group(1)) if heading else destination
-        if text_reason(title):
-            title = destination
+        title = clean(heading.group(1)) if heading else ""
+        reason = text_reason(title) if title else "the file has no heading"
+        if reason:
+            title = destination or trip.title.text
+            report.note(
+                trip.title.number,
+                f"the heading is not used as the trip's name in Wanderlog ({reason}): named "
+                f"'{title}' instead. Pass --title to choose the name",
+            )
 
     dates = ISO_DATE.findall(trip.dates.text)
     if len(dates) < 2:
@@ -210,7 +268,7 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
                 calls.append(_note_call(item, iso))
             elif item.kind is not Kind.LODGING:
                 calls.append(_place_call(item, iso))
-            elif stay_ends[item.line] > day.when:
+            elif item.line in stay_ends:
                 hotel = {
                     "hotel": item.place.text,
                     "check_in": iso,
@@ -287,6 +345,12 @@ def save_state(path: Path, state: State) -> None:
     scratch = path.with_name(path.name + ".tmp")
     scratch.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
     scratch.replace(path)
+
+
+def require_destination(plan: Plan, state: State) -> None:
+    """Refuse to go on if the trip is still to be created and has no destination."""
+    if not state.trip_key and not plan.create.arguments["destination"]:
+        raise SyncRefused(NO_DESTINATION)
 
 
 def stale(plan: Plan, state: State) -> list[str]:
@@ -387,6 +451,7 @@ def apply(
                 "If it was deleted on purpose, delete the state file to create it again"
             )
     else:
+        require_destination(plan, state)
         if state.create_status == Sent.UNCERTAIN and not resend_uncertain:
             raise SyncRefused(
                 "an earlier run started creating the trip and did not record the answer. Look "
@@ -477,7 +542,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--destination",
         default="",
-        help="look the place up in Wanderlog by this name instead of the heading's first part",
+        help=f"look the place up in Wanderlog by this name instead of the '{DESTINATION_FIELD}' "
+        "field under Basics",
     )
     args = parser.parse_args(argv)
 
@@ -502,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
                     "remove the link if that trip is gone"
                 )
             state = State()
+        require_destination(plan, state)
     except SyncRefused as refused:
         print(f"wanderlog-sync: refused: {refused}", file=sys.stderr)
         return 2

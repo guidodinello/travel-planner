@@ -19,9 +19,9 @@ run the script again. What the `wanderlog` server says in its instructions and a
 
 | From the trip file | In Wanderlog |
 |---|---|
-| The title and `Dates` | A private trip with one section per day |
+| The heading (or `--title`), `Wanderlog destination` (or `--destination`) and `Dates` | A private trip with one section per day, placed where Wanderlog finds the destination |
 | A day item with a `place:` sub-line | A place on that day, with its time; the item's text, price, notes and link in the place's note |
-| A `lodging` day item with a `place:` | A hotel from that day to the next such item, or to the last day, and a note with its price and notes |
+| A `lodging` day item with a `place:` | A hotel from that day to its `checkout:`, or else to the next such item, and a note with its price and notes |
 | Every other day item (flights, trains, buses, ferries, cars, anything without a `place:`) | A note on that day. The server has no tool that creates a flight or a transfer |
 
 Nothing else is sent: not `From`, `Travellers`, `Budget` or `Constraints`, not the Flights and
@@ -30,15 +30,30 @@ or "Booked by the owner". The day items go through the same privacy rules as the
 a line that looks like a document number, a booking reference, payment details or a street
 address is left out and reported.
 
+**Where the trip is created.** Wanderlog looks the destination up by name and takes its first
+match, and no tool deletes a trip, so the script never takes it from the heading: on
+2026-12-10 the heading "Lisboa" became João Lisboa, in Brazil, and a heading that names a
+region or several cities is no place at all. It reads `- **Wanderlog destination:** <city in
+English>, <country>` under Basics, or `--destination`, which wins over the field. Without
+either it refuses to create the trip. For a trip through several cities, name the one the
+map should open on.
+
+**Check-out.** A hotel block ends on its `checkout: yyyy-mm-dd` sub-line (the day you leave),
+or else on the day of the next `lodging` item with a `place:`. The last stay has no next one,
+so it needs `checkout:`: the trip's end date can be the day the flight home lands, a night
+after the hotel. The script refuses rather than guess, and refuses a check-out that is not
+after check-in, is after the trip's end or is after the next stay starts.
+
 `place:` is the name of the place as a map knows it (`place: Castelo de São Jorge`).
 Wanderlog searches that name and takes its first match, so write it only on an item that is
 one place, and write the name a map would find.
 
 ## Steps
 
-1. **Check the trip file.** `Status` is confirmed. Items that should be pins have a `place:`.
-   Do not invent one: ask the owner when it is not clear which place an item means. Show the
-   owner the diff of anything you changed.
+1. **Check the trip file.** `Status` is confirmed. `Wanderlog destination` is set. Items that
+   should be pins have a `place:`, and the last stay has a `checkout:`. Do not invent any of
+   them: ask the owner which place an item means, where the trip should open, and which day
+   they leave the last hotel. Show the owner the diff of anything you changed.
 
 2. **Preview.** `scripts/wanderlog_sync.py trips/<trip>.md`. It sends nothing. Show the owner
    the whole output: every call in order, and the "Left out for privacy" lines. Wait for a
@@ -50,8 +65,8 @@ one place, and write the name a map would find.
    name alone, and on 2026-12-10 "Lisboa" became João Lisboa, in Brazil.
    - Right place: go on.
    - Wrong place: the owner deletes the trip in Wanderlog (no tool can), you delete
-     `trips/<trip>.wanderlog.json`, and you run again with `--destination "<city in English>,
-     <country>"`.
+     `trips/<trip>.wanderlog.json`, write a more exact `Wanderlog destination` in the trip
+     file (the owner approves it), and run again.
 
 4. **Add the items.** The same command again. Relay what was sent, and for each place the
    name Wanderlog resolved, so the owner can spot a wrong match.
@@ -72,8 +87,13 @@ A second run sends only what is new; with nothing new it sends nothing.
   with `--apply --resend-uncertain`.
 - If the script says the trip is no longer in the account, the owner deleted it. Delete the
   state file and the link in the trip file only if the owner wants it created again.
+- A changed `checkout:` on a trip already synced adds a second hotel block, because the sync
+  only adds: tell the owner to delete the old one by hand.
 - `--title "<name>"` gives the trip another name in Wanderlog than the file's heading. Pass
-  the same one on every run.
+  the same one on every run. Without it, a heading the privacy rules leave out (a word in
+  capitals looks like a booking code) is replaced by the destination, and the preview says
+  so. `PRUEBA` and `BORRAR` are known words, not codes (`NOT_CODES` in
+  `scripts/trip_page.py`); another 6-letter word in capitals is still left out.
 
 ## Rules
 
