@@ -33,7 +33,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from mcpclient import MCP_CONFIG, McpFailure, call_tool, handshake, open_session
+from mcpclient import MCP_CONFIG, McpFailure, ToolError, call_tool, handshake, open_session
 from trip_page import (
     BASIC,
     ISO_DATE,
@@ -82,6 +82,8 @@ class Tool(StrEnum):
     ADD_PLACE = "wanderlog_add_place"
     ADD_NOTE = "wanderlog_add_note"
     ADD_HOTEL = "wanderlog_add_hotel"
+    # Read only: checks every place name before the first item is written.
+    SEARCH_PLACES = "wanderlog_search_places"
 
 
 class Sent(StrEnum):
@@ -90,10 +92,41 @@ class Sent(StrEnum):
     DONE = "sent"
     # The call was started and no answer was recorded: it may or may not have been applied.
     UNCERTAIN = "uncertain"
+    # The server answered that it could not find the place: nothing was added. Sent again
+    # like a new call while it is in the trip file, and never reported as a change.
+    REFUSED = "refused"
 
 
 class SyncRefused(Exception):
     """The sync must not run, or must not go on. The message says why."""
+
+
+# The argument that names the place, for each tool that looks one up.
+PLACE_ARGUMENT = {Tool.ADD_PLACE: "place", Tool.ADD_HOTEL: "hotel"}
+
+# The error answers that mean the server added nothing, by tool: the first line of the answer.
+# The server gives no error code in its answer (its `toUserMessage` drops it), so the text is
+# all there is; `isError` alone is not enough, because `wanderlog_add_place` also answers with
+# it when a follow-up op fails after the place went in. Each text below is thrown before the
+# tool writes anything, in `wanderlog-mcp` 0.3.1:
+#   `Place not found`             transport/rest.js getPlaceDetails, empty place_id (both tools)
+#   `No place found matching "`   tools/add-place.js, no autocomplete result
+#   `No hotel found matching "`   tools/add-hotel.js, no autocomplete result
+# Re-read those lines when the server is upgraded. Any other error stays uncertain.
+REFUSALS = {
+    Tool.ADD_PLACE: re.compile(r'^(?:Place not found$|No place found matching ")'),
+    Tool.ADD_HOTEL: re.compile(r'^(?:Place not found$|No hotel found matching ")'),
+}
+# The first result of `wanderlog_search_places` with `response_format: "detailed"`.
+FIRST_RESULT = re.compile(r"\A1\. (?P<name>[^\n]+)\n[ \t]+place_id: (?P<place_id>\S+)")
+NO_PLACE_ID = "undefined"
+
+
+def refused(tool: Tool, answer: str) -> bool:
+    """Whether an error answer of `tool` says for certain that nothing was added."""
+    pattern = REFUSALS.get(tool)
+    first = answer.strip().splitlines()[0] if answer.strip() else ""
+    return bool(pattern and pattern.match(first))
 
 
 # --------------------------------------------------------------------------------------
@@ -319,6 +352,11 @@ class State:
     def status_of(self, call: Call) -> str:
         return self.calls.get(call.fingerprint, {}).get("status", "")
 
+    def to_send(self, call: Call, resend_uncertain: bool = False) -> bool:
+        """Whether a run makes this call: new, refused before, or uncertain when asked."""
+        status = self.status_of(call)
+        return status in ("", Sent.REFUSED) or (status == Sent.UNCERTAIN and resend_uncertain)
+
 
 def load_state(path: Path) -> State | None:
     if not path.is_file():
@@ -363,10 +401,18 @@ def stale(plan: Plan, state: State) -> list[str]:
         )
     current = {call.fingerprint for call in plan.calls}
     for fingerprint, entry in state.calls.items():
-        if fingerprint not in current:
+        if fingerprint in current or entry.get("status") == Sent.REFUSED:
+            continue
+        where = f"from line {entry.get('line')} ({entry.get('tool')})"
+        if entry.get("status") == Sent.UNCERTAIN:
             out.append(
-                f"sent before from line {entry.get('line')} ({entry.get('tool')}) and no longer "
-                "in the trip file as it was: left as it is in Wanderlog"
+                f"started before {where}, its answer was never recorded, and it is no longer in "
+                "the trip file as it was: it may not have been added. Look in Wanderlog"
+            )
+        else:
+            out.append(
+                f"sent before {where} and no longer in the trip file as it was: left as it is "
+                "in Wanderlog"
             )
     return out
 
@@ -377,7 +423,11 @@ def stale(plan: Plan, state: State) -> list[str]:
 
 
 def _status_label(status: str) -> str:
-    labels: dict[str, str] = {Sent.DONE: "already sent", Sent.UNCERTAIN: "UNCERTAIN"}
+    labels: dict[str, str] = {
+        Sent.DONE: "already sent",
+        Sent.UNCERTAIN: "UNCERTAIN",
+        Sent.REFUSED: "refused before, sends again",
+    }
     return labels.get(status, "new")
 
 
@@ -396,7 +446,7 @@ def preview(plan: Plan, state: State, report: Report) -> str:
     out = _call_text(1, create_label, plan.create)
     for number, call in enumerate(plan.calls, start=2):
         out += _call_text(number, _status_label(state.status_of(call)), call)
-    new = sum(1 for call in plan.calls if not state.status_of(call)) + (not state.trip_key)
+    new = sum(1 for call in plan.calls if state.to_send(call)) + (not state.trip_key)
     uncertain = sum(1 for call in plan.calls if state.status_of(call) == Sent.UNCERTAIN)
     out.append(f"To send: {new} of {len(plan.calls) + 1} calls.")
     if uncertain:
@@ -422,6 +472,49 @@ def _kept(answer: str) -> str:
     return first[:ANSWER_KEPT_CHARS]
 
 
+def check_places(
+    plan: Plan,
+    state: State,
+    call: Caller,
+    log: Callable[[str], None],
+    resend_uncertain: bool = False,
+) -> None:
+    """Search every place and hotel name still to be sent, before anything is written.
+
+    Logs the first result for each name, so the owner can spot a wrong match, and raises
+    SyncRefused listing every name with no result, or whose first result has no place id:
+    `wanderlog_add_place` and `wanderlog_add_hotel` take the same first result and fail on
+    both. The search is the one those tools make; but the trip's centre, which biases it,
+    moves once a place is in, so this predicts what they will find and does not guarantee it.
+    """
+    names: dict[str, int] = {}
+    for item in plan.calls:
+        if item.tool in PLACE_ARGUMENT and state.to_send(item, resend_uncertain):
+            names.setdefault(item.arguments[PLACE_ARGUMENT[item.tool]], item.line)
+    missing = []
+    for name, line in names.items():
+        answer = call(
+            Tool.SEARCH_PLACES,
+            {"trip_key": state.trip_key, "query": name, "response_format": "detailed"},
+        )
+        first = FIRST_RESULT.match(answer.strip())
+        if first is None:
+            missing.append(f"line {line}: '{name}': no result ({_kept(answer)})")
+        elif first.group("place_id") == NO_PLACE_ID:
+            missing.append(
+                f"line {line}: '{name}': its first result, '{first.group('name')}', is not a "
+                "place Wanderlog can add"
+            )
+        else:
+            log(f"checked: '{name}' (line {line}), likely match: {first.group('name')}")
+    if missing:
+        raise SyncRefused(
+            "nothing was written, because Wanderlog cannot find these names:\n  "
+            + "\n  ".join(missing)
+            + "\nWrite the name as a map knows it (`place:` in the trip file) and run again"
+        )
+
+
 def apply(
     plan: Plan,
     state: State,
@@ -439,6 +532,10 @@ def apply(
 
     Before each write the state records it as uncertain, and as sent once the server has
     answered, so a run that dies in the middle never repeats a call that may have gone through.
+    An answer that says for certain the place was not found is recorded as refused, and the
+    run stops there: Wanderlog appends to the end of the day, so going on would put the item,
+    once fixed, out of order. Every place name is checked before the first write, to make
+    that rare.
     """
     # A read first: it proves the session works before anything is written.
     listing = call(Tool.LIST_TRIPS, {})
@@ -478,6 +575,19 @@ def apply(
         )
         return writes
 
+    # A refused call no longer in the trip file was never added: nothing to remember.
+    current = {item.fingerprint for item in plan.calls}
+    kept = {
+        fingerprint: entry
+        for fingerprint, entry in state.calls.items()
+        if fingerprint in current or entry.get("status") != Sent.REFUSED
+    }
+    if kept != state.calls:
+        state.calls = kept
+        save(state)
+
+    check_places(plan, state, call, log, resend_uncertain)
+
     for item in plan.calls:
         status = state.status_of(item)
         if status == Sent.DONE:
@@ -492,7 +602,18 @@ def apply(
         entry = {"status": Sent.UNCERTAIN, "tool": item.tool, "line": item.line, "answer": ""}
         state.calls[item.fingerprint] = entry
         save(state)
-        answer = call(item.tool, {"trip_key": state.trip_key, **item.arguments})
+        try:
+            answer = call(item.tool, {"trip_key": state.trip_key, **item.arguments})
+        except ToolError as error:
+            if not refused(item.tool, error.text):
+                raise
+            entry.update(status=Sent.REFUSED, answer=_kept(error.text))
+            save(state)
+            raise SyncRefused(
+                f"Wanderlog did not add '{item.arguments[PLACE_ARGUMENT[item.tool]]}' from line "
+                f"{item.line}: {_kept(error.text)}. Nothing was added for it. Fix the name in "
+                "the trip file and run again; the run stops here to keep the day in order"
+            ) from error
         writes += 1
         entry.update(status=Sent.DONE, answer=_kept(answer))
         save(state)

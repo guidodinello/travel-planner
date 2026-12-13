@@ -68,8 +68,13 @@ one place, and write the name a map would find.
      `trips/<trip>.wanderlog.json`, write a more exact `Wanderlog destination` in the trip
      file (the owner approves it), and run again.
 
-4. **Add the items.** The same command again. Relay what was sent, and for each place the
-   name Wanderlog resolved, so the owner can spot a wrong match.
+4. **Add the items.** The same command again. Before it writes anything, it searches every
+   place and hotel name still to be sent (read only) and prints `likely match` for each.
+   If any name has no result, or a first result Wanderlog cannot add, it refuses and lists
+   them all: nothing is written. Relay that list with each likely match, ask the owner for
+   a better `place:` name, change the trip file (the owner approves it) and run again.
+   Otherwise relay what was sent, and for each place the name Wanderlog resolved, so the
+   owner can spot a wrong match. The check predicts the match, it does not guarantee it.
 
 5. **Record the link.** Put the link the run printed under "## Wanderlog" in the trip file.
    It is an edit link: it stays in the trip file and goes nowhere else.
@@ -82,9 +87,17 @@ A second run sends only what is new; with nothing new it sends nothing.
 - It only adds. An item changed or removed in the trip file after a sync is reported
   ("Changed since the last sync") and left as it is in Wanderlog: tell the owner to edit or
   remove that one by hand.
-- A call the server did not answer is marked **uncertain** and is not repeated on its own.
+- A call the server did not answer, or answered with an error that does not say for
+  certain that nothing was added, is marked **uncertain** and is not repeated on its own.
   Tell the owner which one, ask them to look in Wanderlog, and only if it is missing run
   with `--apply --resend-uncertain`.
+- A place the server answered it could not find is marked **refused**: nothing was added.
+  The run stops there, so the day keeps its order. Fix the `place:` name and run again; a
+  refused call is never reported as changed, and is sent again while it is in the trip file.
+- A state file from before 2026-12-12 may hold such a refusal as `uncertain`, reported as
+  changed on every run. Once the owner has looked in Wanderlog and the place is not there,
+  set that entry's `"status"` to `"refused"` in `trips/<trip>.wanderlog.json`, or delete the
+  entry. Show the owner the diff.
 - If the script says the trip is no longer in the account, the owner deleted it. Delete the
   state file and the link in the trip file only if the owner wants it created again.
 - A changed `checkout:` on a trip already synced adds a second hotel block, because the sync

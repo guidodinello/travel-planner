@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcpclient import McpFailure
+from mcpclient import McpFailure, ToolError
 from trip_page import Report
 from wanderlog_sync import (
     Sent,
@@ -21,6 +21,7 @@ from wanderlog_sync import (
     load_state,
     main,
     preview,
+    refused,
     require_destination,
     save_state,
 )
@@ -60,12 +61,28 @@ def lisboa() -> str:
 
 
 class Server:
-    """Stands in for the `wanderlog` server: records every call, answers like the real one."""
+    """Stands in for the `wanderlog` server: records every call, answers like the real one.
 
-    def __init__(self, trips: tuple[str, ...] = (), fail_on: int | None = None) -> None:
+    `unknown` names have no search result and are refused by add_place; `not_places` have a
+    first result without a place id (what made add_place answer "Place not found" for real).
+    """
+
+    def __init__(
+        self,
+        trips: tuple[str, ...] = (),
+        fail_on: int | None = None,
+        unknown: tuple[str, ...] = (),
+        not_places: tuple[str, ...] = (),
+    ) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.trips = list(trips)
         self.fail_on = fail_on
+        self.unknown = set(unknown)
+        self.not_places = set(not_places)
+
+    @property
+    def searches(self) -> list[str]:
+        return [arguments["query"] for tool, arguments in self.calls if tool == Tool.SEARCH_PLACES]
 
     @property
     def writes(self) -> list[tuple[str, dict[str, Any]]]:
@@ -83,6 +100,21 @@ class Server:
             return f'Created "x" for Lisbon, Portugal. Key: {TRIP_KEY}\n\nNow build the itinerary.'
         if tool == Tool.GET_TRIP_URL:
             return f"https://wanderlog.com/plan/{arguments['trip_key']}"
+        if tool == Tool.SEARCH_PLACES:
+            # The real server's `detailed` format (tools/search-places.js, 0.3.1).
+            query = arguments["query"]
+            if query in self.unknown:
+                return f'No results for "{query}" near x. Try broadening the query.'
+            place_id = "undefined" if query in self.not_places else "ChIJinvented"
+            return (
+                f"1. {query} — Lisboa, Portugal\n   place_id: {place_id}\n"
+                f"2. Otra cosa — Lisboa, Portugal\n   place_id: ChIJother"
+            )
+        name = arguments.get("place") or arguments.get("hotel")
+        if name in self.unknown:
+            raise ToolError(f'No place found matching "{name}" near x\n\nTry a more specific name.')
+        if name in self.not_places:
+            raise ToolError("Place not found\n\nTry a more specific name or use search.")
         return f"Added something to day {arguments.get('day', '')}."
 
 
@@ -526,3 +558,164 @@ def test_the_command_refuses_a_file_that_already_links_a_trip(tmp_path, capsys):
 def test_the_command_refuses_to_keep_its_state_in_a_tracked_folder(capsys):
     assert main([str(FIXTURE), "--apply"]) == 2
     assert "is not ignored" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- names checked first
+
+UNKNOWN = "Time Out Market Lisboa"
+
+
+def test_every_name_is_checked_before_the_first_item_is_written(lisboa):
+    server, log = Server(), []
+    state = run(lisboa, server)
+    server.calls.clear()
+    later = lisboa.replace("Castelo de São Jorge", "Castelo de Sao Jorge")
+    apply(build_plan(later, Report()), state, server, lambda _: None, log.append)
+    # Only the name still to be sent is searched, and before the write that uses it.
+    assert server.searches == ["Castelo de Sao Jorge"]
+    tools = [tool for tool, _ in server.calls]
+    assert tools.index(Tool.SEARCH_PLACES) < tools.index(Tool.ADD_PLACE)
+    assert "likely match: Castelo de Sao Jorge — Lisboa, Portugal" in "\n".join(log)
+
+
+def test_a_name_wanderlog_cannot_find_refuses_the_run_before_any_item_is_written(lisboa):
+    server = Server(unknown=(UNKNOWN, "Palácio Nacional da Pena"))
+    with pytest.raises(SyncRefused) as refusal:
+        run(lisboa, server)
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+    message = str(refusal.value)
+    assert "nothing was written" in message
+    assert f"'{UNKNOWN}': no result" in message
+    assert "'Palácio Nacional da Pena': no result" in message
+    assert "Castelo" not in message
+
+
+def test_a_first_result_that_is_not_a_place_refuses_the_run(lisboa):
+    server = Server(not_places=(UNKNOWN,))
+    with pytest.raises(SyncRefused, match="is not a place Wanderlog can add"):
+        run(lisboa, server)
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+
+
+def test_a_search_answer_that_cannot_be_read_counts_as_no_result(lisboa):
+    state = run(lisboa, Server())
+    later = lisboa.replace(UNKNOWN, "Mercado da Ribeira")
+
+    def garbled(tool: str, arguments: dict[str, Any]) -> str:
+        if tool == Tool.SEARCH_PLACES:
+            return "Something new the script has never seen"
+        return Server(trips=(TRIP_KEY,))(tool, arguments)
+
+    with pytest.raises(SyncRefused, match="'Mercado da Ribeira': no result"):
+        apply(build_plan(later, Report()), state, garbled, lambda _: None, lambda _: None)
+
+
+# ---------------------------------------------------------------- refused, not uncertain
+
+
+def test_a_place_the_server_cannot_find_is_recorded_as_refused_and_the_run_stops(
+    lisboa, monkeypatch
+):
+    monkeypatch.setattr("wanderlog_sync.check_places", lambda *_args, **_kw: None)
+    server, state = Server(unknown=(UNKNOWN,)), State()
+    with pytest.raises(SyncRefused, match=f"Wanderlog did not add '{UNKNOWN}'"):
+        run(lisboa, server, state)
+    assert server.writes[-1][1]["place"] == UNKNOWN
+    statuses = {entry["status"] for entry in state.calls.values()}
+    assert Sent.REFUSED in statuses
+    assert Sent.UNCERTAIN not in statuses
+
+
+def test_a_refused_place_fixed_in_the_trip_file_is_not_reported_and_is_forgotten(
+    lisboa, monkeypatch
+):
+    monkeypatch.setattr("wanderlog_sync.check_places", lambda *_args, **_kw: None)
+    server, state = Server(unknown=(UNKNOWN,)), State()
+    with pytest.raises(SyncRefused):
+        run(lisboa, server, state)
+    fixed = lisboa.replace(UNKNOWN, "Mercado da Ribeira")
+    shown = preview(build_plan(fixed, Report()), state, Report())
+    assert "Changed since the last sync" not in shown
+    run(fixed, server, state)
+    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+    assert "Changed since the last sync" not in preview(
+        build_plan(fixed, Report()), state, Report()
+    )
+
+
+def test_a_refused_place_still_in_the_trip_file_is_sent_again(lisboa, monkeypatch):
+    monkeypatch.setattr("wanderlog_sync.check_places", lambda *_args, **_kw: None)
+    server, state = Server(unknown=(UNKNOWN,)), State()
+    with pytest.raises(SyncRefused):
+        run(lisboa, server, state)
+    assert "[refused before, sends again] wanderlog_add_place" in preview(
+        build_plan(lisboa, Report()), state, Report()
+    )
+    server.unknown.clear()
+    run(lisboa, server, state)
+    places = [arguments["place"] for tool, arguments in server.writes if tool == Tool.ADD_PLACE]
+    assert places.count(UNKNOWN) == 2
+    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+
+
+def test_an_uncertain_call_no_longer_in_the_trip_file_is_not_called_sent(lisboa):
+    server = Server(fail_on=4)
+    state = State()
+    with pytest.raises(McpFailure):
+        run(lisboa, server, state)
+    lost_line = next(e["line"] for e in state.calls.values() if e["status"] == Sent.UNCERTAIN)
+    text = lisboa.splitlines()
+    text[lost_line - 1] += " (cambiado)"
+    shown = preview(build_plan("\n".join(text), Report()), state, Report())
+    assert f"started before from line {lost_line}" in shown
+    assert "it may not have been added" in shown
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer"),
+    [
+        (Tool.ADD_PLACE, "Place not found\n\nTry a more specific name or use search."),
+        (Tool.ADD_PLACE, 'No place found matching "Sitio inventado" near Lisboa'),
+        (Tool.ADD_HOTEL, "Place not found\n\nTry a more specific name or use search."),
+        (Tool.ADD_HOTEL, 'No hotel found matching "Hotel inventado" near Lisboa'),
+    ],
+)
+def test_the_answers_that_say_nothing_was_added_are_refusals(tool, answer):
+    assert refused(tool, answer)
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer"),
+    [
+        # Each tool's own "no match" text only.
+        (Tool.ADD_PLACE, 'No hotel found matching "Hotel inventado" near Lisboa'),
+        (Tool.ADD_HOTEL, 'No place found matching "Sitio inventado" near Lisboa'),
+        (Tool.ADD_NOTE, "Place not found"),
+        # The place went in and a follow-up op failed: it may be in Wanderlog.
+        (Tool.ADD_PLACE, "Unexpected error: op rejected"),
+        (Tool.ADD_PLACE, "Request to GET /api/x failed: fetch failed"),
+        (Tool.ADD_PLACE, "Wanderlog session invalid or expired"),
+        # Not a prefix match: the whole first line is "Place not found".
+        (Tool.ADD_PLACE, "Place not found, but the block was inserted"),
+        # Also thrown before any write by the 0.3.1 source, but never seen from the real
+        # server: left uncertain on purpose, so an unknown text never reads as "not added".
+        (Tool.ADD_PLACE, "Place 'ChIJinvented' not found"),
+        (Tool.ADD_PLACE, ""),
+    ],
+)
+def test_every_other_error_stays_uncertain(tool, answer):
+    assert not refused(tool, answer)
+
+
+def test_an_error_that_is_not_a_refusal_leaves_the_call_uncertain(lisboa):
+    state = run(lisboa, Server())
+    later = lisboa.replace(UNKNOWN, "Mercado da Ribeira")
+
+    def failing(tool: str, arguments: dict[str, Any]) -> str:
+        if tool == Tool.ADD_PLACE:
+            raise ToolError("Unexpected error: op rejected")
+        return Server(trips=(TRIP_KEY,))(tool, arguments)
+
+    with pytest.raises(ToolError):
+        apply(build_plan(later, Report()), state, failing, lambda _: None, lambda _: None)
+    assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
