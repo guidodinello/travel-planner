@@ -79,6 +79,7 @@ class Server:
         self.fail_on = fail_on
         self.unknown = set(unknown)
         self.not_places = set(not_places)
+        self.missing_id = "undefined"
 
     @property
     def searches(self) -> list[str]:
@@ -105,7 +106,7 @@ class Server:
             query = arguments["query"]
             if query in self.unknown:
                 return f'No results for "{query}" near x. Try broadening the query.'
-            place_id = "undefined" if query in self.not_places else "ChIJinvented"
+            place_id = self.missing_id if query in self.not_places else "ChIJinvented"
             return (
                 f"1. {query} — Lisboa, Portugal\n   place_id: {place_id}\n"
                 f"2. Otra cosa — Lisboa, Portugal\n   place_id: ChIJother"
@@ -590,8 +591,10 @@ def test_a_name_wanderlog_cannot_find_refuses_the_run_before_any_item_is_written
     assert "Castelo" not in message
 
 
-def test_a_first_result_that_is_not_a_place_refuses_the_run(lisboa):
+@pytest.mark.parametrize("missing_id", ["undefined", "null"])
+def test_a_first_result_that_is_not_a_place_refuses_the_run(lisboa, missing_id):
     server = Server(not_places=(UNKNOWN,))
+    server.missing_id = missing_id
     with pytest.raises(SyncRefused, match="is not a place Wanderlog can add"):
         run(lisboa, server)
     assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]

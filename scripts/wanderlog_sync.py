@@ -119,7 +119,8 @@ REFUSALS = {
 }
 # The first result of `wanderlog_search_places` with `response_format: "detailed"`.
 FIRST_RESULT = re.compile(r"\A1\. (?P<name>[^\n]+)\n[ \t]+place_id: (?P<place_id>\S+)")
-NO_PLACE_ID = "undefined"
+# How the server prints a missing place id (a JavaScript template of undefined or null).
+NO_PLACE_ID = frozenset({"undefined", "null"})
 
 
 def refused(tool: Tool, answer: str) -> bool:
@@ -500,7 +501,7 @@ def check_places(
         first = FIRST_RESULT.match(answer.strip())
         if first is None:
             missing.append(f"line {line}: '{name}': no result ({_kept(answer)})")
-        elif first.group("place_id") == NO_PLACE_ID:
+        elif first.group("place_id") in NO_PLACE_ID:
             missing.append(
                 f"line {line}: '{name}': its first result, '{first.group('name')}', is not a "
                 "place Wanderlog can add"
