@@ -1,5 +1,5 @@
 {
-  "_readme": "One case per server in .mcp.json, keyed by server name. `expect` rules: {path, equals | greater_than | min_length} on the JSON the tool returns, or {text_matches: regex} on its text. `show` lists JSON fields printed on a pass. {today+N|format} becomes a date N days ahead. A case that is only `{\"sign_in\": \"oauth\"}` is for a server this script cannot sign in to: it is reported as SKIP when the server answers 401 and as FAIL otherwise.",
+  "_readme": "One case per server in .mcp.json, keyed by server name. `expect` rules: {path, equals | greater_than | min_length} on the JSON the tool returns, or {text_matches: regex} on its text. `show` lists JSON fields printed on a pass. {today+N|format} becomes a date N days ahead. A case that is only `{\"sign_in\": \"oauth\"}` is for a server this script cannot sign in to: it is reported as SKIP when the server answers 401 and as FAIL otherwise. `then` lists the calls that follow the first, as in eval/sources: each `{tool, arguments, require}`, its arguments filled with `{path}` from the answer before it; `expect` reads the last answer.",
   "kiwi": {
     "tool": "search-flight",
     "arguments": {
@@ -521,14 +521,29 @@
       ],
       "adults": 1
     },
-    "expect": [
+    "then": [
       {
-        "path": "status",
-        "equals": "SUCCEEDED"
+        "tool": "get-actor-run",
+        "arguments": {
+          "runId": "{runId}",
+          "waitSecs": 45
+        }
       },
       {
-        "path": "storages.datasets.default.itemCount",
-        "greater_than": 0
+        "tool": "get-dataset-items",
+        "arguments": {
+          "datasetId": "{storages.datasets.default.id}",
+          "limit": 1
+        },
+        "require": {
+          "status": "SUCCEEDED"
+        }
+      }
+    ],
+    "expect": [
+      {
+        "path": "items",
+        "min_length": 1
       }
     ]
   }

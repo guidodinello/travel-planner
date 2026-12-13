@@ -7,6 +7,9 @@
 Each server is started exactly as .mcp.json configures it (same command, arguments and
 `env` block), asked for its tool list, then sent the one call that smoke/cases.json
 holds for it. The call passes when it is not an error and every `expect` rule holds.
+A case whose tool starts a job and answers with where the results will be declares `then`:
+the calls that follow, each built from the answer before it, as in scripts/evaluate.py. The
+`expect` rules read the last answer.
 A configured server with no case fails: a source cannot be wired in without a check.
 
 A server is skipped, not failed, in two situations only: its configuration names an
@@ -35,9 +38,11 @@ from mcpclient import (
     MissingSecret,
     SignInRequired,
     call_tool_result,
+    follow,
     handshake,
     lookup,
     open_session,
+    result_document,
     result_text,
 )
 from mcpclient import McpFailure as SmokeFailure
@@ -80,16 +85,21 @@ def expand_dates(value: Any, today: date) -> Any:
     return value
 
 
-def check_rule(rule: dict[str, Any], text: str) -> None:
-    """Raise SmokeFailure unless the tool's text output satisfies one `expect` rule."""
+def check_rule(rule: dict[str, Any], text: str, document: Any = None) -> None:
+    """Raise SmokeFailure unless the tool's output satisfies one `expect` rule.
+
+    `text_matches` reads the text; a `path` rule reads `document`, the answer's data, or the
+    text as JSON when no data is given.
+    """
     if "text_matches" in rule:
         if not re.search(rule["text_matches"], text):
             raise SmokeFailure(f"output does not match /{rule['text_matches']}/")
         return
-    try:
-        document = json.loads(text)
-    except ValueError:
-        raise SmokeFailure("output is not JSON, but the case expects a JSON field") from None
+    if document is None:
+        try:
+            document = json.loads(text)
+        except ValueError:
+            raise SmokeFailure("output is not JSON, but the case expects a JSON field") from None
     actual = lookup(document, rule["path"])
     if "equals" in rule and actual != rule["equals"]:
         raise SmokeFailure(f"`{rule['path']}` is {actual!r}, expected {rule['equals']!r}")
@@ -116,22 +126,32 @@ def summarise(case: dict[str, Any], text: str) -> str:
     return ", ".join(shown) or f"{len(text)} characters returned"
 
 
+def check_case(session: Any, case: dict[str, Any]) -> str:
+    """Make a case's call, and the calls it declares under `then`, and check the last answer."""
+    tools = handshake(session)
+    steps = case.get("then", [])
+    for tool in [case["tool"], *(step["tool"] for step in steps)]:
+        if tool not in tools:
+            raise SmokeFailure(f"tool `{tool}` not offered; the server has: {', '.join(tools)}")
+    arguments = expand_dates(case.get("arguments", {}), date.today())
+    result = call_tool_result(session, case["tool"], arguments)
+    result = follow(steps, result, partial(call_tool_result, session))
+    # Some servers answer in prose and put the data in structuredContent: check that.
+    structured = result.get("structuredContent")
+    text = json.dumps(structured) if structured else result_text(result)
+    try:
+        document = result_document(result)
+    except SmokeFailure:
+        document = None
+    for rule in case.get("expect", []):
+        check_rule(rule, text, document)
+    return summarise(case, text)
+
+
 def run_case(config: dict[str, Any], case: dict[str, Any]) -> str:
     session = open_session(config)
     try:
-        tools = handshake(session)
-        if case["tool"] not in tools:
-            raise SmokeFailure(
-                f"tool `{case['tool']}` not offered; the server has: {', '.join(tools)}"
-            )
-        arguments = expand_dates(case.get("arguments", {}), date.today())
-        result = call_tool_result(session, case["tool"], arguments)
-        # Some servers answer in prose and put the data in structuredContent: check that.
-        structured = result.get("structuredContent")
-        text = json.dumps(structured) if structured else result_text(result)
-        for rule in case.get("expect", []):
-            check_rule(rule, text)
-        return summarise(case, text)
+        return check_case(session, case)
     finally:
         session.close()
 
