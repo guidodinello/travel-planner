@@ -20,9 +20,7 @@ from evaluate import (
     combine,
     extract,
     fill,
-    follow,
     for_question,
-    from_answer,
     in_source_words,
     load,
     money,
@@ -32,7 +30,7 @@ from evaluate import (
     stay_nights,
     tabulate,
 )
-from mcpclient import McpFailure, result_document, retry_after_seconds
+from mcpclient import McpFailure, follow, from_answer, result_document, retry_after_seconds
 
 TODAY = date(2027, 1, 10)
 TEMPLATE = {

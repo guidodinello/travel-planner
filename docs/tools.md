@@ -177,7 +177,9 @@ Notes from the last check:
   (`waitSecs`) and answers with a run summary: `status`, `runId` and the dataset id at
   `storages.datasets.default.id`. The trains are read with `get-dataset-items`, whose
   `limit` defaults to 20. A run that is still `RUNNING` is waited for with
-  `get-actor-run`. The Italian Actor takes city or station names and asks Trenitalia,
+  `get-actor-run`. The smoke case and the comparison both do that (`then` in
+  `smoke/cases.json` and `eval/sources/trains.json`): a run can take longer than the
+  Actor tool's 45 s. The Italian Actor takes city or station names and asks Trenitalia,
   Italo and Ouigo Spain; its Italo results are direct trains only. The Spanish Actor has
   Renfe and Ouigo, no Iryo, and its page says Renfe trips from 2027-01-25 are on a booking
   system it does not read yet. The Italian Actor's page says it "does not log in or buy

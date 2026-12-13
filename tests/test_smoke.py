@@ -11,7 +11,18 @@ from datetime import date
 import pytest
 from mcpclient import MissingSecret, SignInRequired, expand_env, lookup, read_body
 
-from smoke import Outcome, SmokeFailure, Status, check_rule, expand_dates, judge, summarise, summary
+from smoke import (
+    CASES_FILE,
+    Outcome,
+    SmokeFailure,
+    Status,
+    check_case,
+    check_rule,
+    expand_dates,
+    judge,
+    summarise,
+    summary,
+)
 
 FLIGHTS = json.dumps({"success": True, "flights": [{"price": 664.0, "currency": "USD"}]})
 
@@ -184,3 +195,135 @@ class CutShort:
 def test_a_body_the_server_cut_short_is_read_as_far_as_it_came():
     assert read_body(CutShort(b"")) == ""
     assert read_body(CutShort(b'data: {"id": 1}')) == 'data: {"id": 1}'
+
+
+class FakeSession:
+    """A stand-in for an MCP server: offers `tools`, answers each call by tool name and
+    records every tool call."""
+
+    def __init__(self, tools: list[str], answers: dict[str, object]) -> None:
+        self.tools = tools
+        self.answers = answers
+        self.calls: list[tuple[str, dict]] = []
+
+    def send(self, message: dict) -> None:
+        pass
+
+    def call(self, message: dict, timeout_s: float) -> dict:
+        if message["method"] == "initialize":
+            return {"result": {}}
+        if message["method"] == "tools/list":
+            return {"result": {"tools": [{"name": name} for name in self.tools]}}
+        name, arguments = message["params"]["name"], message["params"]["arguments"]
+        self.calls.append((name, arguments))
+        return {"result": self.answers[name]}
+
+    def close(self) -> None:
+        pass
+
+
+ACTOR = "someone--train-prices"
+APIFY_TOOLS = [ACTOR, "get-actor-run", "get-dataset-items"]
+WAIT_THEN_READ = [
+    {"tool": "get-actor-run", "arguments": {"runId": "{runId}", "waitSecs": 45}},
+    {
+        "tool": "get-dataset-items",
+        "arguments": {"datasetId": "{storages.datasets.default.id}", "limit": 1},
+        "require": {"status": "SUCCEEDED"},
+    },
+]
+ACTOR_CASE = {
+    "tool": ACTOR,
+    "arguments": {"routes": [{"from": "Città A", "to": "Città B"}]},
+    "then": WAIT_THEN_READ,
+    "expect": [{"path": "items", "min_length": 1}],
+}
+
+
+def run_summary(status: str) -> dict:
+    return {
+        "structuredContent": {
+            "runId": "run-1",
+            "status": status,
+            "storages": {"datasets": {"default": {"id": "set-1"}}},
+        }
+    }
+
+
+TRAINS = {"structuredContent": {"items": [{"price": 9.9, "currency": "EUR"}]}}
+
+
+def test_a_run_still_going_after_the_tool_returns_is_waited_for_and_then_read():
+    session = FakeSession(
+        APIFY_TOOLS,
+        {
+            ACTOR: run_summary("RUNNING"),
+            "get-actor-run": run_summary("SUCCEEDED"),
+            "get-dataset-items": TRAINS,
+        },
+    )
+
+    check_case(session, ACTOR_CASE)
+
+    assert session.calls[1:] == [
+        ("get-actor-run", {"runId": "run-1", "waitSecs": 45}),
+        ("get-dataset-items", {"datasetId": "set-1", "limit": 1}),
+    ]
+
+
+def test_a_run_that_has_not_finished_after_the_wait_fails_without_reading_its_dataset():
+    session = FakeSession(
+        APIFY_TOOLS,
+        {ACTOR: run_summary("RUNNING"), "get-actor-run": run_summary("RUNNING")},
+    )
+
+    with pytest.raises(SmokeFailure, match="`status` is 'RUNNING' before `get-dataset-items`"):
+        check_case(session, ACTOR_CASE)
+    assert [tool for tool, _ in session.calls] == [ACTOR, "get-actor-run"]
+
+
+def test_a_run_that_saved_nothing_fails():
+    session = FakeSession(
+        APIFY_TOOLS,
+        {
+            ACTOR: run_summary("SUCCEEDED"),
+            "get-actor-run": run_summary("SUCCEEDED"),
+            "get-dataset-items": {"structuredContent": {"items": []}},
+        },
+    )
+
+    with pytest.raises(SmokeFailure, match="`items` has fewer than 1 items"):
+        check_case(session, ACTOR_CASE)
+
+
+def test_a_case_without_follow_up_calls_makes_one_call():
+    case = {"tool": "search", "expect": [{"path": "flights", "min_length": 1}]}
+    session = FakeSession(["search"], {"search": {"content": [{"text": FLIGHTS}]}})
+
+    check_case(session, case)
+
+    assert [tool for tool, _ in session.calls] == ["search"]
+
+
+def test_a_follow_up_tool_the_server_does_not_offer_fails_before_any_call():
+    session = FakeSession([ACTOR, "get-actor-run"], {})
+
+    with pytest.raises(SmokeFailure, match="tool `get-dataset-items` not offered"):
+        check_case(session, ACTOR_CASE)
+    assert session.calls == []
+
+
+def test_a_json_rule_reads_data_that_follows_a_sentence():
+    case = {"tool": "search", "expect": [{"path": "flights.0.price", "equals": 664.0}]}
+    answer = {"content": [{"text": f"Found 1 flight:\n\n{FLIGHTS}"}]}
+    session = FakeSession(["search"], {"search": answer})
+
+    check_case(session, case)
+
+
+def test_the_apify_trains_case_waits_for_its_run_before_reading_the_trains():
+    case = json.loads(CASES_FILE.read_text())["apify-trains"]
+
+    assert [step["tool"] for step in case["then"]] == ["get-actor-run", "get-dataset-items"]
+    assert case["then"][0]["arguments"]["runId"] == "{runId}"
+    assert case["then"][-1]["require"] == {"status": "SUCCEEDED"}

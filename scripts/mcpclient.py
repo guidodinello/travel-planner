@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -340,3 +341,48 @@ def result_document(result: dict[str, Any]) -> Any:
         except ValueError:
             continue
     raise McpFailure("the answer is not JSON and has no structured content")
+
+
+# In a follow-up call's arguments: `{runId}` or `{storages.datasets.default.id}`, a dotted path
+# into the answer before it.
+ANSWER_TOKEN = re.compile(r"\{([A-Za-z0-9_.]+)\}")
+
+
+def from_answer(template: Any, document: Any) -> Any:
+    """Build a follow-up call's arguments from the answer before it.
+
+    `{path}` becomes the value at that path in the answer, keeping its type when the token
+    is the whole string. A path the answer does not have is a failure: the job did not say
+    where its results are.
+    """
+    if isinstance(template, dict):
+        return {key: from_answer(value, document) for key, value in template.items()}
+    if isinstance(template, list):
+        return [from_answer(value, document) for value in template]
+    if not isinstance(template, str):
+        return template
+    whole = ANSWER_TOKEN.fullmatch(template)
+    if whole:
+        return lookup(document, whole[1])
+    return ANSWER_TOKEN.sub(lambda match: str(lookup(document, match[1])), template)
+
+
+def follow(
+    steps: list[dict[str, Any]],
+    result: dict[str, Any],
+    call: Callable[[str, dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Make the calls a source declares under `then` and return the last answer.
+
+    Each step names a `tool` and its `arguments`, filled from the answer before it. A step
+    may `require` values in that answer (`{"status": "SUCCEEDED"}`): reading the results of
+    a job that has not finished would give a part of them, so anything else is a failure.
+    """
+    for step in steps:
+        document = result_document(result)
+        for path, wanted in step.get("require", {}).items():
+            actual = lookup(document, path)
+            if actual != wanted:
+                raise McpFailure(f"`{path}` is {actual!r} before `{step['tool']}`, not {wanted!r}")
+        result = call(step["tool"], from_answer(step["arguments"], document))
+    return result
