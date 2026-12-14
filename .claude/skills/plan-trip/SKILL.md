@@ -96,14 +96,15 @@ A leg is the move from one stop of the chosen route to the next. For each leg:
    `kombo` for a train ("Trains"), `virail` and the operator's site for a bus. One hire
    that covers several legs is searched once.
 5. **Write the leg** under "Transport", `### Leg N, <desde> a <hasta>`: every option the
-   scan and the check found, each with its price line, the rejected ones with the reason, and
-   `**Decision:**`. The chosen leg also becomes a "Day by day" item of its kind (`[car]`,
+   scan and the check found, each with its price line and its offer link ("Prices"), the
+   rejected ones with the reason, and `**Decision:**`. The chosen leg also becomes a "Day by day" item of its kind (`[car]`,
    `[train]`, `[bus]`, `[flight]`, `[ferry]`), which is how it reaches the family's page.
 
 ## Phase 5: lodging, day by day, budget
 
 - **Lodging for each stop**, as "Lodging" says (hotels and homes for the same dates and
-  guests, one search each). Write the options under "Lodging" with verdicts.
+  guests, one search each). Write the options under "Lodging" with verdicts, each with its
+  offer link ("Prices").
   **Stop** at each stop for the owner's choice, or once for all stops if the owner prefers.
 - **Day by day**: one `### Day N, yyyy-mm-dd` per day, from the flights, the legs, the stays
   and the research, in the format the template describes. Respect the pace from Phase 1.

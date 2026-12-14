@@ -33,11 +33,12 @@ once the destination and the dates are set.
    - Resolve airport codes with `skiplagged` `sk_resolve_iata` when unsure.
 
 4. **Write the results** in the "Flights" table: the three best options per direction at most,
-   each with price, source, search date and link. Where the sources disagree on the same
-   flight, write both prices.
+   each with its price line, and the offer link the source returned in the `Link` column
+   (`CLAUDE.md`, "Prices").
+   Where the sources disagree on the same flight, write both prices.
 
 5. **Report** in a few lines: the file created, the best option on each source with its price
-   line, anything that failed, and the open questions. Do not start lodging or the day plan
+   line and offer link, anything that failed, and the open questions. Do not start lodging or the day plan
    unless asked.
 
 If a flight source fails, write the results from the others, note the failure in the file

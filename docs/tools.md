@@ -430,6 +430,33 @@ Notes from the last check:
   correctly but had no guides. Every stop in the route outlines was confirmed by a `tavily`
   URL, a Cape Town guide or an earlier `osm` route; none came from memory alone.
 
+## Offer links
+
+Where each price source puts the link to an offer, and what the link opens. The rule for
+showing it is in `CLAUDE.md`, "Prices". Measured 2026-12-14 with one generic query per tool
+(Madrid to Lisbon, Lisbon, Madrid to Barcelona and Barcelona to Palma, one adult, 2027-02-15),
+by reading the field and the link's address; no link was opened. A source whose link changes
+shape is re-measured here.
+
+| Source and tool | Link | Field | What it opens |
+|---|---|---|---|
+| `skiplagged` `sk_flights_search` | yes | `flights[].deepLink`; `searchUrl` for the whole search | Skiplagged's page for that itinerary (`skiplagged.com/flights/view/start?trip=...`), with Skiplagged's `utm_` tags. |
+| `skiplagged` `sk_hotels_search` | yes | `results[].deepLink`; `searchUrl` | Skiplagged's page for that hotel and those dates, not a room. |
+| `skiplagged` `sk_hotel_details` | yes | `bookingLink` (the hotel), `rooms[].bookingLink` (one room) | A room's link is a Skiplagged redirect (`skiplagged.com/api/hotel_redirect.php?rate=...`) to the seller of that rate; where it lands was not opened. |
+| `skiplagged` `sk_cars_search` | yes | `results[].bookingLink`; `searchUrl` | A Skiplagged booking start for that offer (`skiplagged.com/car/book/start?source=priceline&...`): Priceline's inventory. |
+| `kiwi` `search-flight` | yes | `itineraries[].bookingUrl` | A Kiwi short link (`kiwi.com/u/...`); the tool's description calls it "the link to book the flight". Where the redirect lands was not opened. |
+| `fli` `search_flights` | yes | `flights[].booking_url`; a top-level `booking_url` for the whole search | Google Flights' booking page for that itinerary (`google.com/travel/flights/booking?tfs=...`), which lists the sellers; the top-level one is a Google Flights search. |
+| `fli` `get_booking_options` | failed | `options[].booking_url` (from its schema) | Answered `rejected_error`: Google Flights now requires a browser-signed header this client cannot produce ([fli#223](https://github.com/punitarani/fli/issues/223)). Use `search_flights`' `booking_url`. |
+| `airbnb` `airbnb_search` | yes | `searchResults[].url`; `searchUrl` | The listing page (`airbnb.com/rooms/<id>`) **without the dates or guests**: the price for the stay shows once the dates are entered there. `searchUrl` carries the dates. Called through `scripts/mcpclient.py`: the server did not connect in that Claude Code session. |
+| `cheapcarrent` `search_cars` | yes | `data[].url`; `meta.location.page` for the city | CheapCarRent's results page for the place and dates, with that car opened (`cheapcarent.com/collection?...&open=Fiat+500`): not a page of its own for the offer. |
+| `octotrip-cars` `search` | yes | `results[].booking_url`, with `link_type: "affiliate"` | An OctoTrip redirect (`mcp.octotrip.app/rental-cars/r/...`) to the DiscoverCars offer: an **affiliate link**, by its own `affiliate_disclosure`. |
+| `kombo` `search_trips` | yes | `trips[].book_url`; `results_url` for the search | Kombo's recap page for that train (`kombo.co/.../recap?partner=3174`), with Kombo's partner tag. |
+| `virail` `search_transport` | yes | `trips[].bookingUrl` | A reseller, through an **affiliate** redirect: Omio through `omio.sjv.io` (its encoded payload says `"landTo":"SEARCH_JOURNEY_PAGE"`: Omio's search page for that journey), or Tictactrip through `api.tictactrip.eu/v2/redirect?...&partnerId=APIS-VIRAIL`. Not the operator. |
+| `ferryhopper` `search_ferry_trips` | no | none | The search returns option ids only. |
+| `ferryhopper` `get_booking_link` | yes | `deepLink` | Ferryhopper's booking results page with that sailing chosen (`ferryhopper.com/en/booking/results?...&IDSCode=...`), with `utm_source=llm_mcp` and `aff_uid=mcpint`. |
+| `apify-trains`, Italy Actor | yes, from its docs | `bookingUrl` | The operator's **home page** (`https://www.trenitalia.com/`, `https://www.italotreno.com/`), not the train. Not run: it spends credit; read from [its Store page](https://apify.com/polyglot-data/trenitalia-italo-train-prices). |
+| `apify-trains`, Spain Actor | yes, from its docs | `bookingUrl` per train, `cheapestBookingUrl` per day | For Ouigo, a **search page** on Ouigo's site for the route and date; for Renfe the page shows no example. Not run; read from [its Store page](https://apify.com/phantom-x64/spain-train-fares-scraper). |
+
 ## Gaps
 
 Questions no source here answers, seen in use. Say so to the owner and give the operator's or
