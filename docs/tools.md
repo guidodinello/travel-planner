@@ -412,7 +412,9 @@ Notes from the last check:
 - **`firefox`:** not in `.mcp.json` and outside the smoke check. Configured by the owner; not
   exercised from this project yet, and not put through the gate.
 - **Reddit through `tavily`** (`include_domains: ["reddit.com"]`; the parameter is in the live
-  schema): not run, it needs the key.
+  schema): run twice on 2026-12-14 with the key (two South Africa itinerary queries); both
+  answers held no results at all. The same session's general `tavily` search answered. Not
+  known whether Tavily's index has little Reddit or the filter misbehaves.
 - **The `new-trip` skill** has not been run end to end in a fresh session.
 - **The `plan-trip` skill** was run once on an invented trip (2026-12-14) through the route
   proposal, the international flights and the scan of two legs, without `tavily` (its key was
@@ -420,6 +422,13 @@ Notes from the last check:
   day by day were not run. `fli` returned no flights for Montevideo to Johannesburg or Cape
   Town to Montevideo in April 2027 while answering Montevideo to Madrid, so those routes had
   no independent price.
+  Phase 2 was run again on 2026-12-14 in a session started through `./run`. `tavily` general
+  search answered (five itinerary pages, with nights per region and named places); its Reddit
+  search answered empty twice. `wanderlog` connected: `wanderlog_search_guides` for "South
+  Africa" resolved to Cape Town (6 guides; one read with `wanderlog_get_guide`), "Kruger
+  National Park" resolved to Jasper National Park in Canada, and "Stellenbosch" resolved
+  correctly but had no guides. Every stop in the route outlines was confirmed by a `tavily`
+  URL, a Cape Town guide or an earlier `osm` route; none came from memory alone.
 
 ## Gaps
 
@@ -431,7 +440,7 @@ seller's own site; never fill the gap from memory.
 | Transfer from an airport to its city (shuttle bus, airport train, taxi fare) | 2026-12-12, Fiumicino to Roma Termini | No source in use lists airport transfers with times and prices. |
 | The price of a checked bag on a low-cost carrier | 2026-12-12 | No flight source prices a low-cost carrier's checked bag; their prices are the floor without it (see `CLAUDE.md`, "Prices"). |
 | A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed"; the same server answered Rome to Naples normally minutes later. Why Kombo gave no list for these places is not known. `apify-trains` covers Italy and Spain only. `virail` failed (next row). |
-| A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. Ask again on another day before reading this as no coverage. |
+| A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. On 2026-12-14, in a second session, Johannesburg to Durban got no answer at all ("never answered"). South African coverage is still not known. |
 
 ## Candidates
 

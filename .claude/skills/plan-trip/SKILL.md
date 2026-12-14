@@ -37,10 +37,15 @@ goes to "Open questions" later. Nothing about the traveller beyond these goes to
 Ask the sources the routing table names, a handful of calls in all:
 
 - the destination: `tavily`, one general search and one on Reddit, about regions, how long
-  each needs, and how people get around;
-- good places to visit: `wanderlog` `wanderlog_search_guides` for the destination, then
-  `wanderlog_get_guide` for one guide. Read tools only:
-  never a `wanderlog` write tool here (writing goes through `wanderlog-sync`, "Trip files");
+  each needs, and how people get around. The Reddit search can come back with no results at
+  all: say so and go on, one retry at most;
+- good places to visit: `wanderlog` `wanderlog_search_guides`, then `wanderlog_get_guide`
+  for one guide. Read tools only: never a `wanderlog` write tool here (writing goes through
+  `wanderlog-sync`, "Trip files"). Guides are per city, so search each candidate stop by
+  name, not the country (a country resolves to its most popular city). Check the `geo` or
+  `resolved_geo` it answers with: a park can resolve to a park of the same kind in another
+  country. A `no_guides` answer lists popular cities anywhere, not nearby ones; ignore them
+  and take that stop's places from `tavily` or `osm`;
 - the season: weather for the dates or the month ("Weather, money and visas": a forecast if
   the dates are in range, otherwise past weather for the same dates, said to be past weather);
 - the visa: one check for the travellers' passport and the destination, with its official
@@ -55,7 +60,8 @@ check, not written down. Prices, times, opening hours and rules always come from
 
 Then propose **2 or 3 route outlines**, each with: the regions in order, nights per stop, how
 the legs would roughly be covered, and why it fits the owner's answers (and what it gives up).
-Every fact carries its source, as `CLAUDE.md` asks.
+Every fact carries its source, as `CLAUDE.md` asks; each stop and each place named in an
+outline carries the URL or tool that confirmed it, so the owner sees which are checked.
 
 **Stop:** the owner picks a route, changes one, or asks for another.
 
