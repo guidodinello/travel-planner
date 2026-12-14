@@ -31,7 +31,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 |---|---|---|---|---|---|---|---|---|---|
 | `skiplagged` | Flights, hotels and car hire | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3. [Cars](eval/cars.md): 3rd of 4, routed as the second car source, see the notes |
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
-| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
+| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-14 | verified, `get_booking_options` fails | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view, read and written (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest, published 2026-06-07) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-10 | verified | pass, signed-out path only | no | on | not compared: the only source |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
@@ -384,6 +384,14 @@ Notes from the last check:
 - **`fli`:** the docs install plain `flights`; the MCP entry point needs the `mcp` extra, which
   is what is pinned. The repo README says `get_booking_options` is unavailable and that bag,
   emissions and basic-economy filters are not supported.
+  Re-checked 2026-12-14: 0.11.1 (2026-11-25) is still the latest on PyPI. `get_booking_options`
+  (MAD to LIS, 2027-02-15) answered `rejected_error`, not retryable: Google Flights requires a
+  browser-signed `x-goog-batchexecute-bgr` header this client cannot produce
+  ([fli#223](https://github.com/punitarani/fli/issues/223)). The issue was closed on
+  2026-09-20 by [fli#230](https://github.com/punitarani/fli/pull/230), which brought back
+  search through the public Google Flights page and not the booking lookup. It is not routed;
+  `search_flights`' `booking_url` opens Google Flights' list of sellers instead. Not patched
+  here; re-check when a release after 0.11.1 appears.
 - **`tavily`:** unverified with a key. One keyless search worked; keyless mode allows about one
   request a minute. Tool names use underscores in the live list (`tavily_search`); the repo
   README still writes them with hyphens. Tavily also hosts a remote server with OAuth sign-in

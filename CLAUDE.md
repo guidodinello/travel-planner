@@ -12,7 +12,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Question | Tool | Notes |
 |---|---|---|
 | A trip idea with no dates, route or places yet ("quiero ir a X") | the `plan-trip` skill | It asks, proposes routes, then goes leg by leg through this table. With the destination and dates known, `new-trip`. |
-| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. See "Prices" (and its mode-choice rule) and "Skiplagged". |
+| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. Never `fli` `get_booking_options`: it fails (registry). See "Prices" (and its mode-choice rule) and "Skiplagged". |
 | Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on all three flight sources. |
 | Where can I fly from X on a budget | `skiplagged` `sk_destinations_anywhere` | |
 | Airport codes | `skiplagged` `sk_resolve_iata` | All three flight sources take IATA codes (LIS, MAD). |
