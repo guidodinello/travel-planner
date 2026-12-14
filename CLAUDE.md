@@ -11,7 +11,8 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 
 | Question | Tool | Notes |
 |---|---|---|
-| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. See "Prices" and "Skiplagged". |
+| A trip idea with no dates, route or places yet ("quiero ir a X") | the `plan-trip` skill | It asks, proposes routes, then goes leg by leg through this table. With the destination and dates known, `new-trip`. |
+| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. See "Prices" (and its mode-choice rule) and "Skiplagged". |
 | Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on all three flight sources. |
 | Where can I fly from X on a budget | `skiplagged` `sk_destinations_anywhere` | |
 | Airport codes | `skiplagged` `sk_resolve_iata` | All three flight sources take IATA codes (LIS, MAD). |
@@ -86,6 +87,10 @@ these servers change, and several are unofficial.
 - Cross-check every flight on all three sources before recommending it. Report each price. If they
   differ by more than about 10%, say so and say why if the results show it (different airline,
   baggage, a self-transfer itinerary on Kiwi).
+- One exception, the mode-choice rule: to choose how to cover a leg of a trip (fly, drive, a
+  train or a bus), one flight source is enough. Its price line names that one source and says
+  it was a single-source scan; it is never presented as the flight to buy. Once the owner picks
+  flying for that leg, the three-source check above follows.
 - Every price is written with its source, currency and search date:
   `664 USD (Skiplagged, searched 2026-12-09)`. In a trip file too.
 - A price is what a search returned at that moment. Never present it as a quote or a guarantee.
@@ -379,7 +384,8 @@ cover it.
 ## Trip files
 
 - One markdown file per trip under `trips/`, named `<yyyy-mm>-<destination>.md`. It is the source
-  of truth. Start one with the `new-trip` skill.
+  of truth. A vague idea starts with the `plan-trip` skill, which calls `new-trip` once the
+  destination and dates are set; with both already known, start with `new-trip`.
 - **This repo is public and trip files are personal data.** `.gitignore` ignores everything under
   `trips/` except `_template.md`. Never force-add a trip file, never move one outside `trips/`,
   and never copy trip details (dates, companions, budgets, addresses) into a tracked file, a

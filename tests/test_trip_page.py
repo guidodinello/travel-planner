@@ -541,3 +541,24 @@ def test_a_place_sub_line_is_read_and_not_shown(lisboa):
     assert "Castelo de São Jorge" not in page
     assert "Palácio Nacional da Pena" not in page
     assert "unknown sub-line 'place:'" not in report
+
+
+# ---------------------------------------------------------------------------------------
+# The plan-trip skill's sections
+# ---------------------------------------------------------------------------------------
+
+PLAN_SECTIONS = REPO / "tests" / "fixtures" / "trip-page" / "plan-trip-sections.md"
+
+
+def with_plan_sections(text: str) -> str:
+    """The trip file with Preferences, Route and Transport inserted before Flights."""
+    return text.replace("## Flights", PLAN_SECTIONS.read_text(encoding="utf-8") + "## Flights", 1)
+
+
+def test_the_plan_trip_sections_never_reach_the_page():
+    text = FIXTURE.read_text(encoding="utf-8")
+    page, _ = build(with_plan_sections(text))
+
+    assert "CANARIO" not in page
+    assert "example.com" not in page
+    assert page == build(text)[0]

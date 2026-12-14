@@ -722,3 +722,18 @@ def test_an_error_that_is_not_a_refusal_leaves_the_call_uncertain(lisboa):
     with pytest.raises(ToolError):
         apply(build_plan(later, Report()), state, failing, lambda _: None, lambda _: None)
     assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
+
+
+# ---------------------------------------------------------------- the plan-trip sections
+
+
+def test_the_plan_trip_sections_change_no_call(lisboa):
+    sections = (FIXTURE.parent / "plan-trip-sections.md").read_text(encoding="utf-8")
+    planned = build_plan(lisboa.replace("## Flights", sections + "## Flights", 1), Report())
+    plain = build_plan(lisboa, Report())
+
+    def fingerprints(plan):
+        return [call.fingerprint for call in (plan.create, *plan.calls)]
+
+    assert fingerprints(planned) == fingerprints(plain)
+    assert "CANARIO" not in json.dumps([c.arguments for c in planned.calls], ensure_ascii=False)
