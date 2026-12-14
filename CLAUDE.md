@@ -296,6 +296,14 @@ hold in any session that has it. The terms they come from are linked in the regi
   around the time the owner cares about. A few windows for one date; never a sweep over many
   dates.
 - Times are local to the station. Take cities by name ("Rome", "Naples").
+- Its answer's `origin` and `destination` are the places Kombo read the names as, in its own
+  spelling. Check they are the places asked: it once read Durban as Dubaï and Malpensa as
+  Maluenda in Spain (2026-12-14). A wrong place is a failed search, not "no trains": say so
+  and try the city's or station's fuller name once. With no trips, `kombo_said` is Kombo's
+  own sentence.
+- An error "Kombo gave no trip list and said: ..." quotes Kombo: "Could not find a city
+  matching ..." means Kombo does not know that place, so it covers no train there. Only "its
+  format may have changed" means the source itself may be broken.
 - On an Italian route `kombo` can leave Trenitalia out: once (Rome to Naples, 2026-12-12) it
   returned 2 trains, both Italo, for a time window where `apify-trains` listed 94 for the
   day, most Trenitalia. When its list has no Trenitalia train, say so and, if the owner

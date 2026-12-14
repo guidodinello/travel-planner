@@ -13,7 +13,7 @@ Kombo only, with the places, the date, the kind of transport and the time window
 from typing import Any, Literal
 
 from fastmcp import FastMCP
-from mcpclient import McpFailure, call_tool_result, handshake, open_session
+from mcpclient import McpFailure, call_tool_result, handshake, open_session, result_text
 
 KOMBO = {"type": "http", "url": "https://mcp.kombo.co/mcp"}
 KOMBO_TOOL = "search-trips"
@@ -56,16 +56,22 @@ def trips_of(result: dict[str, Any]) -> dict[str, Any]:
     """The trips of one Kombo answer, earliest departure first.
 
     An answer without the trip list is an error, never an empty list: "no list" must not read
-    as "no trains".
+    as "no trains". When Kombo said why (a place it could not find), the error quotes it; an
+    answer with no words, or one that announces trips it does not carry, is a format change.
+    With no trips, Kombo's words are kept: they name the places it read the city names as.
     """
+    said = " ".join(result_text(result).split())
     payload = (result.get("_meta") or {}).get(PAYLOAD)
+    announced = (result.get("structuredContent") or {}).get("count")
+    if payload is None and said and not (isinstance(announced, int) and announced > 0):
+        raise McpFailure(f'Kombo gave no trip list and said: "{said}"')
     if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
         raise McpFailure("Kombo's answer has no trip list; its format may have changed")
     trips = sorted(
         (trip(offer) for offer in payload["offers"] if isinstance(offer, dict)),
         key=lambda found: str(found["departs"]),
     )
-    return {
+    found = {
         "origin": payload.get("departure"),
         "destination": payload.get("arrival"),
         "date": payload.get("date"),
@@ -76,6 +82,9 @@ def trips_of(result: dict[str, Any]) -> dict[str, Any]:
         "results_url": payload.get("resultsUrl"),
         "trips": trips,
     }
+    if not trips and said:
+        found["kombo_said"] = said
+    return found
 
 
 def kombo_arguments(
@@ -114,7 +123,8 @@ def search_trips(
     Kombo's inventory: one adult, one way, prices in EUR. `origin` and `destination` are city
     names ("Rome"), `date` is YYYY-MM-DD, `depart_after` and `depart_before` are local times
     as HH:MM. At most 25 trips come back; when `capped` is true there are more, and a narrower
-    time window shows them. Times are local to the station.
+    time window shows them. Times are local to the station. `origin` and `destination` in the
+    answer are the places Kombo read the names as: check they are the ones asked.
     """
     session = open_session(KOMBO)
     try:
