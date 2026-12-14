@@ -25,7 +25,8 @@
       "mcp__maqami__post_flights_bookings_bookingid_cancellations",
       "mcp__maqami__listBookings",
       "mcp__visamundi__save_application",
-      "mcp__visamundi__get_payment_link"
+      "mcp__visamundi__get_payment_link",
+      "mcp__firefox__upload_file_by_uid"
     ]
   }
 }
