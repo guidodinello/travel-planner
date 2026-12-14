@@ -172,7 +172,7 @@ Then add the server:
 ```bash
 claude mcp add -s local firefox \
   -e SE_AVOID_STATS=true -e SE_OFFLINE=true -e NODE_ENV=production \
-  -- npx -y @mozilla/firefox-mcp@0.11.1 \
+  -- npx -y @mozilla/firefox-mcp@0.11.2 \
   --profile-path <path to a new, dedicated Firefox profile> --tool-preset slim
 ```
 
