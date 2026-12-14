@@ -152,12 +152,34 @@ A source that needs a sign-in or a key nobody supplied is left out of the compar
 
 For pages no server covers (a lodging search page, a forum thread), Claude can drive a real
 browser through Mozilla's Firefox MCP. It is added at local scope, in your own Claude config,
-because it carries a path on your machine; it is not in `.mcp.json`:
+because it carries a path on your machine; it is not in `.mcp.json`.
+
+It passed the security gate only with the settings below (the verdict is in the
+[registry](docs/tools.md#security-gate)). First put Mozilla's geckodriver on your `PATH`, checked
+against the digest GitHub lists for the release, so that nothing is downloaded at run time:
 
 ```bash
-claude mcp add -s local firefox -- npx -y @mozilla/firefox-mcp@0.11.1 \
+d=$(mktemp -d) && cd "$d"
+gh release download v0.37.1 -R mozilla/geckodriver -p 'geckodriver-v0.37.1-linux64.tar.gz'
+gh api repos/mozilla/geckodriver/releases/tags/v0.37.1 \
+  --jq '.assets[] | select(.name == "geckodriver-v0.37.1-linux64.tar.gz") | .digest'
+sha256sum geckodriver-v0.37.1-linux64.tar.gz    # must match the digest above
+tar xzf geckodriver-v0.37.1-linux64.tar.gz && install -m 755 geckodriver ~/.local/bin/
+```
+
+Then add the server:
+
+```bash
+claude mcp add -s local firefox \
+  -e SE_AVOID_STATS=true -e SE_OFFLINE=true -e NODE_ENV=production \
+  -- npx -y @mozilla/firefox-mcp@0.11.1 \
   --profile-path <path to a new, dedicated Firefox profile> --tool-preset slim
 ```
+
+- `SE_AVOID_STATS=true` stops Selenium Manager, which the server uses to find geckodriver, from
+  sending usage statistics to `plausible.io`. `SE_OFFLINE=true` stops it downloading geckodriver
+  and checking versions online; it then uses the one on your `PATH`. `NODE_ENV=production`
+  keeps the server from loading a `.env` file.
 
 - Give it a brand-new profile directory used for nothing else. Never your main profile: the
   server controls everything that profile is signed in to.
@@ -239,10 +261,10 @@ CI, Dependabot and the pre-commit configuration come from the
 [dev-standards](https://github.com/guidodinello/dev-standards) template
 (`.copier-answers.yml` records the template version).
 
-**Pending:** the template's files were rendered by hand, so the repo is not registered with
-dev-standards yet and `main` has no ruleset (nothing enforces signed commits or passing checks).
-The owner runs `./init.py travel-planner --apply` from the dev-standards checkout, then
-`./init.py travel-planner --checks`.
+The repo is registered with dev-standards and `main` has its ruleset (applied 2026-12-14 with
+`./init.py travel-planner --apply`). **Pending:** making the `CI` check required. `./init.py
+travel-planner --checks` prints the snippet; dev-standards wants it confirmed and added to
+`github-standard.json` by hand, then `./github-standard.py travel-planner --apply`.
 
 ## Next candidates
 
