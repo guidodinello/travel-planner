@@ -262,9 +262,7 @@ CI, Dependabot and the pre-commit configuration come from the
 (`.copier-answers.yml` records the template version).
 
 The repo is registered with dev-standards and `main` has its ruleset (applied 2026-12-14 with
-`./init.py travel-planner --apply`). **Pending:** making the `CI` check required. `./init.py
-travel-planner --checks` prints the snippet; dev-standards wants it confirmed and added to
-`github-standard.json` by hand, then `./github-standard.py travel-planner --apply`.
+`./init.py travel-planner --apply`), with the aggregate `CI` check required.
 
 ## Next candidates
 

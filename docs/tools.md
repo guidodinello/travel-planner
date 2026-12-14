@@ -405,10 +405,12 @@ Notes from the last check:
   before the first item write. The centre moves to the trip's first place once one is in,
   so the check predicts the match, it does not guarantee it. The live list matched the
   source on 2026-12-12.
-- **`wanderlog`, open for the owner:** the server names itself to Wanderlog as a Chrome
-  browser (its default `User-Agent`; `WANDERLOG_USER_AGENT` changes it), which the first review
-  did not record. It is left as shipped: whether Wanderlog answers a client that names itself honestly is
-  not known.
+- **`wanderlog` names itself honestly:** as shipped the server names itself to Wanderlog as a
+  Chrome browser (its default `User-Agent`), which the first review did not record. On
+  2026-12-14 the same two reads, `wanderlog_list_trips` (REST) and `wanderlog_get_trip` (the
+  websocket), got identical answers with that default and with
+  `wanderlog-mcp/0.3.1 (personal trip planner)`, so `.mcp.json` sets the honest one through
+  `WANDERLOG_USER_AGENT`. Update its version number on an upgrade.
 - **`firefox`:** not in `.mcp.json` and outside the smoke check. Configured by the owner. Put
   through the gate on 2026-12-14 (see "Security gate"): it passes only with the settings in the
   README's "Firefox fallback". Its `upload_file_by_uid` tool, which reads any local file into a
@@ -552,7 +554,7 @@ Static review, same dates:
 |---|---|---|---|
 | `flights` 0.11.1 | PyPI, first release 2025-01, 15 releases | PyPI provenance attestation present | None found. Reads `FLI_TIMEOUT`, `FLI_SOCS_COOKIE`. Its command-line tool (not used here) writes error logs under `~/.fli/logs`. 73 packages in its tree. |
 | `tavily-mcp` 0.2.22 | npm, four maintainers, first release 2025-01 | No provenance attestation. Ships one compiled file of 951 readable lines; that file was read. | None. Reads `TAVILY_API_KEY`, `DEFAULT_PARAMETERS`, `TAVILY_HUMAN_ID`. |
-| `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides, two of the Wanderlog address and one of the `User-Agent` it sends; leave those unset. |
+| `wanderlog-mcp` 0.3.1 | npm, one maintainer, first release 2026-04, four releases | No provenance attestation. Ships 33 compiled files, 3,934 readable lines, not minified; read. | None. Reads `WANDERLOG_COOKIE` and three optional overrides, two of the Wanderlog address and one of the `User-Agent` it sends; leave the two address overrides unset; the `User-Agent` one is set in `.mcp.json`. |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | npm, one maintainer, first release 2025-03 | Provenance attestation present (built from its repository by CI) | None. Reads `IGNORE_ROBOTS_TXT`, `DISABLE_GEOCODING`. |
 | `open-meteo-mcp-server` 2.5.8 | npm, one maintainer, first release 2025-06, this version three days old | Provenance attestation present. 2,337 readable lines, not minified. | None. Reads the `OPEN_METEO_*_URL` variables, cache and rate-limit settings, and variables for an HTTP mode not used here. 110 packages in its tree. |
 | `@cyanheads/open-meteo-mcp-server` 0.6.2 | npm, one maintainer, first release 2026-05 | No attestation. Compiled output only, 8,251 readable lines plus its framework `@cyanheads/mcp-ts-core`; searched for hosts, environment variables, child processes and dynamic code, not compared with the repository line by line. | None found. 42 packages in its tree. |
