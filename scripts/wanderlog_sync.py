@@ -349,6 +349,9 @@ class State:
     create_status: str = ""
     # fingerprint -> {"status", "tool", "line", "answer"}
     calls: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # place or hotel name -> the first result shown to the owner for it. A name not here has
+    # not been shown, so a run stops to show it before anything is written.
+    checked: dict[str, str] = field(default_factory=dict)
 
     def status_of(self, call: Call) -> str:
         return self.calls.get(call.fingerprint, {}).get("status", "")
@@ -367,7 +370,12 @@ def load_state(path: Path) -> State | None:
         if raw["version"] != STATE_VERSION:
             raise SyncRefused(f"{path} is of a version this script does not read")
         return State(
-            raw["trip_key"], raw["create_fingerprint"], raw["create_status"], dict(raw["calls"])
+            raw["trip_key"],
+            raw["create_fingerprint"],
+            raw["create_status"],
+            dict(raw["calls"]),
+            # A file from before this field showed no match: every name is shown again.
+            dict(raw.get("checked", {})),
         )
     except (ValueError, KeyError, TypeError) as error:
         raise SyncRefused(f"{path} cannot be read ({error}); it is not replaced blindly") from error
@@ -380,6 +388,7 @@ def save_state(path: Path, state: State) -> None:
         "create_fingerprint": state.create_fingerprint,
         "create_status": state.create_status,
         "calls": state.calls,
+        "checked": state.checked,
     }
     scratch = path.with_name(path.name + ".tmp")
     scratch.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -455,7 +464,8 @@ def preview(plan: Plan, state: State, report: Report) -> str:
     if not state.trip_key:
         out.append(
             "The first --apply only creates the trip and stops, so that you can check where "
-            "Wanderlog placed it. A second --apply adds the items."
+            "Wanderlog placed it. A second --apply shows the place each name matched and stops; "
+            "a third adds the items."
         )
     out += [f"Changed since the last sync: {entry}" for entry in stale(plan, state)]
     out.append(report.text())
@@ -477,12 +487,17 @@ def check_places(
     plan: Plan,
     state: State,
     call: Caller,
+    save: Callable[[State], None],
     log: Callable[[str], None],
     resend_uncertain: bool = False,
-) -> None:
-    """Search every place and hotel name still to be sent, before anything is written.
+) -> bool:
+    """Search every place and hotel name still to be sent and not yet shown to the owner.
 
-    Logs the first result for each name, so the owner can spot a wrong match, and raises
+    Returns True when the run must stop: it logs the first result for each such name and
+    records it as shown, so the owner reads every match before it is written. The search
+    always answers something, near or not (on 2026-12-14 a made-up name for a trip in Naples
+    matched a place in Mexico), so only the owner can tell a wrong match. The next run writes
+    without searching again. Raises
     SyncRefused listing every name with no result, or whose first result has no place id:
     `wanderlog_add_place` and `wanderlog_add_hotel` take the same first result and fail on
     both. The search is the one those tools make; but the trip's centre, which biases it,
@@ -491,8 +506,13 @@ def check_places(
     names: dict[str, int] = {}
     for item in plan.calls:
         if item.tool in PLACE_ARGUMENT and state.to_send(item, resend_uncertain):
-            names.setdefault(item.arguments[PLACE_ARGUMENT[item.tool]], item.line)
+            name = item.arguments[PLACE_ARGUMENT[item.tool]]
+            if name not in state.checked:
+                names.setdefault(name, item.line)
+    if not names:
+        return False
     missing = []
+    matches: dict[str, str] = {}
     for name, line in names.items():
         answer = call(
             Tool.SEARCH_PLACES,
@@ -507,6 +527,7 @@ def check_places(
                 "place Wanderlog can add"
             )
         else:
+            matches[name] = first.group("name")
             log(f"checked: '{name}' (line {line}), likely match: {first.group('name')}")
     if missing:
         raise SyncRefused(
@@ -514,6 +535,15 @@ def check_places(
             + "\n  ".join(missing)
             + "\nWrite the name as a map knows it (`place:` in the trip file) and run again"
         )
+    state.checked.update(matches)
+    save(state)
+    log(
+        "STOPPED before writing any item. Read every likely match above: the search always "
+        "finds something, even far from the trip. If they are all right, run --apply again to "
+        "add the items. If one is wrong, write a more exact `place:` for it in the trip file "
+        "and run again: the new name is checked and shown the same way."
+    )
+    return True
 
 
 def apply(
@@ -536,7 +566,7 @@ def apply(
     An answer that says for certain the place was not found is recorded as refused, and the
     run stops there: Wanderlog appends to the end of the day, so going on would put the item,
     once fixed, out of order. Every place name is checked before the first write, to make
-    that rare.
+    that rare, and the run stops to show the owner each match the first time a name is seen.
     """
     # A read first: it proves the session works before anything is written.
     listing = call(Tool.LIST_TRIPS, {})
@@ -570,8 +600,8 @@ def apply(
         log(f"sent: {plan.create.tool}: {_kept(answer)}")
         log(
             "STOPPED after creating the trip. Read the place named in the line above. If it "
-            "is the right one, run --apply again to add the items. If it is not, delete the "
-            "trip in Wanderlog (no tool can), delete the state file, and run again with "
+            "is the right one, run --apply again to check the place names. If it is not, "
+            "delete the trip in Wanderlog (no tool can), delete the state file, and run again with "
             "--destination and a more exact name, such as the city in English with its country."
         )
         return writes
@@ -587,7 +617,8 @@ def apply(
         state.calls = kept
         save(state)
 
-    check_places(plan, state, call, log, resend_uncertain)
+    if check_places(plan, state, call, save, log, resend_uncertain):
+        return writes
 
     for item in plan.calls:
         status = state.status_of(item)

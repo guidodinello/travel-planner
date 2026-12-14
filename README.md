@@ -244,7 +244,8 @@ would create a confirmed trip in your Wanderlog account: the trip, a place for e
 with a `place:` line, a hotel for a `lodging` item with one, and a note for everything else
 (Wanderlog's server cannot create flights or transfers). `./run scripts/wanderlog_sync.py
 trips/<trip>.md --apply` sends them: the first run creates the trip and stops so you can
-check where Wanderlog placed it, the second adds the items. It keeps
+check where Wanderlog placed it, the second shows the place each name matched and stops,
+and the third adds the items. It keeps
 `trips/<trip>.wanderlog.json` so a repeat sends nothing twice. It only adds, and no tool
 can delete a Wanderlog trip: that is done by hand. In a session, ask to sync the trip to
 Wanderlog: the `wanderlog-sync` skill runs it and waits for your yes after the preview.

@@ -68,15 +68,22 @@ one place, and write the name a map would find.
      `trips/<trip>.wanderlog.json`, write a more exact `Wanderlog destination` in the trip
      file (the owner approves it), and run again.
 
-4. **Add the items.** The same command again. Before it writes anything, it searches every
-   place and hotel name still to be sent (read only) and prints `likely match` for each.
-   If any name has no result, or a first result Wanderlog cannot add, it refuses and lists
-   them all: nothing is written. Relay that list with each likely match, ask the owner for
-   a better `place:` name, change the trip file (the owner approves it) and run again.
-   Otherwise relay what was sent, and for each place the name Wanderlog resolved, so the
-   owner can spot a wrong match. The check predicts the match, it does not guarantee it.
+4. **Check the matches.** The same command again. It searches every place and hotel name
+   still to be sent and not shown before (read only), prints `likely match` for each, and
+   stops: nothing is written. Relay every likely match, word for word, and ask the owner
+   whether each is the right place. The search always finds something, even on another
+   continent: a made-up name for a trip in Naples matched a place in Mexico (2026-12-14).
+   - All right: go on.
+   - One wrong: write a more exact `place:` for it in the trip file (the owner approves it)
+     and run again. The new name is searched and shown the same way.
+   - If any name has no result, or a first result Wanderlog cannot add, it refuses and lists
+     them all. Ask the owner for a better `place:` name, change the trip file and run again.
 
-5. **Record the link.** Put the link the run printed under "## Wanderlog" in the trip file.
+5. **Add the items.** The same command again: it writes, without searching the names
+   already shown. Relay what was sent. The check predicts the match, it does not guarantee
+   it: the trip's centre, which biases the search, moves once a place is in.
+
+6. **Record the link.** Put the link the run printed under "## Wanderlog" in the trip file.
    It is an edit link: it stays in the trip file and goes nowhere else.
 
 ## Running it again
