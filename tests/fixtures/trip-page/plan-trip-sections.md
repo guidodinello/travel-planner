@@ -28,4 +28,3 @@ Invented: the sections the plan-trip skill fills, inserted after Basics by the t
 | car | CANARIO-AUTO | 35 min | 40 EUR for 1 day | CheapCarRent | 2026-12-14 | https://example.com/canario-auto | Descartado: estacionar |
 
 **Decision:** CANARIO-DECISION-TRAMO
-
