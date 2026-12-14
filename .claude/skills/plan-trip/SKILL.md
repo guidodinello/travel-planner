@@ -38,7 +38,8 @@ Ask the sources the routing table names, a handful of calls in all:
 
 - the destination: `tavily`, one general search and one on Reddit, about regions, how long
   each needs, and how people get around;
-- good places to visit: `wanderlog` `search_guides` for the destination. Read tools only:
+- good places to visit: `wanderlog` `wanderlog_search_guides` for the destination, then
+  `wanderlog_get_guide` for one guide. Read tools only:
   never a `wanderlog` write tool here (writing goes through `wanderlog-sync`, "Trip files");
 - the season: weather for the dates or the month ("Weather, money and visas": a forecast if
   the dates are in range, otherwise past weather for the same dates, said to be past weather);

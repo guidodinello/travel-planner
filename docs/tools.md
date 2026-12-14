@@ -218,6 +218,9 @@ Notes from the last check:
   without offers (Santorini), it has one read-only tool against ten, and it does not steer
   the assistant. Nobody read its server's code, which runs on its operator's machine; the
   safeguard is what is sent to it (place and dates only).
+- **`cheapcarrent`, South Africa (2026-12-14):** `list_locations` for ZA lists only Durban,
+  Gqeberha, Johannesburg and Mthatha: no Cape Town and no Kruger Mpumalanga (MQP). There the
+  car sources are `skiplagged` and `octotrip-cars`.
 - **`cheapcarrent`:** 2 tools, `list_locations` and `search_cars`, both read-only; no key. The
   operator is an Estonian company, the repository sits on a personal account, and the npm
   package its registry entry names is not published, so only the hosted server can be used.
@@ -427,9 +430,8 @@ seller's own site; never fill the gap from memory.
 |---|---|---|
 | Transfer from an airport to its city (shuttle bus, airport train, taxi fare) | 2026-12-12, Fiumicino to Roma Termini | No source in use lists airport transfers with times and prices. |
 | The price of a checked bag on a low-cost carrier | 2026-12-12 | No flight source prices a low-cost carrier's checked bag; their prices are the floor without it (see `CLAUDE.md`, "Prices"). |
-| A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed", while the same server answered Rome to Naples a minute later: Kombo had nothing for the South African places, and the error text hides that (follow-up for `scripts/kombo_trains.py`). `apify-trains` covers Italy and Spain only. `virail` failed (next row). |
+| A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed"; the same server answered Rome to Naples normally minutes later. Why Kombo gave no list for these places is not known. `apify-trains` covers Italy and Spain only. `virail` failed (next row). |
 | A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. Ask again on another day before reading this as no coverage. |
-| Car hire in Cape Town or at Kruger Mpumalanga (MQP) on `cheapcarrent` | 2026-12-14 (plan-trip test run) | `cheapcarrent` `list_locations` for ZA lists only Durban, Gqeberha, Johannesburg and Mthatha. `skiplagged` `sk_cars_search` and `octotrip-cars` `search` answered for CPT; the gap is one source short, not unanswered. |
 
 ## Candidates
 
