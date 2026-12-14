@@ -431,8 +431,9 @@ Notes from the last check:
   only): the parsing matches the real answers, and two real names matched the right places.
   A made-up name was not refused: the search always returns results, here a place in
   Mexico for a trip in Naples (the 15 km radius biases, it does not restrict). So the check
-  refuses only a name whose first result has no `place_id`; a wrong far-away match is only
-  printed, in the `--apply` run itself, just before the writes. Open for the owner.
+  refuses only a name whose first result has no `place_id`. Since then `--apply` stops after
+  the check, the first time a name is seen, so the owner reads every match before it is
+  written; the state file keeps the names shown (the owner's choice, 2026-12-14).
 - **`wanderlog` names itself honestly:** as shipped the server names itself to Wanderlog as a
   Chrome browser (its default `User-Agent`), which the first review did not record. On
   2026-12-14 the same two reads, `wanderlog_list_trips` (REST) and `wanderlog_get_trip` (the

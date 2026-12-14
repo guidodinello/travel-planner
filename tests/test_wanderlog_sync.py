@@ -120,12 +120,16 @@ class Server:
 
 
 def run(text: str, server: Server, state: State | None = None, **options: Any) -> State:
-    """Sync until nothing is left: the run that creates the trip stops, the next one adds."""
+    """Sync until nothing is left, as an owner who accepts every match would.
+
+    The run that creates the trip stops, the next one stops to show the matches of names not
+    shown yet, and the one after adds. A run with nothing to stop for adds at once; the
+    extra run then sends nothing.
+    """
     state = state or State()
     plan = build_plan(text, Report())
-    created_now = not state.trip_key
-    apply(plan, state, server, lambda _: None, lambda _: None, **options)
-    if created_now:
+    runs = 3 if not state.trip_key else 2
+    for _ in range(runs):
         apply(plan, state, server, lambda _: None, lambda _: None, **options)
     return state
 
@@ -570,13 +574,59 @@ def test_every_name_is_checked_before_the_first_item_is_written(lisboa):
     server, log = Server(), []
     state = run(lisboa, server)
     server.calls.clear()
-    later = lisboa.replace("Castelo de São Jorge", "Castelo de Sao Jorge")
-    apply(build_plan(later, Report()), state, server, lambda _: None, log.append)
-    # Only the name still to be sent is searched, and before the write that uses it.
+    later = build_plan(lisboa.replace("Castelo de São Jorge", "Castelo de Sao Jorge"), Report())
+    assert apply(later, state, server, lambda _: None, log.append) == 0
+    # Only the name still to be sent is searched, and the run stops with nothing written.
     assert server.searches == ["Castelo de Sao Jorge"]
-    tools = [tool for tool, _ in server.calls]
-    assert tools.index(Tool.SEARCH_PLACES) < tools.index(Tool.ADD_PLACE)
+    assert server.writes == []
     assert "likely match: Castelo de Sao Jorge — Lisboa, Portugal" in "\n".join(log)
+    assert log[-1].startswith("STOPPED before writing any item")
+
+
+def test_the_run_after_the_owner_read_the_matches_writes_without_searching_again(lisboa):
+    server, state = Server(), State()
+    plan = build_plan(lisboa, Report())
+    apply(plan, state, server, lambda _: None, lambda _: None)  # creates the trip, stops
+    apply(plan, state, server, lambda _: None, lambda _: None)  # shows the matches, stops
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+    searched = list(server.searches)
+    assert searched
+    assert set(state.checked) == set(searched)
+    server.calls.clear()
+    apply(plan, state, server, lambda _: None, lambda _: None)
+    assert server.searches == []
+    assert len(server.writes) == len(plan.calls)
+
+
+def test_a_wrong_match_fixed_in_the_trip_file_is_shown_again_before_it_is_written(lisboa):
+    server, state, log = Server(), State(), []
+    plan = build_plan(lisboa, Report())
+    apply(plan, state, server, lambda _: None, lambda _: None)
+    apply(plan, state, server, lambda _: None, lambda _: None)
+    server.calls.clear()
+    fixed = build_plan(lisboa.replace(UNKNOWN, "Mercado da Ribeira"), Report())
+    assert apply(fixed, state, server, lambda _: None, log.append) == 0
+    assert server.searches == ["Mercado da Ribeira"]
+    assert server.writes == []
+    apply(fixed, state, server, lambda _: None, lambda _: None)
+    places = [arguments["place"] for tool, arguments in server.writes if tool == Tool.ADD_PLACE]
+    assert "Mercado da Ribeira" in places
+    assert UNKNOWN not in places
+
+
+def test_the_matches_shown_are_kept_in_the_state_file(tmp_path):
+    path = tmp_path / "trip.wanderlog.json"
+    save_state(path, State(trip_key=TRIP_KEY, checked={"Sitio": "Sitio — Lisboa, Portugal"}))
+    assert load_state(path).checked == {"Sitio": "Sitio — Lisboa, Portugal"}
+
+
+def test_a_state_file_from_before_the_matches_were_kept_shows_every_name_again(tmp_path):
+    path = tmp_path / "trip.wanderlog.json"
+    save_state(path, State(trip_key=TRIP_KEY))
+    document = json.loads(path.read_text(encoding="utf-8"))
+    del document["checked"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert load_state(path).checked == {}
 
 
 def test_a_name_wanderlog_cannot_find_refuses_the_run_before_any_item_is_written(lisboa):
@@ -719,8 +769,10 @@ def test_an_error_that_is_not_a_refusal_leaves_the_call_uncertain(lisboa):
             raise ToolError("Unexpected error: op rejected")
         return Server(trips=(TRIP_KEY,))(tool, arguments)
 
+    plan = build_plan(later, Report())
+    apply(plan, state, failing, lambda _: None, lambda _: None)  # shows the new match, stops
     with pytest.raises(ToolError):
-        apply(build_plan(later, Report()), state, failing, lambda _: None, lambda _: None)
+        apply(plan, state, failing, lambda _: None, lambda _: None)
     assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
 
 
