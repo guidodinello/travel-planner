@@ -38,10 +38,19 @@ Ask the sources the routing table names, a handful of calls in all:
 
 - the destination: `tavily`, one general search and one on Reddit, about regions, how long
   each needs, and how people get around;
+- good places to visit: `wanderlog` `search_guides` for the destination. Read tools only:
+  never a `wanderlog` write tool here (writing goes through `wanderlog-sync`, "Trip files");
 - the season: weather for the dates or the month ("Weather, money and visas": a forecast if
   the dates are in range, otherwise past weather for the same dates, said to be past weather);
 - the visa: one check for the travellers' passport and the destination, with its official
   links and the caveats "Weather, money and visas" asks for.
+
+**What may come from memory and what may not.** Regions, ideas and the shape of a route may
+be brainstormed from general knowledge. Every place recommended to the owner gets a sourced
+check before it goes into the trip file: a `wanderlog` guide, a `tavily` result with its URL,
+or `osm` (`geocode`, `find_nearby_pois`). A place no source confirms is offered as an idea to
+check, not written down. Prices, times, opening hours and rules always come from a tool
+(`CLAUDE.md`: never fill a gap with a price or fact from memory).
 
 Then propose **2 or 3 route outlines**, each with: the regions in order, nights per stop, how
 the legs would roughly be covered, and why it fits the owner's answers (and what it gives up).

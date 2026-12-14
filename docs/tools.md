@@ -411,6 +411,12 @@ Notes from the last check:
 - **Reddit through `tavily`** (`include_domains: ["reddit.com"]`; the parameter is in the live
   schema): not run, it needs the key.
 - **The `new-trip` skill** has not been run end to end in a fresh session.
+- **The `plan-trip` skill** was run once on an invented trip (2026-12-14) through the route
+  proposal, the international flights and the scan of two legs, without `tavily` (its key was
+  missing in that session) and without `wanderlog` (it did not connect). Lodging and the full
+  day by day were not run. `fli` returned no flights for Montevideo to Johannesburg or Cape
+  Town to Montevideo in April 2027 while answering Montevideo to Madrid, so those routes had
+  no independent price.
 
 ## Gaps
 
@@ -421,6 +427,9 @@ seller's own site; never fill the gap from memory.
 |---|---|---|
 | Transfer from an airport to its city (shuttle bus, airport train, taxi fare) | 2026-12-12, Fiumicino to Roma Termini | No source in use lists airport transfers with times and prices. |
 | The price of a checked bag on a low-cost carrier | 2026-12-12 | No flight source prices a low-cost carrier's checked bag; their prices are the floor without it (see `CLAUDE.md`, "Prices"). |
+| A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed", while the same server answered Rome to Naples a minute later: Kombo had nothing for the South African places, and the error text hides that (follow-up for `scripts/kombo_trains.py`). `apify-trains` covers Italy and Spain only. `virail` failed (next row). |
+| A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. Ask again on another day before reading this as no coverage. |
+| Car hire in Cape Town or at Kruger Mpumalanga (MQP) on `cheapcarrent` | 2026-12-14 (plan-trip test run) | `cheapcarrent` `list_locations` for ZA lists only Durban, Gqeberha, Johannesburg and Mthatha. `skiplagged` `sk_cars_search` and `octotrip-cars` `search` answered for CPT; the gap is one source short, not unanswered. |
 
 ## Candidates
 

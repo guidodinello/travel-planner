@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project bootstrap with dev-standards baseline
+- `plan-trip` skill: from a vague idea to a plan in phases (discovery, route options, transport
+  leg by leg with a cheap scan before the full check, lodging, day by day); the template gains
+  Preferences, Route and Transport sections, which the family page does not show; `new-trip`
+  is now for a known destination and dates
 - `wanderlog-sync` skill and `scripts/wanderlog_sync.py`: a confirmed trip file is created in
   the owner's Wanderlog account (trip, places, hotels, a note for each transfer), after a
   preview, without sending anything twice; day items take an optional `place:` sub-line
