@@ -546,5 +546,28 @@
         "min_length": 1
       }
     ]
+  },
+  "mozio": {
+    "tool": "search_transfers",
+    "arguments": {
+      "start_address": "Lisbon Airport (LIS)",
+      "end_address": "Praça do Comércio, Lisbon",
+      "pickup_datetime": "{today+60|%Y-%m-%dT10:00:00}",
+      "num_passengers": 1,
+      "currency": "EUR"
+    },
+    "expect": [
+      {
+        "path": "AllTransfers",
+        "min_length": 1
+      },
+      {
+        "text_matches": "\"total_price\": \\{\"value\": \"\\d+\\.\\d{2}\""
+      }
+    ],
+    "show": [
+      "AllTransfers.0.total_price.total_price.display",
+      "AllTransfers.0.steps.0.details.time"
+    ]
   }
 }

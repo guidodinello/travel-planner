@@ -37,6 +37,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
 | `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
+| `mozio` | Transfers between an airport and the city: shuttle, taxi, private car | Vendor-hosted at `https://mcp.mozio.com/mcp`, server `mozio-search` 1.30.0 | [server page](https://mcp.mozio.com/), [terms of service](https://www.mozio.com/terms-of-service) | 2026-12-14 | verified | vendor-hosted | no | on | not compared: only source |
 | `virail` | Buses, and the cheapest connection of any kind | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5. [Trains](eval/trains.md): 2nd of 3, a train on 2 of 5 |
 | `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 3rd of 3, out: no travel times |
 | `google-maps` | Travel times by car, foot, bike and public transport, places, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite), [service terms, section 10](https://cloud.google.com/maps-platform/terms/maps-service-terms), [platform terms](https://cloud.google.com/maps-platform/terms), [demo key terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) | 2026-12-10 | verified | vendor-hosted | no | off | [Maps](eval/maps.md): 1st of 3; off by the owner's decision, see the notes |
@@ -111,6 +112,28 @@ Notes from the last check:
   Capri in 30 days, Split to Hvar in 45 days or Santorini to Rhodes in 150 days: it resolved the
   ports and returned an empty list. It is kept because it answered every question and is the
   only ferry source; expect gaps outside summer.
+- **`mozio` (2026-12-14):** run by Mozio. Evidence: the host serves Mozio's own page for the
+  server ([mcp.mozio.com](https://mcp.mozio.com/)), which gives this URL, "Authentication:
+  none", calls all three tools read-only and gives `ai@mozio.com` for support; the host is a
+  subdomain of `mozio.com` (Route 53 name servers, CloudFront, no CNAME to anyone else); its
+  TLS certificate is `CN=mozio.com`, `*.mozio.com`, issued by Amazon; `initialize` names it
+  `mozio-search` 1.30.0; every offer link is on `www.mozio.com`. No mozio.com marketing page
+  or `llms.txt` names it, and only a directory listed it before. 3 tools: `search_transfers`,
+  `search` (natural language) and `fetch` (by id); none books, pays or changes anything, so
+  nothing is denied. Their descriptions instruct the assistant ("ALWAYS use this tool"): data.
+  The answer's `AllTransfers[]` holds up to 5 of the cheapest, each with
+  `total_price.total_price.value` (a string) and `currency`, vehicle type and category, time
+  in minutes, cancellation, tolls and tip flags, and `booking_url`. The driving operator is
+  shown as "Mozio". Spike, one passenger, 2027-02-15 10:00, EUR: FCO to Roma Termini 7.46 EUR
+  shared bus 45 min, then sedans 67.48 to 79.58 EUR 55 min; LIS to Praça do Comércio sedans
+  19.10 to 31.94 EUR 25 min; JNB to Sandton 26.59 to 37.93 EUR (sedan, van, SUV) 35 min; 3 to
+  7 s each. No airport train or metro in any of them. Terms: no storage or caching clause and
+  no usage limit stated. Two generic clauses touch reuse: §10, "Except as expressly
+  authorized by Mozio, you agree not to sell, license, distribute, copy, modify, publicly
+  perform or display, transmit, publish ... the Materials", and §8.1, no redistributing
+  Materials; §8.9 bars commercial use without consent. Read here as boilerplate about the
+  site's content, so a price line in a trip file follows the normal rule; whether a price on
+  the trip page sent to family counts as "transmit" or "publish" is open for the owner.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every
   question because this project's source description pointed at the wrong field, not because
@@ -459,6 +482,7 @@ shape is re-measured here.
 | `virail` `search_transport` | yes | `trips[].bookingUrl` | A reseller, through an **affiliate** redirect: Omio through `omio.sjv.io` (its encoded payload says `"landTo":"SEARCH_JOURNEY_PAGE"`: Omio's search page for that journey), or Tictactrip through `api.tictactrip.eu/v2/redirect?...&partnerId=APIS-VIRAIL`. Not the operator. |
 | `ferryhopper` `search_ferry_trips` | no | none | The search returns option ids only. |
 | `ferryhopper` `get_booking_link` | yes | `deepLink` | Ferryhopper's booking results page with that sailing chosen (`ferryhopper.com/en/booking/results?...&IDSCode=...`), with `utm_source=llm_mcp` and `aff_uid=mcpint`. |
+| `mozio` `search_transfers` | yes | `AllTransfers[].booking_url` | Mozio's booking page for that offer (`www.mozio.com/v2/en-us/book?trip_id=...&session_id=...&ref=chatgpt-app`): Mozio's own site with its own `ref` tag, not a third party's affiliate redirect. It carries the search session's id and may stop working when that session ends. Measured 2026-12-14 (FCO, LIS, JNB, 2027-02-15); not opened. |
 | `apify-trains`, Italy Actor | yes, from its docs | `bookingUrl` | The operator's **home page** (`https://www.trenitalia.com/`, `https://www.italotreno.com/`), not the train. Not run: it spends credit; read from [its Store page](https://apify.com/polyglot-data/trenitalia-italo-train-prices). |
 | `apify-trains`, Spain Actor | yes, from its docs | `bookingUrl` per train, `cheapestBookingUrl` per day | For Ouigo, a **search page** on Ouigo's site for the route and date; for Renfe the page shows no example. Not run; read from [its Store page](https://apify.com/phantom-x64/spain-train-fares-scraper). |
 
@@ -469,7 +493,7 @@ seller's own site; never fill the gap from memory.
 
 | Question | Seen | What was tried |
 |---|---|---|
-| Transfer from an airport to its city (shuttle bus, airport train, taxi fare) | 2026-12-12, Fiumicino to Roma Termini | No source in use lists airport transfers with times and prices. On 2026-12-14 `virail` `search_transport` from "Fiumicino Airport" to "Roma Termini" (2027-01-11) answered "Search failed. Try again shortly." twice, so it said nothing about whether it lists the airport train. Researched sources are under "Candidates". |
+| An airport train or express into the city, with times and prices | 2026-12-12, Fiumicino to Roma Termini | Shuttles, taxis and private cars are answered by `mozio` since 2026-12-14 (see "In use"); its answers for Fiumicino and Lisbon held no airport train or metro. On 2026-12-14 `virail` `search_transport` from "Fiumicino Airport" to "Roma Termini" (2027-01-11) answered "Search failed. Try again shortly." twice, so it said nothing about whether it lists the airport train. Give the operator's site. |
 | The price of a checked bag on a low-cost carrier | 2026-12-12 | No flight source prices a low-cost carrier's checked bag; their prices are the floor without it (see `CLAUDE.md`, "Prices"). |
 | A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed"; the same server answered Rome to Naples normally minutes later. Why Kombo gave no list for these places is not known. `apify-trains` covers Italy and Spain only. `virail` failed (next row). On 2026-12-14 `kombo` `search_trips` for Johannesburg to Durban (2027-01-11) read the places as "Johannesbourg" and "Dubaï" and returned 0 trips: its place lookup took Durban for Dubai. That explains this route only, not the Cape Town error above. |
 | A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. On 2026-12-14, in a second session, Johannesburg to Durban got no answer at all ("never answered"). South African coverage is still not known. On 2026-12-14, in a third session, Johannesburg to Durban (2027-01-11) answered at the first try: 10 buses, all Intercape, for example `40.73 EUR, Intercape Mainliner Express 07:00 to 14:25 (Virail, searched 2026-12-14)`, up to 46.39 EUR; every booking link is an Omio affiliate link. So `virail` does list South African buses on that route, but only its 10 cheapest: other operators may be left out. Stellenbosch is still unresolved. |
@@ -483,11 +507,11 @@ before use, starting again from step 1. "Directory" means the fact comes from a 
 (MCPBundles, Glama, mcp.so), not from the vendor; "not stated" means not found on the pages
 read.
 
-Airport to city transfers, ranked:
+Airport to city transfers, ranked. Mozio, ranked 1st on 2026-12-14, went through `add-tool` the
+same day and is in use as `mozio`.
 
 | Rank | Name | Run by | Covers | Prices, times | Key and cost | Terms that matter | Last release | Docs |
 |---|---|---|---|---|---|---|---|---|
-| 1 | Mozio, remote MCP `https://mcp.mozio.com/mcp` | Mozio, but only a directory names the endpoint; mozio.com does not announce it, so ownership is unconfirmed | Airport and point-to-point transfers, "180+ countries, 3,500+ airports" ([mozio.com](https://www.mozio.com/)) | Directory: three tools, search transfers, natural-language search, details by id; no booking tool listed ([MCPBundles](https://www.mcpbundles.com/skills/mozio-mcp-2071e379ed)). Whether they return prices is not stated | Directory: no sign-in observed. Cost not stated | Not stated; Mozio's developer docs answered 403 | Not stated | [MCPBundles listing](https://www.mcpbundles.com/skills/mozio-mcp-2071e379ed) |
 | 2 | Kiwitaxi webmaster API | Kiwitaxi (vendor) | "110+ countries, 800+ airports" ([partner page](https://kiwitaxi.com/en/partner/webmaster)) | CSV feeds of routes and fixed prices per car class in EUR, USD, RUB, with an approximate journey time in minutes; no live search ([API page](https://kiwitaxi.com/en/partner/webmaster/instructions/api)) | A `security_token` that the page says is "the same for everyone" for now; affiliate sign-up, no contract | Affiliate: every link must carry the partner id; 50% of Kiwitaxi's commission. Storage and rate limits not stated. No MCP server: it would need a thin server in this repo, like `kombo` | Not stated | [API page](https://kiwitaxi.com/en/partner/webmaster/instructions/api) |
 | 3 | Apify Actor `jdtpnjtp/booking-airport-taxis-scraper` | A third party ("Data Forge (community)"), scraping Booking.com's taxi pages | Any pick-up and drop-off Booking.com taxis covers (IATA code or text) | One row per rate: supplier, price, currency, car, passengers, bags, duration, distance, cancellation, Booking.com link ([Actor page](https://apify.com/jdtpnjtp/booking-airport-taxis-scraper)) | The owner's Apify token, as for `apify-trains`; "from $4.66 / 1,000" quotes | It scrapes Booking.com and tells users to review Booking.com's terms. 6 users in all, 0 monthly. Whether Booking.com's taxi pages sit behind a bot challenge is not known: if they do, it fails the rule this project applied to Perceptlayer | Not stated ([changelog](https://apify.com/jdtpnjtp/booking-airport-taxis-scraper/changelog.md) not read) | [Actor page](https://apify.com/jdtpnjtp/booking-airport-taxis-scraper) |
 | 4 | Alps2Alps public API | Alps2Alps (vendor) | Airport or station to Alpine ski resorts only ([API page](https://www.alps2alps.com/developers/public-api/)) | Prices per vehicle and pick-up times; "Nothing is persisted" | No key; per-IP rate limit, numbers not published | Asks AI callers to send `source` and `ai_session_id` on every call. No MCP server | Not stated | [API page](https://www.alps2alps.com/developers/public-api/) |
@@ -509,8 +533,9 @@ non-commercial policy ([sources](https://transitous.org/sources/), [API terms](h
 GetTransfer's API page on Travelpayouts answered 403; Welcome Pickups and Suntransfers
 publish no API that was found.
 
-Buses and trains inside South Africa: no new source found. Distribusion, Mozio and 12Go state no
-South African coverage on the pages read; 12Go's endpoint (`https://mcp.12go.asia/mcp`) is named
+Buses and trains inside South Africa: no new source found. Distribusion and 12Go state no
+South African coverage on the pages read (Mozio's airport transfers do cover Johannesburg: see
+`mozio`); 12Go's endpoint (`https://mcp.12go.asia/mcp`) is named
 only by a [directory](https://www.mcpbundles.com/skills/12go-mcp-e678c1e1c0) and its routes are
 mostly in Asia. Busbud's partner page answered 404, Intercape's site 403 and Shosholoza Meyl's
 timed out. Gautrain's site has a fare calculator and no developer API or open data feed

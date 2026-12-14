@@ -179,6 +179,10 @@
       "headers": {
         "Authorization": "Bearer ${APIFY_API_TOKEN}"
       }
+    },
+    "mozio": {
+      "type": "http",
+      "url": "https://mcp.mozio.com/mcp"
     }
   }
 }
