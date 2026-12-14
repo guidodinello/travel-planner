@@ -1,12 +1,15 @@
 ---
 name: new-trip
-description: "Trigger: start a trip, new trip, plan a trip to X, I want to go to X. Creates the trip file under trips/ from the template, asks for the missing basics, and runs the first flight search on both flight sources."
+description: "Trigger: start the trip file, new trip file, the destination and the dates are already known, or called by the plan-trip skill. Not for a vague idea (that is plan-trip). Creates the trip file under trips/ from the template, asks for the missing basics, and runs the first flight search on both flight sources."
 ---
 
 # New trip
 
 Start a trip file and fill it with the first real data. The rules in `CLAUDE.md` apply
 throughout (prices, never claim a booking, no document numbers).
+
+A vague idea, with no dates or no route yet, goes to the `plan-trip` skill, which calls this one
+once the destination and the dates are set.
 
 ## Steps
 

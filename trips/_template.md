@@ -16,9 +16,46 @@ Free text is written in Spanish: the page for the family copies it as it is.
 - **Constraints:** <baggage, direct flights only, mobility, diet, work days>
 - **Wanderlog destination:** <one city in English, country; only for the wanderlog-sync skill>
 
+## Preferences
+
+What the owner said in the plan-trip skill's discovery. Not shown on the family's page.
+
+- **Pace:** <many places or few, early starts or slow mornings>
+- **Interests:** <what the travellers want to do>
+- **Must see:** <places or things not to miss>
+- **Avoid:** <places or things to leave out>
+- **Driving:** <yes or no, how many hours a day at most>
+- **Lodging style:** <hotels, homes or mixed; private room or the cheapest>
+
+## Route
+
+Every outline proposed, the rejected ones with the reason. Not shown on the family's page.
+
+| Route | Nights per stop | Why | Verdict |
+|---|---|---|---|
+| | | | |
+
+**Decision:** <chosen route and why, or "open">
+
+## Transport
+
+One subsection per leg between stops of the route, with every option the scan and the check
+found; every row carries its source and search date. Not shown on the family's page: the
+chosen leg goes to "Day by day" as an item of its kind (`car`, `train`, `bus`, `flight`,
+`ferry`). The flights to and from home go under "Flights".
+
+### Leg 1, <desde> a <hasta>
+
+| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
+
+**Decision:** <chosen mode and option and why, or "open">
+
 ## Flights
 
-Every row carries its source and search date. Prices are search results, not quotes.
+The flights to and from home. Every row carries its source and search date. Prices are search
+results, not quotes.
 
 | Route and date | Airline, stops, duration | Price | Source | Searched | Link | Verdict |
 |---|---|---|---|---|---|---|
