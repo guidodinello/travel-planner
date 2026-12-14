@@ -132,8 +132,11 @@ Notes from the last check:
   authorized by Mozio, you agree not to sell, license, distribute, copy, modify, publicly
   perform or display, transmit, publish ... the Materials", and §8.1, no redistributing
   Materials; §8.9 bars commercial use without consent. Read here as boilerplate about the
-  site's content, so a price line in a trip file follows the normal rule; whether a price on
-  the trip page sent to family counts as "transmit" or "publish" is open for the owner.
+  site's content, so a price line in a trip file follows the normal rule; the owner's
+  decision (2026-12-14): a Mozio price is kept like any other price line, in the trip file
+  and on the family trip page, because that page is private and non-commercial (§8.9 does
+  not apply) and the terms have no storage clause; if the trip page is ever published
+  openly, read §10 again.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every
   question because this project's source description pointed at the wrong field, not because
