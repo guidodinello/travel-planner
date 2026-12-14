@@ -94,11 +94,55 @@ def test_no_trips_is_an_empty_list_and_not_an_error() -> None:
         {"_meta": {"kombo/payload": {"offers": "none"}}},
     ],
 )
-def test_an_answer_without_the_trip_list_is_an_error_not_no_trains(
+def test_an_answer_that_does_not_parse_is_an_error_not_no_trains(
     result: dict[str, object],
 ) -> None:
-    with pytest.raises(McpFailure, match="no trip list"):
+    with pytest.raises(McpFailure, match="no trip list; its format may have changed"):
         trips_of(result)
+
+
+def test_trips_announced_but_not_in_the_answer_are_a_format_change() -> None:
+    reply = {
+        "content": [
+            {"type": "text", "text": "Found 25 trip(s) Rome → Naples. Do not repeat them."}
+        ],
+        "structuredContent": {"count": 25},
+    }
+
+    with pytest.raises(McpFailure, match="its format may have changed"):
+        trips_of(reply)
+
+
+def test_a_place_kombo_does_not_know_is_an_error_that_quotes_kombo() -> None:
+    reply = {
+        "content": [{"type": "text", "text": 'Could not find a city matching "Stellenbosch".'}]
+    }
+
+    with pytest.raises(McpFailure) as failure:
+        trips_of(reply)
+
+    assert 'Could not find a city matching "Stellenbosch".' in str(failure.value)
+    assert "format may have changed" not in str(failure.value)
+
+
+def test_no_trips_shows_the_places_kombo_read_and_what_it_said() -> None:
+    said = (
+        "No matching trips for Johannesbourg → Dubaï on 2027-02-15. See Kombo: https://kombo.co/r"
+    )
+    reply = answer([])
+    reply["content"] = [{"type": "text", "text": said}]
+    reply["_meta"]["kombo/payload"].update(departure="Johannesbourg", arrival="Dubaï")  # type: ignore[index]
+
+    found = trips_of(reply)
+
+    assert (found["origin"], found["destination"]) == ("Johannesbourg", "Dubaï")
+    assert found["kombo_said"] == said
+
+
+def test_kombo_s_words_are_left_out_when_there_are_trips() -> None:
+    found = trips_of(answer([offer("2027-01-09T08:05:00.000Z", 19.9)]))
+
+    assert "kombo_said" not in found
 
 
 def test_local_times_lose_the_wrong_utc_mark_and_are_not_shifted() -> None:

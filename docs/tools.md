@@ -31,7 +31,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 |---|---|---|---|---|---|---|---|---|---|
 | `skiplagged` | Flights, hotels and car hire | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3. [Cars](eval/cars.md): 3rd of 4, routed as the second car source, see the notes |
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
-| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-09 | verified | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
+| `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-14 | verified, `get_booking_options` fails | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view, read and written (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest, published 2026-06-07) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-10 | verified | pass, signed-out path only | no | on | not compared: the only source |
 | `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
@@ -185,6 +185,12 @@ Notes from the last check:
   one day: `kombo` returned 2 trains, both Italo, where `apify-trains` listed 94 for the
   whole day, most of them Trenitalia. So `kombo` can leave Trenitalia out on an Italian
   route. Seen once; not measured.
+- **`kombo` and airport trains, 2026-12-14:** "Fiumicino Aeroporto" to "Roma Termini" and
+  "Fiumicino" to "Rome" (2027-02-15) were both read as "Aéroport de Rome Fiumicino" to Rome and
+  returned 25 trains (the cap) from Aeroporto di Fiumicino: the Leonardo Express to Roma
+  Termini, for example `16 EUR, Leonardo Express departing 05:38, 32 min (Kombo, searched 2026-12-14)`
+  (17 EUR in the second search minutes later), and regional trains to Roma Ostiense and
+  Tiburtina from 9 EUR. Malpensa was not found by name (see "Gaps").
 - **`italian-trains`:** 8 tools, no key; the train ones are `search_train_locations`,
   `search_train_journeys`, `get_train_status`, `get_station_board`. It asks `lefrecce.it` for
   Trenitalia. For Italo it logs in anonymously, creates a booking on Italo's server to read
@@ -384,6 +390,14 @@ Notes from the last check:
 - **`fli`:** the docs install plain `flights`; the MCP entry point needs the `mcp` extra, which
   is what is pinned. The repo README says `get_booking_options` is unavailable and that bag,
   emissions and basic-economy filters are not supported.
+  Re-checked 2026-12-14: 0.11.1 (2026-11-25) is still the latest on PyPI. `get_booking_options`
+  (MAD to LIS, 2027-02-15) answered `rejected_error`, not retryable: Google Flights requires a
+  browser-signed `x-goog-batchexecute-bgr` header this client cannot produce
+  ([fli#223](https://github.com/punitarani/fli/issues/223)). The issue was closed on
+  2026-09-20 by [fli#230](https://github.com/punitarani/fli/pull/230), which brought back
+  search through the public Google Flights page and not the booking lookup. It is not routed;
+  `search_flights`' `booking_url` opens Google Flights' list of sellers instead. Not patched
+  here; re-check when a release after 0.11.1 appears.
 - **`tavily`:** unverified with a key. One keyless search worked; keyless mode allows about one
   request a minute. Tool names use underscores in the live list (`tavily_search`); the repo
   README still writes them with hyphens. Tavily also hosts a remote server with OAuth sign-in
@@ -499,9 +513,9 @@ seller's own site; never fill the gap from memory.
 
 | Question | Seen | What was tried |
 |---|---|---|
-| An airport train or express into the city, with times and prices | 2026-12-12, Fiumicino to Roma Termini | Shuttles, taxis and private cars are answered by `mozio` since 2026-12-14 (see "In use"); its answers for Fiumicino and Lisbon held no airport train or metro. On 2026-12-14 `virail` `search_transport` from "Fiumicino Airport" to "Roma Termini" (2027-01-11) answered "Search failed. Try again shortly." twice, so it said nothing about whether it lists the airport train. Give the operator's site. |
+| An airport train that `kombo` does not find, with times and prices | 2026-12-14, Malpensa to Milano Centrale | `mozio` (shuttles, taxis, private cars, since 2026-12-14) listed no airport train or metro for Fiumicino or Lisbon. `kombo` does list Fiumicino's trains (see "In use"), but on 2026-12-14 (date 2027-02-15) it read "Malpensa" to "Milan" as Maluenda to Milan and "Milan Malpensa Airport" to "Milano Centrale" as Milan to Milan, both 0 trips: no name tried reached Malpensa. Not tried: other airport rail links. `virail` from "Fiumicino Airport" (2026-12-14) answered "Search failed. Try again shortly." twice. Give the operator's site. |
 | The price of a checked bag on a low-cost carrier | 2026-12-12 | No flight source prices a low-cost carrier's checked bag; their prices are the floor without it (see `CLAUDE.md`, "Prices"). |
-| A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed"; the same server answered Rome to Naples normally minutes later. Why Kombo gave no list for these places is not known. `apify-trains` covers Italy and Spain only. `virail` failed (next row). On 2026-12-14 `kombo` `search_trips` for Johannesburg to Durban (2027-01-11) read the places as "Johannesbourg" and "Dubaï" and returned 0 trips: its place lookup took Durban for Dubai. That explains this route only, not the Cape Town error above. |
+| A train between two South African cities, with times and prices | 2026-12-14, Cape Town to Stellenbosch (plan-trip test run) | `kombo` `search_trips` answered with an error, "Kombo's answer has no trip list; its format may have changed"; the same server answered Rome to Naples normally minutes later. On 2026-12-14 the raw answer showed why: Kombo said `Could not find a city matching "Stellenbosch".`, which the wrapper hid until it was changed to quote Kombo's words. `apify-trains` covers Italy and Spain only. `virail` failed (next row). On 2026-12-14 `kombo` `search_trips` for Johannesburg to Durban (2027-01-11) read the places as "Johannesbourg" and "Dubaï" and returned 0 trips: its place lookup took Durban for Dubai. Kombo knows neither route. |
 | A bus between two South African cities, with times and prices | 2026-12-14, Johannesburg to Mbombela and Cape Town to Stellenbosch (plan-trip test run) | `virail` `search_transport` answered "Search failed. Try again shortly." for both, again after the 15-second wait. Its control search, Rome to Naples, got no answer at all, so the server was failing that day and its South African coverage is not known yet. `virail` `resolve_place` gave "Rodnik Terenkuduk" (country ZA) for "Stellenbosch": a wrong place. On 2026-12-14, in a second session, Johannesburg to Durban got no answer at all ("never answered"). South African coverage is still not known. On 2026-12-14, in a third session, Johannesburg to Durban (2027-01-11) answered at the first try: 10 buses, all Intercape, for example `40.73 EUR, Intercape Mainliner Express 07:00 to 14:25 (Virail, searched 2026-12-14)`, up to 46.39 EUR; every booking link is an Omio affiliate link. So `virail` does list South African buses on that route, but only its 10 cheapest: other operators may be left out. Stellenbosch is still unresolved. |
 
 ## Candidates

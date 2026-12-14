@@ -12,7 +12,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Question | Tool | Notes |
 |---|---|---|
 | A trip idea with no dates, route or places yet ("quiero ir a X") | the `plan-trip` skill | It asks, proposes routes, then goes leg by leg through this table. With the destination and dates known, `new-trip`. |
-| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. See "Prices" (and its mode-choice rule) and "Skiplagged". |
+| Flights on a date | `skiplagged` `sk_flights_search`, `kiwi` `search-flight` **and** `fli` `search_flights` | Always all three. `fli` (Google Flights) is the independent one. Never `fli` `get_booking_options`: it fails (registry). See "Prices" (and its mode-choice rule) and "Skiplagged". |
 | Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on all three flight sources. |
 | Where can I fly from X on a budget | `skiplagged` `sk_destinations_anywhere` | |
 | Airport codes | `skiplagged` `sk_resolve_iata` | All three flight sources take IATA codes (LIS, MAD). |
@@ -28,6 +28,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Buses on a date, or the cheapest way of any kind | `virail` `search_transport` | It mixes trains, buses, flights and carpools: read the connection. |
 | Car hire for set dates | `cheapcarrent` `search_cars`, `skiplagged` `sk_cars_search` **and** `octotrip-cars` `search` | Three inventories, two currencies. Returned in another city: not `cheapcarrent`. See "Car hire". |
 | From an airport to the city, or the reverse: shuttle, taxi or private car, with price and time | `mozio` `search_transfers` | The 5 cheapest only. No airport train in its answers so far. See "Airport transfers". |
+| An airport train into the city (Leonardo Express), with times and prices | `kombo` `search_trips` first | Check the place it read: it found Fiumicino, not Malpensa. See "Airport transfers". |
 | Weather forecast, or past weather, for a place | `open-meteo` `weather_forecast`, `weather_archive` (`geocoding` for the coordinates) | See "Weather, money and visas". |
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
@@ -38,8 +39,8 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | The final price of a chosen flight, with bags and seats | `firefox`, if this session has it, on the airline's own site | After the three sources picked the flight. See "Prices" and "Firefox". |
 | A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback. See "Firefox". |
 
-No source answers an airport train or express into the city, or a low-cost carrier's checked
-bag: the registry's "Gaps" says so. Give the operator's site instead.
+No source answers a low-cost carrier's checked bag, or an airport train that `kombo` does not
+find: the registry's "Gaps" says so. Give the operator's site instead.
 
 `kiwi` dates are `dd/mm/yyyy`. `skiplagged` and `fli` dates are `yyyy-mm-dd`.
 
@@ -178,8 +179,13 @@ these servers change, and several are unofficial.
 - Send it the two places, the pickup date and time, the number of passengers and the
   currency. Nothing else about the traveller.
 - It returns the 5 cheapest offers and nothing else. Its answers on FCO and LIS
-  (2026-12-14) held no airport train or metro: for those, give the operator's site and say
-  that this source does not list them.
+  (2026-12-14) held no airport train or metro: this source does not list them.
+- For an airport train, try `kombo` `search_trips` first, with the airport as `origin`
+  ("Fiumicino Aeroporto" and "Fiumicino" both worked, 2026-12-14: Leonardo Express to Roma
+  Termini and regional trains, at the 25-train cap). Check the place it read: "Malpensa" came
+  back as Maluenda in Spain and "Milan Malpensa Airport" as Milan, so it did not find
+  Malpensa. If `kombo` does not find the airport, give the operator's site and say that no
+  source here lists that train.
 - A transfer price line says what the price covers:
   `19.10 EUR, private sedan for 1 passenger, about 25 min (Mozio, searched 2026-12-14,
   [offer](...))`, the link as in "Prices". The price is the total for the booking, tolls
@@ -296,6 +302,14 @@ hold in any session that has it. The terms they come from are linked in the regi
   around the time the owner cares about. A few windows for one date; never a sweep over many
   dates.
 - Times are local to the station. Take cities by name ("Rome", "Naples").
+- Its answer's `origin` and `destination` are the places Kombo read the names as, in its own
+  spelling. Check they are the places asked: it once read Durban as Dubaï and Malpensa as
+  Maluenda in Spain (2026-12-14). A wrong place is a failed search, not "no trains": say so
+  and try the city's or station's fuller name once. With no trips, `kombo_said` is Kombo's
+  own sentence.
+- An error "Kombo gave no trip list and said: ..." quotes Kombo: "Could not find a city
+  matching ..." means Kombo does not know that place, so it covers no train there. Only "its
+  format may have changed" means the source itself may be broken.
 - On an Italian route `kombo` can leave Trenitalia out: once (Rome to Naples, 2026-12-12) it
   returned 2 trains, both Italo, for a time window where `apify-trains` listed 94 for the
   day, most Trenitalia. When its list has no Trenitalia train, say so and, if the owner
