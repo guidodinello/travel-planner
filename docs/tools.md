@@ -288,6 +288,9 @@ Notes from the last check:
   out; the server does not retry, so the tool reports "fetch failed". A repeat works. In the
   comparison of the same day 3 of its 12 route calls failed that way; each question was still
   answered in at least one run of three.
+- **`osm` and city names, seen 2026-12-15:** `route` read the names of three cities as
+  the provinces of the same name and routed to the middle of each province, with no warning.
+  Coordinates from `geocode` of a landmark in each city fixed it.
 - **Maps comparison, 2026-12-10:** six questions, three runs. `google-maps` answered all six
   inside the ranges fixed beforehand, 18 calls of 18, the public transport one included (Roma
   Termini to the Colosseum). `osm` answered the five it has a tool for, with the same readings
@@ -486,21 +489,22 @@ Notes from the last check:
 Where each price source puts the link to an offer, and what the link opens. The rule for
 showing it is in `CLAUDE.md`, "Prices". Measured 2026-12-14 with one generic query per tool
 (Madrid to Lisbon, Lisbon, Madrid to Barcelona and Barcelona to Palma, one adult, 2027-02-15),
-by reading the field and the link's address; no link was opened. A source whose link changes
-shape is re-measured here.
+by reading the field and the link's address; no link was opened then. A link's address does not
+say what it opens: the car links opened on 2026-12-15 are in the note under the table. A source
+whose link changes shape is re-measured here.
 
 | Source and tool | Link | Field | What it opens |
 |---|---|---|---|
 | `skiplagged` `sk_flights_search` | yes | `flights[].deepLink`; `searchUrl` for the whole search | Skiplagged's page for that itinerary (`skiplagged.com/flights/view/start?trip=...`), with Skiplagged's `utm_` tags. |
 | `skiplagged` `sk_hotels_search` | yes | `results[].deepLink`; `searchUrl` | Skiplagged's page for that hotel and those dates, not a room. |
 | `skiplagged` `sk_hotel_details` | yes | `bookingLink` (the hotel), `rooms[].bookingLink` (one room) | A room's link is a Skiplagged redirect (`skiplagged.com/api/hotel_redirect.php?rate=...`) to the seller of that rate; where it lands was not opened. |
-| `skiplagged` `sk_cars_search` | yes | `results[].bookingLink`; `searchUrl` | A Skiplagged booking start for that offer (`skiplagged.com/car/book/start?source=priceline&...`): Priceline's inventory. |
+| `skiplagged` `sk_cars_search` | yes | `results[].bookingLink`; `searchUrl` | A Skiplagged booking start for that offer (`skiplagged.com/car/book/start?source=priceline&...`): Priceline's inventory. **Opened 2026-12-15: it landed on Skiplagged's car home page**, see below. |
 | `kiwi` `search-flight` | yes | `itineraries[].bookingUrl` | A Kiwi short link (`kiwi.com/u/...`); the tool's description calls it "the link to book the flight". Where the redirect lands was not opened. |
 | `fli` `search_flights` | yes | `flights[].booking_url`; a top-level `booking_url` for the whole search | Google Flights' booking page for that itinerary (`google.com/travel/flights/booking?tfs=...`), which lists the sellers; the top-level one is a Google Flights search. |
 | `fli` `get_booking_options` | failed | `options[].booking_url` (from its schema) | Answered `rejected_error`: Google Flights now requires a browser-signed header this client cannot produce ([fli#223](https://github.com/punitarani/fli/issues/223)). Use `search_flights`' `booking_url`. |
 | `airbnb` `airbnb_search` | yes | `searchResults[].url`; `searchUrl` | The listing page (`airbnb.com/rooms/<id>`) **without the dates or guests**: the price for the stay shows once the dates are entered there. `searchUrl` carries the dates. Called through `scripts/mcpclient.py`: the server did not connect in that Claude Code session. |
 | `cheapcarrent` `search_cars` | yes | `data[].url`; `meta.location.page` for the city | CheapCarRent's results page for the place and dates, with that car opened (`cheapcarent.com/collection?...&open=Fiat+500`): not a page of its own for the offer. |
-| `octotrip-cars` `search` | yes | `results[].booking_url`, with `link_type: "affiliate"` | An OctoTrip redirect (`mcp.octotrip.app/rental-cars/r/...`) to the DiscoverCars offer: an **affiliate link**, by its own `affiliate_disclosure`. |
+| `octotrip-cars` `search` | yes | `results[].booking_url`, with `link_type: "affiliate"` | An OctoTrip redirect (`mcp.octotrip.app/rental-cars/r/...`) to DiscoverCars' results with that car on top, not to a page of its own (opened 2026-12-15, see below): an **affiliate link**, by its own `affiliate_disclosure`. |
 | `kombo` `search_trips` | yes | `trips[].book_url`; `results_url` for the search | Kombo's recap page for that train (`kombo.co/.../recap?partner=3174`), with Kombo's partner tag. |
 | `virail` `search_transport` | yes | `trips[].bookingUrl` | A reseller, through an **affiliate** redirect: Omio through `omio.sjv.io` (its encoded payload says `"landTo":"SEARCH_JOURNEY_PAGE"`: Omio's search page for that journey), or Tictactrip through `api.tictactrip.eu/v2/redirect?...&partnerId=APIS-VIRAIL`. Not the operator. |
 | `ferryhopper` `search_ferry_trips` | no | none | The search returns option ids only. |
@@ -508,6 +512,25 @@ shape is re-measured here.
 | `mozio` `search_transfers` | yes | `AllTransfers[].booking_url` | Mozio's booking page for that offer (`www.mozio.com/v2/en-us/book?trip_id=...&session_id=...&ref=chatgpt-app`): Mozio's own site with its own `ref` tag, not a third party's affiliate redirect. It carries the search session's id and may stop working when that session ends. Measured 2026-12-14 (FCO, LIS, JNB, 2027-02-15); not opened. |
 | `apify-trains`, Italy Actor | yes, from its docs | `bookingUrl` | The operator's **home page** (`https://www.trenitalia.com/`, `https://www.italotreno.com/`), not the train. Not run: it spends credit; read from [its Store page](https://apify.com/polyglot-data/trenitalia-italo-train-prices). |
 | `apify-trains`, Spain Actor | yes, from its docs | `bookingUrl` per train, `cheapestBookingUrl` per day | For Ouigo, a **search page** on Ouigo's site for the route and date; for Renfe the page shows no example. Not run; read from [its Store page](https://apify.com/phantom-x64/spain-train-fares-scraper). |
+
+Car links opened in a browser, 2026-12-15 (a one-way hire between two airports):
+
+- **`skiplagged` `sk_cars_search`:** the one `bookingLink` opened, the same day as its search,
+  landed on Skiplagged's car home page with a default place and dates, and no offer. The
+  `searchUrl` kept the place and dates but ended in "Unable to load cars". It also showed
+  "Same drop-off" for a one-way hire and "Driver's license issued by: US". So an offer from
+  this source may be impossible to check: say so, and do not recommend it on its price alone.
+- **`octotrip-cars` `search`:** `booking_url` opens DiscoverCars' whole list with the chosen car
+  pinned on top as "Your selected car" and no filter set. Good for that one car; useless as a
+  link to any other car in the list.
+- **DiscoverCars' own offer link:** the "View deal" link of each result
+  (`discovercars.com/offer/upsell/...?sq=...`) opens that car's page, with the deposit, the
+  card it needs, the excess, the one-way fee and the cancellation terms. Two of three opened
+  links showed their offer; the text of the third was read before the page had loaded, so it is
+  not known. Copy the link from the page, whole.
+- **DiscoverCars' "7+ seats" category** also holds vans listed with 5 seats, and they are its
+  cheapest. For a real 7-seat car use the "Number of seats" filter. A grouped result ("View N
+  offers") shows one seat count for cars that may differ.
 
 ## Gaps
 
