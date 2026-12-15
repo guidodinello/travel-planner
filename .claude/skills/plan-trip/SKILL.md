@@ -23,7 +23,8 @@ Find out, from what the owner already said first, then one question at a time (n
 - budget, total or per person, and whether it is a hard limit;
 - pace: many places or few, early starts or slow mornings;
 - interests, must-see places, things to avoid;
-- willingness to drive (and on which side of the road), long drives or not;
+- willingness to drive (and on which side of the road), long drives or not; if a hire is
+  likely, what "Car hire" asks to know before a search;
 - lodging style: hotels, homes, mixed; private room or whatever is cheapest.
 
 Skip a question the owner already answered. An answer the owner does not know is `open`, and
@@ -94,7 +95,8 @@ A leg is the move from one stop of the chosen route to the next. For each leg:
 4. **Full check on the picked mode only**, as `CLAUDE.md` requires it: the three flight
    sources for a flight ("Prices", "Skiplagged"), the car sources for a hire ("Car hire"),
    `kombo` for a train ("Trains"), `virail` and the operator's site for a bus. One hire
-   that covers several legs is searched once.
+   that covers several legs is searched once. Open the link of the offer you recommend
+   ("Prices").
 5. **Write the leg** under "Transport", `### Leg N, <desde> a <hasta>`: every option the
    scan and the check found, each with its price line and its offer link ("Prices"), the
    rejected ones with the reason, and `**Decision:**`. The chosen leg also becomes a "Day by day" item of its kind (`[car]`,
