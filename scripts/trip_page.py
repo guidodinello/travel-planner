@@ -56,6 +56,10 @@ COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT = (
     "Verdict",
 )
 SPECIAL_COLUMNS = {COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT}
+# Columns read only by scripts/trip_site.py: the title and the conditions an option gets on the
+# trip site. This page never reads them: `parse` removes them before anything else sees a row.
+COL_PAGE, COL_PAGE_NOTE = "Page", "Page note"
+SITE_COLUMNS = frozenset({COL_PAGE, COL_PAGE_NOTE})
 
 
 class Kind(StrEnum):
@@ -248,12 +252,18 @@ class Report:
 
     omitted: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Kept text the owner should look at before sharing (a traveller's name). Only
+    # scripts/trip_site.py writes here, so the page's report is unchanged.
+    warnings: list[str] = field(default_factory=list)
 
     def omit(self, line: int, what: str, reason: str) -> None:
         self.omitted.append(f"line {line}: {what}: {reason}")
 
     def note(self, line: int, message: str) -> None:
         self.notes.append(f"line {line}: {message}" if line else message)
+
+    def warn(self, line: int, message: str) -> None:
+        self.warnings.append(f"line {line}: {message}")
 
     def text(self) -> str:
         out = []
@@ -265,6 +275,9 @@ class Report:
         if self.notes:
             out.append(f"Notes ({len(self.notes)}):")
             out += [f"  {entry}" for entry in self.notes]
+        if self.warnings:
+            out.append(f"Check before sharing ({len(self.warnings)}):")
+            out += [f"  {entry}" for entry in self.warnings]
         return "\n".join(out)
 
 
@@ -274,6 +287,7 @@ class Report:
 
 PLACEHOLDER = re.compile(r"<[A-Za-z][^<>]*>")
 HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
+HEADING3 = re.compile(r"^###\s+(.*?)\s*$")
 DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
 BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
 ITEM = re.compile(r"^- (.*)$")
@@ -339,6 +353,29 @@ def parse_table(body: list[Line]) -> list[Option]:
             if any(values.values()):
                 options.append(Option(row.number, values))
     return options
+
+
+def parse_subsections(body: list[Line]) -> list[tuple[Line, list[Line]]]:
+    """The `###` subsections of a section's body: each heading (its text and line) and the
+    lines under it. Lines before the first heading are not returned."""
+    found: list[tuple[Line, list[Line]]] = []
+    for line in body:
+        heading = HEADING3.match(line.text)
+        if heading:
+            found.append((Line(heading.group(1), line.number), []))
+        elif found:
+            found[-1][1].append(line)
+    return found
+
+
+def without_site_columns(options: list[Option]) -> list[Option]:
+    """The options with the trip site's columns removed, and the rows left empty dropped."""
+    kept = []
+    for option in options:
+        cells = {name: value for name, value in option.cells.items() if name not in SITE_COLUMNS}
+        if any(cells.values()):
+            kept.append(Option(option.line, cells))
+    return kept
 
 
 def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
@@ -461,7 +498,7 @@ def parse(text: str, report: Report) -> Trip:
             if match:
                 decision = clean(match.group(1))
         if name in parts and decision.strip(" .").lower() in OPEN_DECISIONS:
-            comparisons.append(Comparison(label, tuple(parse_table(body))))
+            comparisons.append(Comparison(label, tuple(without_site_columns(parse_table(body)))))
 
     questions = []
     for line in parts.get(SECTION_QUESTIONS, []):
@@ -642,6 +679,12 @@ def text_reason(text: str) -> str | None:
     return next((rule.reason for rule in TEXT_RULES if rule.hit(rest)), None)
 
 
+def link_label(text: str) -> str | None:
+    """The text of a link field written as a markdown link, or None for a bare address."""
+    markdown = MD_LINK.search(text)
+    return markdown.group(1).strip() if markdown else None
+
+
 def first_url(text: str) -> str:
     """The address in a link field: a bare URL or a markdown link. Else the text itself."""
     markdown = MD_LINK.search(text)
@@ -658,32 +701,39 @@ class Screened:
     trip: Trip
 
 
+def screen_text(value: Line, what: str, report: Report) -> Line | None:
+    """The text if it passes the rules; else None, and the report says `what` was dropped."""
+    reason = text_reason(value.text)
+    if reason:
+        report.omit(value.number, what, reason)
+        return None
+    return value
+
+
+def screen_link(value: Line, what: str, report: Report) -> Line | None:
+    """The address of a link field if it passes the link rules; else None, reported."""
+    url = first_url(value.text)
+    reason = link_reason(url)
+    if reason:
+        report.omit(value.number, what, reason)
+        return None
+    return Line(url, value.number)
+
+
 def screen(trip: Trip, report: Report) -> Screened:
     def header(value: Line, name: str) -> Line:
-        reason = text_reason(value.text)
-        if reason:
-            report.omit(value.number, f"header field '{name}' dropped", reason)
-            return Line("", value.number)
-        return value
+        kept = screen_text(value, f"header field '{name}' dropped", report)
+        return kept or Line("", value.number)
 
     def sub_text(value: Line | None, name: str) -> Line | None:
         if value is None:
             return None
-        reason = text_reason(value.text)
-        if reason:
-            report.omit(value.number, f"'{name}' sub-line dropped, its item stays", reason)
-            return None
-        return value
+        return screen_text(value, f"'{name}' sub-line dropped, its item stays", report)
 
     def sub_link(value: Line | None) -> Line | None:
         if value is None:
             return None
-        url = first_url(value.text)
-        reason = link_reason(url)
-        if reason:
-            report.omit(value.number, "'link' sub-line dropped, its item stays", reason)
-            return None
-        return Line(url, value.number)
+        return screen_link(value, "'link' sub-line dropped, its item stays", report)
 
     def item(original: Item) -> Item | None:
         reason = text_reason(original.title)
@@ -737,13 +787,11 @@ def screen(trip: Trip, report: Report) -> Screened:
         for c in trip.comparisons
     )
 
-    questions = []
-    for question in trip.questions:
-        reason = text_reason(question.text)
-        if reason:
-            report.omit(question.number, "open question dropped", reason)
-        else:
-            questions.append(question)
+    questions = [
+        kept
+        for question in trip.questions
+        if (kept := screen_text(question, "open question dropped", report))
+    ]
 
     return Screened(
         Trip(

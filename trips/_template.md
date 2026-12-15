@@ -46,9 +46,9 @@ chosen leg goes to "Day by day" as an item of its kind (`car`, `train`, `bus`, `
 
 ### Leg 1, <desde> a <hasta>
 
-| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
 
 **Decision:** <chosen mode and option and why, or "open">
 
@@ -57,17 +57,17 @@ chosen leg goes to "Day by day" as an item of its kind (`car`, `train`, `bus`, `
 The flights to and from home. Every row carries its source and search date. Prices are search
 results, not quotes.
 
-| Route and date | Airline, stops, duration | Price | Source | Searched | Link | Verdict |
-|---|---|---|---|---|---|---|
-| | | | | | | |
+| Route and date | Airline, stops, duration | Price | Source | Searched | Link | Verdict | Page | Page note |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
 
 **Decision:** <chosen option and why, or "open">
 
 ## Lodging
 
-| Place | Area | Dates | Price | Source | Searched | Link | Verdict |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| Place | Area | Dates | Price | Source | Searched | Link | Verdict | Page | Page note |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
 
 **Decision:** <chosen option and why, or "open">
 
@@ -108,6 +108,48 @@ it; the others end at the next stay unless it says otherwise.
 ## Open questions
 
 - [ ] <question, and who answers it>
+
+## Page
+
+Optional: what `scripts/trip_site.py` needs for the trip site, a public page with a map. Without
+this section it stops and says what to add. The offline page (`trip-page`) never reads it.
+Everything here, and every `Page` and `Page note` cell, goes through the same privacy rules as
+the offline page; a traveller's name or a private word is flagged in the run report, not dropped.
+
+- `Total:` one line of text for the price header, written by hand.
+- `Private words:` names or words to flag, separated by commas. Never shown.
+- Stops: in the trip's order. `Arrive` is `yyyy-mm-dd`; each day of "Day by day" goes to the last
+  stop that arrived on or before it. `Nights` is optional. `By` is how you get there: `flight`,
+  `train`, `bus`, `car` or `ferry`. `Coordinates` is `lat, lon` in decimal degrees, rounded to 2
+  decimals by the script: write a station or a landmark, never a home. `Label` is optional: `left`,
+  `right`, `top` or `bottom` puts the name on that side instead of the automatic one. A stop's id
+  on the site is its name in lowercase without accents (`sao-paulo`): renaming a stop changes it.
+- Waypoints: unnumbered dots. `Kind` is `airport` or `via`. For an `airport`, `Between` names a
+  flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight on the
+  globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes there.
+- Decided: one bullet per decision already made, in Spanish.
+- A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
+  the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
+  (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.
+
+Total: <one line, e.g. unos 3600 USD para los tres>
+Private words: <names or words, comma-separated>
+
+### Stops
+
+| Stop | Arrive | Nights | By | Coordinates | Label |
+|---|---|---|---|---|---|
+| | | | | | |
+
+### Waypoints
+
+| Place | Coordinates | Kind | Between |
+|---|---|---|---|
+| | | | |
+
+### Decided
+
+- <decision already made, in Spanish>
 
 ## Booked by the owner
 
