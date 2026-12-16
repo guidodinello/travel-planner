@@ -271,12 +271,22 @@ Notes from the last check:
     (CC-BY-4.0, list of 2026-02-21); the file names its licence link and how it was changed.
     On 2026-12-16 every place name in the 3,370 CGSSE rows and every MIT region was found. A
     region (MIT) or place (CGSSE) the table does not know is kept with `place_matched: false`,
-    never dropped. A municipality whose name repeats in two regions matches both.
+    never dropped, and so is a CGSSE strike with no place. A MIT row whose `rilevanza` says
+    national while `regione` names a region (one on 2026-12-16: a general strike of
+    2026-10-30 tagged Toscana) comes with any region, flagged. A municipality whose name
+    repeats in two regions matches both.
   - Sectors are mapped from each calendar's own names (`Ferroviario`, `Trasporto
     ferroviario`, `Appalti ferroviari`, `Aereo`, ...); general and multi-sector strikes
-    (`Generale*`, `Plurisettoriale*`) are always included. Revoked strikes are listed and
-    marked. A row with no readable date is counted in `rows_unreadable`, not hidden. A
-    failed download or a changed set of columns is an error.
+    (`Generale*`, `Plurisettoriale*`) are always included. Strikes in none of the four
+    sectors (taxis, freight, helicopters, road traffic and non-transport sectors) are counted
+    and named in `coverage` for the asked dates: for Toscana, 2026-12-16 to 2027-01-20, 2 in
+    MIT and 27 in CGSSE. Revoked strikes are listed and marked.
+  - Kept and flagged in `flags`, never dropped: an unreadable end date (the strike may last
+    longer), an end before the start, an unreadable revoked flag (`revoked: null`). A row with
+    no readable start date is counted in `rows_unreadable` and said in `coverage`; more than
+    half the rows unreadable, a failed download, a changed set of columns or an unreadable
+    GitHub run time is an error. `coverage` also says when the asked range starts before a
+    calendar's first date (`covers_from`).
   - Files are kept in memory for an hour; nothing is written. Four requests a question
     (two files, two run lists); GitHub allows 60 unauthenticated API requests an hour.
   - Real runs, 2026-12-16: Toscana, 2026-12-16 to 2027-01-20, all sectors: 17 strikes, 2

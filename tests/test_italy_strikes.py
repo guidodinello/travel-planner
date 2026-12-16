@@ -212,10 +212,73 @@ def test_revoked_strikes_are_listed_and_marked() -> None:
     assert answer["revoked"] == 2
 
 
-def test_unreadable_rows_are_counted_not_hidden() -> None:
-    answer = found(files([mit(inizio_iso="", fine_iso="")], [cgsse(revocato="maybe")]))
+def test_unreadable_rows_are_counted_and_said_in_coverage() -> None:
+    answer = found(files([mit(), mit(inizio_iso="", fine_iso="")], [cgsse()]))
     assert answer["calendars"]["MIT"]["rows_unreadable"] == 1
-    assert answer["calendars"]["CGSSE"]["rows_unreadable"] == 1
+    assert any("MIT: 1 of 2 rows have no readable start date" in n for n in answer["coverage"])
+
+
+def test_most_rows_unreadable_is_an_error_not_an_empty_answer() -> None:
+    rows = [mit(inizio_iso="10/03/2027", fine_iso="10/03/2027")] * 3 + [mit()]
+    with pytest.raises(SourceError, match="3 of 4 rows have no readable start date"):
+        found(files(rows, [cgsse()]))
+
+
+def test_an_unreadable_revoked_flag_keeps_the_strike_and_flags_it() -> None:
+    [strike] = found(files([], [cgsse(revocato="")]))["strikes"]
+    assert strike["revoked"] is None
+    assert any("revoked or not is unreadable" in flag for flag in strike["flags"])
+
+
+def test_a_blank_place_is_kept_and_flagged_when_a_region_is_asked() -> None:
+    answer = found(files([], [cgsse(ambito_geografico=" , ")]), region="Toscana")
+    [strike] = answer["strikes"]
+    assert strike["place_matched"] is False
+    assert strike["flags"] == ["the calendar gives no place"]
+
+
+def test_an_unreadable_end_date_keeps_a_strike_that_started_before_the_range() -> None:
+    rows = [mit(inizio_iso="2027-02-25", fine_iso="2027-03-0x")]
+    [strike] = found(files(rows, []))["strikes"]
+    assert strike["end"] is None
+    assert any("end date unreadable" in flag for flag in strike["flags"])
+
+
+def test_an_end_before_the_start_is_kept_as_the_span_between_them_and_flagged() -> None:
+    rows = [mit(inizio_iso="2027-03-12", fine_iso="2027-03-10")]
+    [strike] = found(files(rows, []))["strikes"]
+    assert (strike["start"], strike["end"]) == ("2027-03-10", "2027-03-12")
+    assert any("before the start" in flag for flag in strike["flags"])
+
+
+def test_strikes_outside_the_four_sectors_are_counted_and_named() -> None:
+    rows = [cgsse(settore="Taxi"), cgsse(settore="Taxi"), cgsse(settore="Scuola"), cgsse()]
+    answer = found(files([], rows))
+    assert answer["count"] == 1
+    assert answer["calendars"]["CGSSE"]["outside_sectors"] == {
+        "count": 3,
+        "names": ["Taxi", "Scuola"],
+    }
+    assert any("3 strikes on these dates" in n and "Taxi" in n for n in answer["coverage"])
+
+
+def test_a_mit_row_marked_national_with_a_regional_region_comes_with_any_region() -> None:
+    rows = [mit(rilevanza="Nazionale", regione="Toscana", settore="Plurisettoriale")]
+    [strike] = found(files(rows, []), region="Lazio")["strikes"]
+    assert any("marked national" in flag for flag in strike["flags"])
+
+
+def test_a_range_before_the_calendar_data_is_said_not_covered() -> None:
+    answer = found(files([mit()], [cgsse()]), start="2027-03-10")
+    assert not any("MIT: onData's copy starts" in n for n in answer["coverage"])
+    answer = found(files([mit()], [cgsse()]), start="2026-01-01")
+    assert any("MIT: onData's copy starts at 2027-03-10" in n for n in answer["coverage"])
+
+
+def test_an_unreadable_run_time_is_a_source_error() -> None:
+    source = files([], [], mit_runs=runs("success", updated="yesterday"))
+    with pytest.raises(SourceError, match="run time 'yesterday' is unreadable"):
+        found(source)
 
 
 def test_a_failed_download_is_an_error_never_an_empty_list() -> None:

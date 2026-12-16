@@ -482,20 +482,27 @@ the strike commission's (CGSSE), from onData's nightly copy on GitHub: the offic
 not answer from this machine. It is this repo's own server, `scripts/italy_strikes.py`.
 
 - One `strikes` call for the trip's dates, with the region and the sectors the trip uses.
-  National and general strikes come with any region or sector.
+  National strikes come with any region; general strikes come with any sector, but a regional
+  general strike still needs its region. Other sectors (taxis, freight, schools, hospitals)
+  are left out: `coverage` counts and names them for the asked dates.
 - Read `calendars` before saying anything: `covers_until` is as far as each calendar's copy
   reaches. After that date, none listed means not covered, never "no strikes". Strikes are
   announced only weeks ahead: for dates further out, say none is announced yet and to check
   again nearer the date.
 - Pass on what `coverage` says, and when `latest_copy_failed` or `possibly_stale` is true, say
   the data may be old.
-- A revoked strike (`revoked: true`) is said as revoked, not dropped. A strike with
-  `place_matched: false` names a region or place the table does not know: read `region` or
-  `place` and say so.
+- A revoked strike (`revoked: true`) is said as revoked, not dropped; `revoked: null` means
+  the calendar's flag could not be read. A strike with `place_matched: false` names a region
+  or place the table does not know, or none: read `region` or `place` and say so. Say what
+  each entry in a strike's `flags` says (an unreadable end date, a range the calendar wrote
+  backwards, a strike marked national but given a region).
+- `rows_unreadable` counts rows with no readable start date, which could not be checked: when
+  it is not zero, say a strike may be missing. Most rows unreadable is an error.
 - `hours` is the strike's time window as the calendar writes it. The calendars do not say
   which trains, flights or buses still run during it: give the operator's site for that.
 - Every answer that uses it carries `attribution` (onData, CC-BY-4.0, and the two official
-  calendars), and the strike's `link` when it has one.
+  calendars). Give a strike's `link` with what `link_is` says it opens: for MIT it is the
+  calendar's search page, never the strike's own page.
 
 ## Weather, money and visas
 

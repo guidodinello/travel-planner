@@ -18,6 +18,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -130,6 +131,10 @@ CGSSE_HORIZON = timedelta(days=30)
 NATIONAL_MIT = "italia"
 NATIONAL_CGSSE = "NAZIONALE"
 MIT_REVOKED = "revocato"
+MIT_NATIONAL_SCOPE = "nazionale"
+# More than this share of a calendar's rows unreadable: the file, not the rows, is wrong.
+MOST = 0.5
+OUTSIDE_NAMES_SHOWN = 8
 
 
 class SourceError(Exception):
@@ -212,18 +217,23 @@ def iso_day(text: str | None) -> date | None:
         return None
 
 
+def parse_stamp(calendar: Calendar, stamp: Any) -> datetime:
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (ValueError, AttributeError) as error:
+        raise SourceError(f"{calendar.name}: GitHub's run time {stamp!r} is unreadable") from error
+
+
 def sectors_hit(
     calendar: Calendar, settore: str, wanted: frozenset[Sector]
-) -> tuple[list[str], bool]:
-    """The asked sectors a row's `settore` names, and whether it is a general strike."""
+) -> tuple[list[str], bool, bool]:
+    """The asked sectors a row's `settore` names, whether it is a general strike, and whether
+    it names any of the four sectors at all."""
     names = [part.strip().lower() for part in settore.split(",") if part.strip()]
     general = any(name.startswith(calendar.general_prefixes) for name in names)
-    hit = [
-        sector.value
-        for sector in Sector
-        if sector in wanted and any(name in calendar.sectors[sector] for name in names)
-    ]
-    return hit, general
+    named = {sector for sector in Sector if any(name in calendar.sectors[sector] for name in names)}
+    hit = [sector.value for sector in Sector if sector in named and sector in wanted]
+    return hit, general, bool(named)
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,39 +244,98 @@ class Ask:
     sectors: frozenset[Sector]
 
 
-def overlaps(ask: Ask, first: date, last: date) -> bool:
-    return first <= ask.end and last >= ask.start
+@dataclass(frozen=True, slots=True)
+class OutsideSectors:
+    """A strike on the asked dates in none of the four sectors and not a general strike."""
+
+    settore: str
 
 
-def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
-    first, last = iso_day(row["inizio_iso"]), iso_day(row["fine_iso"]) or iso_day(row["inizio_iso"])
-    if first is None or last is None:
-        raise ValueError("no readable date")
-    if not overlaps(ask, first, last):
+@dataclass(frozen=True, slots=True)
+class Span:
+    first: date
+    last: date | None  # None: the calendar's end date could not be read
+    flags: tuple[str, ...]
+
+
+def span_of(start: str, end: str) -> Span:
+    """A strike's dates. No readable start: the row cannot be placed, a ValueError. A blank end
+    is a one-day strike; an unreadable end, or one before the start, is kept and flagged."""
+    first = iso_day(start)
+    if first is None:
+        raise ValueError("no readable start date")
+    if not end.strip():
+        return Span(first, first, ())
+    last = iso_day(end)
+    if last is None:
+        return Span(first, None, (f"end date unreadable ({end!r}): it may last longer",))
+    if last < first:
+        return Span(
+            last, first, (f"the calendar gives an end ({last}) before the start ({first})",)
+        )
+    return Span(first, last, ())
+
+
+def overlaps(ask: Ask, span: Span) -> bool:
+    return span.first <= ask.end and (span.last is None or span.last >= ask.start)
+
+
+def in_sectors(
+    calendar: Calendar, row: dict[str, str], ask: Ask
+) -> list[str] | OutsideSectors | None:
+    """The sector labels of a strike that passes the sector filter, OutsideSectors for one in
+    none of the four sectors, None for one in another of the four than those asked."""
+    hit, general, any_of_four = sectors_hit(calendar, row["settore"], ask.sectors)
+    if general:
+        return hit or ["general strike"]
+    if not any_of_four:
+        return OutsideSectors(row["settore"].strip() or "(no sector given)")
+    return hit or None
+
+
+def mit_dates(row: dict[str, str]) -> tuple[str, str]:
+    return row["inizio_iso"], row["fine_iso"]
+
+
+def cgsse_dates(row: dict[str, str]) -> tuple[str, str]:
+    start = row["data_dal_iso"] if row["data_dal_iso"].strip() else row["data_iso"]
+    return start, row["data_al_iso"]
+
+
+def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | OutsideSectors | None:
+    span = span_of(*mit_dates(row))
+    if not overlaps(ask, span):
         return None
-    hit, general = sectors_hit(MIT, row["settore"], ask.sectors)
-    if not hit and not general:
-        return None
+    sectors = in_sectors(MIT, row, ask)
+    if not isinstance(sectors, list):
+        return sectors
+    flags = list(span.flags)
     national = row["regione"].strip().lower() == NATIONAL_MIT
+    marked_national = row["rilevanza"].strip().lower() == MIT_NATIONAL_SCOPE
+    if marked_national and not national:
+        # The calendar disagrees with itself: kept with any region, flagged.
+        flags.append(f"marked national ({row['rilevanza']}) but its region is {row['regione']!r}")
     place_matched = True
-    if ask.region and not national:
+    if ask.region and not national and not marked_national:
         region = places().region_key(row["regione"])
         if region is None:
             # A region the table does not know is kept, flagged: dropping it could hide a strike.
             place_matched = False
+            flags.append(f"region {row['regione']!r} not in the place table")
         elif region != ask.region:
             return None
     return {
         "calendar": "MIT",
-        "start": first.isoformat(),
-        "end": last.isoformat(),
-        "sectors": hit or ["general strike"],
+        "start": span.first.isoformat(),
+        "end": span.last.isoformat() if span.last else None,
+        "sectors": sectors,
         "sector_as_written": row["settore"],
         "national": national,
         "scope": row["rilevanza"],
         "region": row["regione"],
         "province": row["provincia"],
         "place_matched": place_matched,
+        "flags": flags,
         "who": row["categoria"],
         "unions": row["sindacati"],
         "hours": row["modalita"],
@@ -278,16 +347,14 @@ def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
     }
 
 
-def cgsse_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
-    first = iso_day(row["data_dal_iso"]) or iso_day(row["data_iso"])
-    last = iso_day(row["data_al_iso"]) or first
-    if first is None or last is None:
-        raise ValueError("no readable date")
-    if not overlaps(ask, first, last):
+def cgsse_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | OutsideSectors | None:
+    span = span_of(*cgsse_dates(row))
+    if not overlaps(ask, span):
         return None
-    hit, general = sectors_hit(CGSSE, row["settore"], ask.sectors)
-    if not hit and not general:
-        return None
+    sectors = in_sectors(CGSSE, row, ask)
+    if not isinstance(sectors, list):
+        return sectors
+    flags = list(span.flags)
     named = [part.strip() for part in row["ambito_geografico"].split(",") if part.strip()]
     national = NATIONAL_CGSSE in (name.upper() for name in named)
     place_matched = True
@@ -295,39 +362,48 @@ def cgsse_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
         located = [places().regions_of(name) for name in named]
         if any(ask.region in regions for regions in located):
             pass
-        elif all(located):
+        elif named and all(located):
             return None
         else:
-            # A place the table does not know is kept, flagged: dropping it could hide a strike.
+            # A place the table does not know, or none at all, is kept, flagged: dropping it
+            # could hide a strike.
             place_matched = False
-    revoked = row["revocato"].strip().lower()
-    if revoked not in ("true", "false"):
-        raise ValueError("unreadable revoked flag")
+            flags.append(
+                f"place {row['ambito_geografico']!r} not in the place table"
+                if named
+                else "the calendar gives no place"
+            )
+    said = row["revocato"].strip().lower()
+    revoked = {"true": True, "false": False}.get(said)
+    if revoked is None:
+        flags.append(f"revoked or not is unreadable ({row['revocato']!r})")
     return {
         "calendar": "CGSSE",
-        "start": first.isoformat(),
-        "end": last.isoformat(),
-        "sectors": hit or ["general strike"],
+        "start": span.first.isoformat(),
+        "end": span.last.isoformat() if span.last else None,
+        "sectors": sectors,
         "sector_as_written": row["settore"],
         "national": national,
         "place": row["ambito_geografico"],
         "place_matched": place_matched,
+        "flags": flags,
         "who": row["azienda"],
         "unions": row["sindacato"],
         "hours": row["modalita"],
-        "revoked": revoked == "true",
+        "revoked": revoked,
         "link": row["dettagli_link"] or None,
         "link_is": "the commission's page for this strike",
     }
 
 
 READERS = {"MIT": mit_strike, "CGSSE": cgsse_strike}
+DATES = {"MIT": mit_dates, "CGSSE": cgsse_dates}
 
 
 def horizon_of(calendar: Calendar, copied: str | None) -> date | None:
     if copied is None:
         return None
-    day = datetime.fromisoformat(copied.replace("Z", "+00:00")).date()
+    day = parse_stamp(calendar, copied).date()
     if calendar is MIT:
         return date(day.year, 12, 31)
     return day + CGSSE_HORIZON
@@ -335,9 +411,7 @@ def horizon_of(calendar: Calendar, copied: str | None) -> date | None:
 
 def freshness(calendar: Calendar, run: dict[str, Any], now: datetime) -> dict[str, Any]:
     copied = run["copied_at"]
-    stale = (
-        copied is None or now - datetime.fromisoformat(copied.replace("Z", "+00:00")) > STALE_AFTER
-    )
+    stale = copied is None or now - parse_stamp(calendar, copied) > STALE_AFTER
     covers = horizon_of(calendar, copied)
     return {
         "copied_at": copied,
@@ -365,6 +439,12 @@ def coverage_notes(ask: Ask, calendars: dict[str, dict[str, Any]]) -> list[str]:
                 f"{name}: onData's copy reaches {covers} only; after that this "
                 "calendar is not read at all, so none listed there means not covered."
             )
+        first = facts["covers_from"]
+        if first and ask.start.isoformat() < first:
+            notes.append(
+                f"{name}: onData's copy starts at {first}; before that this calendar is not "
+                "read, so none listed there means not covered."
+            )
         if facts["latest_copy_failed"]:
             notes.append(
                 f"{name}: onData's latest copy failed; the data is from its copy of "
@@ -375,11 +455,33 @@ def coverage_notes(ask: Ask, calendars: dict[str, dict[str, Any]]) -> list[str]:
                 f"{name}: onData's last successful copy is older than "
                 f"{STALE_AFTER.days} days; its copy may be broken."
             )
+        if facts["rows_unreadable"]:
+            notes.append(
+                f"{name}: {facts['rows_unreadable']} of {facts['rows_read']} rows have no "
+                "readable start date and could not be checked: a strike may be missing."
+            )
+        outside = facts["outside_sectors"]
+        if outside["count"]:
+            named = ", ".join(outside["names"])
+            notes.append(
+                f"{name}: {outside['count']} strike{'s' if outside['count'] != 1 else ''} on "
+                "these dates, anywhere in Italy, in "
+                "none of the four sectors (rail, local transport, air, ferries), not listed: "
+                f"{named}."
+            )
+    notes.append(
+        "National strikes come with any region; general strikes come with any sector, but a "
+        "regional general strike still needs its region."
+    )
     if ask.region:
         notes.append(
-            "National strikes are always included. A strike whose region (MIT) or place "
-            "(CGSSE) the place table does not know is included with place_matched false."
+            "A strike whose region (MIT) or place (CGSSE) the place table does not know, or "
+            "that has none, is included with place_matched false and a flag."
         )
+    notes.append(
+        "A strike with `flags` has something the calendar wrote that could not be "
+        "read cleanly: say what the flag says."
+    )
     return notes
 
 
@@ -393,17 +495,32 @@ def find_strikes(reader: Reader, ask: Ask, now: datetime) -> dict[str, Any]:
             reader.read(f"{RUNS}/{calendar.workflow}/runs?per_page={RUNS_LOOKED_AT}"),
         )
         unreadable = 0
+        outside: Counter[str] = Counter()
+        starts: list[date] = []
         for row in rows:
             try:
                 found = READERS[calendar.name](row, ask)
+                starts.append(span_of(*DATES[calendar.name](row)).first)
             except (ValueError, KeyError, AttributeError):
                 unreadable += 1
                 continue
-            if found:
+            if isinstance(found, OutsideSectors):
+                outside[found.settore] += 1
+            elif found:
                 strikes.append(found)
+        if rows and unreadable > len(rows) * MOST:
+            raise SourceError(
+                f"{calendar.name}: {unreadable} of {len(rows)} rows have no readable start "
+                "date; the file's format may have changed"
+            )
         calendars[calendar.name] = freshness(calendar, run, now) | {
+            "covers_from": min(starts).isoformat() if starts else None,
             "rows_read": len(rows),
             "rows_unreadable": unreadable,
+            "outside_sectors": {
+                "count": sum(outside.values()),
+                "names": [name for name, _ in outside.most_common(OUTSIDE_NAMES_SHOWN)],
+            },
         }
     strikes.sort(key=lambda strike: (strike["start"], strike["calendar"]))
     return {
@@ -412,7 +529,7 @@ def find_strikes(reader: Reader, ask: Ask, now: datetime) -> dict[str, Any]:
         "region": places().regions[ask.region] if ask.region else "all of Italy",
         "sectors": sorted(sector.value for sector in ask.sectors),
         "count": len(strikes),
-        "revoked": sum(strike["revoked"] for strike in strikes),
+        "revoked": sum(strike["revoked"] is True for strike in strikes),
         "strikes": strikes,
         "calendars": calendars,
         "coverage": coverage_notes(ask, calendars),
@@ -455,9 +572,11 @@ def strikes(
     `start` and `end` are YYYY-MM-DD, both included. `region` is an Italian region's Italian
     name ("Toscana", "Emilia-Romagna"); national strikes are always included. `sectors` are
     among "rail", "local_transport", "air", "ferries" (default all); general strikes are always
-    included. Revoked strikes are listed with `revoked: true`. `calendars` says when onData last
-    copied each calendar and how far ahead the copy reaches; `coverage` says what the answer
-    cannot show. Strikes are announced only weeks ahead. Give `attribution` with the answer.
+    included (a regional one still needs its region). Revoked strikes are listed with `revoked:
+    true`; `flags` says what in a strike could not be read cleanly. `calendars` says when
+    onData last copied each calendar and how far ahead the copy reaches; `coverage` says what
+    the answer cannot show. Strikes are announced only weeks ahead. Give `attribution` with
+    the answer.
     """
     ask = ask_of(start, end, region, sectors)
     try:
