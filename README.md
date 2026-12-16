@@ -310,4 +310,4 @@ The repo is registered with dev-standards and `main` has its ruleset (applied 20
 
 ## Next candidates
 
-Not built yet: public transport inside a city, price tracking over time, reading airline miles balances.
+Not built yet: price tracking over time, reading airline miles balances.
