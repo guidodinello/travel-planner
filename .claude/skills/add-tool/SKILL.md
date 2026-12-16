@@ -10,6 +10,9 @@ and may be handed a secret. Work from its current documentation and its publishe
 from memory of how it used to behave. Do the steps in order; stop at the first one that fails
 and record the failure in the registry instead of wiring it anyway.
 
+No official API and no decent package for the data? See "Building a source in-house" before
+reading a site's own requests.
+
 ## 1. Docs and version
 
 - Find the official docs: the vendor's docs site first, then the package page, then the repo
@@ -129,6 +132,28 @@ uv run pytest && uv run ruff check .
 
 Status is `verified` only if the smoke case passed today. Otherwise `unverified` (could not
 run) or `failing` (ran and did not work), with the reason in the registry notes.
+
+## Building a source in-house
+
+Writing our own client for an endpoint its site does not document is the last resort: every
+breakage is ours to find and fix. Do it only when all four hold, and the owner says yes:
+
+1. **The gap matters.** A real trip needs the data, and no official API or decent package gives
+   it. Search for both first (step 1).
+2. **The request is simple.** The site's page gets the data from a plain request: no signed
+   headers, no login, no bot check. If there is one, stop; never work around it (`CLAUDE.md`,
+   "Never").
+3. **The use is personal.** Low volume, as `CLAUDE.md` "Sites' robots.txt" sets it, and the
+   site's terms read first. Write what they say in the registry.
+4. **It stays small.** One file in `scripts/`, one kind of query, and a smoke case that fails
+   loudly when the answer changes shape: an error, never an empty list that reads as "none".
+
+For a question asked a few times a year, use `firefox` on the site instead.
+
+`scripts/kombo_trains.py` is the example. From here the steps are the same, with two
+differences: there is no package to review in steps 2, 3 and 5, so review our own file in the
+PR, and the registry row says that the endpoint is undocumented and can change or close
+without notice.
 
 ## Removing a source
 
