@@ -331,8 +331,8 @@ be written into a trip file. Its usage policy is linked in the registry.
 - An empty answer, or one without a line the owner expects, never means "no service". Either
   the operator is not in Transitous' data (FAL, Bari to Altamura and Matera, is not), or its
   published timetable ends before the date asked. On 2026-12-16 Naples' ANM (metro line 1,
-  city buses), Rome's ATAC and Bari's AMTAB answered for late December 2026 and not for March
-  2027, while Trenitalia and EAV did. Say which of the two it may be and give the operator's
+  city buses) and Bari's AMTAB had timetables to 2026-12-31 only and Rome's ATAC to
+  2027-01-20, so in March 2027 only Trenitalia and EAV answered (details in the registry). Say which of the two it may be and give the operator's
   site.
 - For a date far ahead, the lines and times can be read once for the same weekday inside the
   operator's timetable. Say on the line that it is the timetable for that other date, not the

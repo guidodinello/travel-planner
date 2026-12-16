@@ -277,8 +277,10 @@ Notes from the last check:
     2026-12-21, and on 2027-03-10 only Trenitalia's line 2 (MET). ANM's processed feed covers
     2026-12-07 to 2026-12-31 only, and Bari's AMTAB the same, to 2026-12-31 (both published
     by BusOne). Rome Termini to the Colosseum: ATAC metro B and bus 75 on 2026-12-21, no
-    journey at all on 2027-03-10. EAV (Circumvesuviana) has dates to 2030-12-31 and answered
-    Napoli P. Garibaldi to Sorrento on 2027-03-10 (departures 09:33, 10:03, 10:33, 11:03, 72
+    journey at all on 2027-03-10; ATAC's feed covers 2026-11-30 to 2027-01-20. EAV
+    (Circumvesuviana) declares dates from 2025-09-15 to 2030-12-31, which looks like a
+    long-lived timetable rather than one published that far ahead, and answered Napoli P.
+    Garibaldi to Sorrento on 2027-03-10 (departures 09:33, 10:03, 10:33, 11:03, 72
     minutes on the train). Bari to
     Altamura on 2027-03-10 returned nothing: FAL, which runs it, is not among Transitous'
     feeds. So an empty answer, or a missing operator, is said as "may not be in the data or
@@ -286,10 +288,15 @@ Notes from the last check:
   - Wrong places seen in `find_place`, 2026-12-16: "Napoli Centrale" also matched a place in
     Stockholm, "Colosseo" a stop in Rimini, "Altamura" a stop in Rome, "Sorrento" a town in
     Louisiana. Each match carries its country and areas.
-  - Not compared with an operator's own timetable: on 2026-12-16 `www.eavsrl.it` did not
-    answer from this machine (connection timed out), AMTAB's timetable page on
-    `ro.autobus.it` answered 403, ATAC's sent automated readers to a bot challenge, which is
-    not passed, and `firefox` did not start (its process closed at once, twice). Open.
+  - Compared with a seller, not yet with an operator's own timetable. Napoli Centrale to
+    Caserta on 2027-01-12, 09:00 to 11:45: the four Trenitalia regional trains Transitous
+    returned (09:04 to 09:53, 09:25 to 10:10, 11:17 to 12:07, 11:41 from Piazza Garibaldi to
+    12:32) matched `kombo`'s to the minute. Kombo sells Trenitalia's tickets; it is not
+    Trenitalia's site. The operators' own pages could not be read on 2026-12-16:
+    `www.eavsrl.it` did not answer from this machine (connection timed out, twice), AMTAB's
+    timetable page on `ro.autobus.it` answered 403, ATAC's sent automated readers to a bot
+    challenge, which is not passed, and `firefox` did not start (its process closed at once,
+    twice). Open: the EAV times above against EAV's timetable.
   - robots.txt: `api.transitous.org` is an API the policy invites applications to use.
 - **`kombo` and Trenitalia, one observation, 2026-12-12:** Rome to Naples, one time window on
   one day: `kombo` returned 2 trains, both Italo, where `apify-trains` listed 94 for the
