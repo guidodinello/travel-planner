@@ -15,8 +15,9 @@ It searches, plans and manages. It never books or pays.
 Trip files hold personal data (dates, companions, budgets). `.gitignore` ignores everything
 under `trips/` except `trips/_template.md`, so trip files stay on your machine and are never
 pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#secrets)).
-The one thing that leaves your machine is a [trip site](#trip-site), and only when you approve
-it.
+The only thing this repo publishes from a trip is a [trip site](#trip-site), and only when you
+approve it. Trip details still leave your machine when you sync to Wanderlog or search for
+flights, hotels and cars.
 
 ## Sources
 
@@ -256,8 +257,10 @@ show.
 It is meant to be published as a claude.ai artifact that anyone with the link can open. In a
 session, ask for the trip site: the `trip-site` skill fills `## Page`, runs the script, goes
 through the report with you, shows you the page, and publishes it only when you say so. Readers
-signed in with write access can save notes on the page; everyone else sends them by WhatsApp. To
-see one without a trip of your own:
+signed in with write access can save notes on the page; everyone else sends them by WhatsApp.
+Signed-in readers see who wrote each live note (the writer's claude.ai profile name); signed-out
+readers see no names. Live notes are shown as written: only the copy built into the page is
+screened. To see one without a trip of your own:
 
 ```bash
 scripts/trip_site.py tests/fixtures/trip-page/2027-03-lisboa-site.md \
@@ -265,7 +268,8 @@ scripts/trip_site.py tests/fixtures/trip-page/2027-03-lisboa-site.md \
 ```
 
 The page is one HTML file, `scripts/trip_site.html`, with the trip's JSON put into it. It loads
-nothing from the network but the Google Fonts stylesheet. It has no Content-Security-Policy:
+nothing from the network but Google Fonts: the stylesheet from `fonts.googleapis.com` and the
+font files from `fonts.gstatic.com`. It has no Content-Security-Policy:
 one could not be tested against what the artifact host adds to the page.
 
 ## Wanderlog sync

@@ -811,9 +811,12 @@ def lisboa_site(atlas) -> tuple[str, dict, str]:
 )  # fmt: skip
 def test_a_planted_value_never_reaches_the_page(lisboa_site, planted):
     page, _, report = lisboa_site
+    # The one line that names the private words, for the owner to see an omission.
+    checked = [line for line in report.splitlines() if "names checked for:" in line]
+    rest = "\n".join(line for line in report.splitlines() if line not in checked)
 
     assert planted not in page
-    assert planted not in report
+    assert planted not in rest
 
 
 def test_each_dropped_note_is_reported_by_its_place_in_the_file(lisboa_site):
@@ -904,11 +907,15 @@ def test_json_alone_writes_no_page(atlas, tmp_path):
 
 @pytest.mark.parametrize(
     ("content", "said"),
-    [("{not json", "the notes file is not JSON"), ('{"a": 1}', "not a list of notes")],
+    [
+        (b"{not json", "the notes file is not JSON"),
+        (b'{"a": 1}', "not a list of notes"),
+        (b'[{"text": "caf\xe9"}]', "not UTF-8 text"),
+    ],
 )
 def test_a_notes_file_it_cannot_read_exits_2(atlas, tmp_path, capsys, content, said):
     notes = tmp_path / "x.notes.json"
-    notes.write_text(content, encoding="utf-8")
+    notes.write_bytes(content)
     out = tmp_path / "x.json"
 
     status = main(
@@ -1035,8 +1042,8 @@ def test_a_leading_bold_part_becomes_the_cards_title(atlas):
     data, _ = run(trip(LISBOA_STOP, more=more), atlas)
 
     assert data["decided"] == [
-        {"title": "Auto", "text": "lo alquilamos en Lisboa."},
-        {"title": "Hotel", "text": "en Alfama."},
+        {"title": "Auto", "text": "Lo alquilamos en Lisboa."},
+        {"title": "Hotel", "text": "En Alfama."},
         {"title": None, "text": "Solo texto con negrita."},
     ]
     assert data["questions"] == [{"title": "Auto", "text": "¿cuántos viajan?"}]
@@ -1089,3 +1096,57 @@ def test_a_value_split_by_markdown_marks_is_screened_as_it_would_be_shown(atlas,
         if key not in PATH_KEYS:
             assert (link_reason(value) if key == "link" else text_reason(value)) is None
     assert report.count("decision dropped") == 2
+
+
+@pytest.mark.parametrize("key", ["src", "stop", "kind"])
+@pytest.mark.parametrize("value", [[], ["db"], {"a": 1}])
+def test_a_list_or_an_object_where_a_note_wants_a_word_is_not_a_crash(atlas, key, value):
+    note = {"stop": "lisboa", "kind": "Nota", "text": "Algo lindo", "src": "wa", key: value}
+    _, data, report = site(trip(LISBOA_STOP), atlas, notes_file(note))
+
+    if key == "src":
+        assert data["notes"] == []
+        assert "notes file, item 1: note dropped: src is not 'db' or 'wa'" in report
+    else:
+        assert data["notes"][0]["text"] == "Algo lindo"
+        assert "notes file, item 1:" in report
+
+
+def test_with_private_words_filled_the_names_after_the_semicolon_are_flagged_too(atlas):
+    more = "Private words: Benfica\n\n### Decided\n\n- Marta no quiere conducir.\n"
+    text = trip(LISBOA_STOP, more=more).replace(
+        "2 adultos; Ana y Luis", "2 adultos, 1 niña; Marta, Julián y Emilia"
+    )
+    _, report = run(text, atlas)
+
+    assert "holds 'Marta'" in report
+    assert "names checked for: Benfica, Marta, Julián, Emilia" in report
+
+
+def test_the_report_names_whom_it_checks_for_once_each(atlas):
+    more = "Private words: Ana, Tío Pepe\n"
+    _, report = run(trip(LISBOA_STOP, more=more), atlas)
+
+    assert report.count("names checked for: Ana, Tío Pepe, Luis") == 1
+
+
+def test_a_plain_http_link_is_reported_as_not_shown_on_the_site(atlas):
+    days = "### Day 1, 2027-03-12\n\n- [activity] Plano\n  - link: http://example.com/plano\n"
+    _, data, report = site(trip(LISBOA_STOP, days=days), atlas)
+
+    assert "link not shown on the site: it is plain http, change it to https" in report
+
+
+def test_a_visit_is_a_dot_on_no_leg_inside_the_map(atlas):
+    far = (
+        "| Castillo | 47.00, 9.00 | visit | |\n| Otro | 38.70, -9.10 | visit | lisboa > sintra |\n"
+    )
+    data, report = run(trip(LISBOA_STOP, waypoints=far), atlas)
+
+    dots = {w["name"]: w for w in data["map"]["waypoints"]}
+    assert dots["Castillo"]["kind"] == "visit" and dots["Otro"]["kind"] == "visit"
+    assert (
+        0 <= dots["Castillo"]["x"] <= 1000 and 0 <= dots["Castillo"]["y"] <= data["map"]["height"]
+    )
+    assert len(data["map"]["legs"]) == 0
+    assert "a visit is on no leg: its Between is not read" in report

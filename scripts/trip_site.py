@@ -85,7 +85,7 @@ absent are null.
         "land_stops": [path],           # countries holding a stop, fill-rule evenodd
         "land_other": [path],           # all other land in view, fill-rule evenodd
         "legs": [{"from": stop id, "to": stop id, "by": str, "path": path}],
-        "waypoints": [{"name": str, "kind": "airport|via", "x": float, "y": float}],
+        "waypoints": [{"name": str, "kind": "airport|via|visit", "x": float, "y": float}],
         "label_metrics": {"char_width", "height", "pin_radius", "gap"}
       },
       "globe": null | {
@@ -214,6 +214,7 @@ OPTION_SECTIONS = {
 class WaypointKind(StrEnum):
     AIRPORT = "airport"
     VIA = "via"
+    VISIT = "visit"  # a place visited from a stop: a dot and a name, on no leg
 
 
 class NoteKind(StrEnum):
@@ -388,6 +389,10 @@ class Screener:
         if reason:
             self.report.omit(value.number, dropped, reason)
             return None, None
+        if urlsplit(url.text).scheme.lower() == "http":
+            self.report.warn(
+                value.number, "link not shown on the site: it is plain http, change it to https"
+            )
         self._check_names(unquote_plus(url.text), value.number, "a link's address")
         label = link_label(value.text)
         safe_label = None
@@ -424,7 +429,7 @@ class Waypoint:
     lat: float
     lon: float
     flight: Safe | None  # an airport: the flight it belongs to
-    leg: tuple[str, str] | None  # a via: the ids of the stops it lies between
+    leg: tuple[str, str] | None  # a via: the ids of the stops it lies between; a visit: none
 
 
 def parse_coordinates(text: str) -> tuple[float, float] | None:
@@ -561,6 +566,9 @@ def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -
             if flight is None:
                 report.note(row.line, "waypoint dropped: an airport needs a flight name")
                 continue
+        elif kind is WaypointKind.VISIT:
+            if clean(between):
+                report.note(row.line, "a visit is on no leg: its Between is not read")
         else:
             match = BETWEEN.match(between)
             leg = find_leg(stops, *match.groups()) if match else None
@@ -640,7 +648,8 @@ WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 def traveller_names(travellers: str) -> tuple[str, ...]:
     """Every capitalised word of the names in Basics' Travellers (after the ';' if there is
     one), so a first name alone is matched too. Ages, counts, short particles and words in
-    lowercase are not names. Used only when `Private words:` is empty."""
+    lowercase are not names. Used when the line has the ';' form or `Private words:` is
+    empty."""
     names = travellers.split(";", 1)[1] if ";" in travellers else travellers
     words = (word for word in WORD.findall(names) if len(word) > 2 and word[0].isupper())
     return tuple(dict.fromkeys(w for w in words if fold(w) not in NOT_NAMES))
@@ -749,7 +758,8 @@ def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | No
             if reason := text_reason(title) or text_reason(text):
                 screener.report.omit(line.number, dropped, reason)
                 return None
-            return {"title": Safe(title), "text": Safe(text)}
+            # The text starts the card's sentence once its title is split off.
+            return {"title": Safe(title), "text": Safe(text[:1].upper() + text[1:])}
     return {"title": None, "text": whole}
 
 
@@ -881,7 +891,7 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
             report.notes.append(f"{where}: note dropped: it is not an object")
             continue
         source = item.get("src")
-        if source not in {s.value for s in NoteSource}:
+        if not isinstance(source, str) or source not in {s.value for s in NoteSource}:
             report.notes.append(f"{where}: note dropped: src is not 'db' or 'wa'")
             continue
         raw = item.get("text")
@@ -908,11 +918,11 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
         if safe is None:
             continue
         stop = item.get("stop")
-        if stop != WHOLE_TRIP and stop not in stop_ids:
+        if not isinstance(stop, str) or (stop != WHOLE_TRIP and stop not in stop_ids):
             report.notes.append(f"{where}: its stop is not on the trip, shown under the whole trip")
             stop = WHOLE_TRIP
         kind = item.get("kind")
-        if kind not in {k.value for k in NoteKind}:
+        if not isinstance(kind, str) or kind not in {k.value for k in NoteKind}:
             report.notes.append(f"{where}: unknown kind, shown as '{NoteKind.NOTE.value}'")
             kind = NoteKind.NOTE
         notes.append(
@@ -1425,7 +1435,9 @@ def map_json(
     points = [(s.lon, s.lat) for s in stops]
     centre = central_longitude([p[0] for p in points])
     shown = [
-        w for w in waypoints if w.kind is WaypointKind.VIA or nearby((w.lon, w.lat), points, centre)
+        w
+        for w in waypoints
+        if w.kind is not WaypointKind.AIRPORT or nearby((w.lon, w.lat), points, centre)
     ]
     view = fit(points, [(w.lon, w.lat) for w in shown])
 
@@ -1497,10 +1509,15 @@ def build(text: str, atlas: Path = ATLAS, notes: str | None = None) -> tuple[str
         None,
     )
     travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
-    # `Private words:` is the reliable list. Travellers written as sentences gives words that
-    # are not names, so it is read only when that list is empty.
-    names = page.private_words or traveller_names(travellers_text)
-    if not names:
+    # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
+    # written as a sentence it gives words that are not names, so then only without that list.
+    listed = traveller_names(travellers_text)
+    if not (";" in travellers_text or not page.private_words):
+        listed = ()
+    names = tuple(dict.fromkeys(page.private_words + listed))
+    if names:
+        report.notes.append(f"names checked for: {', '.join(names)}")
+    else:
         unnamed = (
             "no traveller's name found in Travellers and Private words is empty, "
             "so no text is checked for one"
@@ -1633,7 +1650,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.notes and not notes_path.is_file():
         print(f"trip-site: no such notes file: {notes_path}", file=sys.stderr)
         return 2
-    notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else None
+    try:
+        notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else None
+    except UnicodeDecodeError:
+        print(f"trip-site: the notes file is not UTF-8 text: {notes_path}", file=sys.stderr)
+        return 2
     try:
         document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas, notes)
     except (PageMissing, AtlasMissing, NotesUnreadable) as error:

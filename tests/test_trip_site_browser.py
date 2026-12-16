@@ -78,6 +78,25 @@ def generated_trip(count: int, radius: float = 7.0) -> str:
     )
 
 
+# Two stops, a travel day before the first, a place visited from a stop, and flights whose
+# airports Madrid and Roma lie close together on the globe.
+VECINOS = (
+    "# Vecinos inventados, mayo 2027\n\n## Basics\n\n"
+    "- **Dates:** 2027-04-30 to 2027-05-06\n- **Travellers:** 2 adultos\n\n"
+    "## Day by day\n\n### Day 1, 2027-04-30\n\n- [flight] Montevideo a Madrid\n\n"
+    "### Day 2, 2027-05-01\n\n- [activity] Paseo\n- [activity] Museo\n\n"
+    "## Page\n\nPrivate words: Nadie\n\n### Stops\n\n"
+    "| Stop | Arrive | Nights | By | Coordinates | Label |\n|---|---|---|---|---|---|\n"
+    "| Pueblo A | 2027-05-01 | 3 | flight | 40.00, 2.00 | |\n"
+    "| Pueblo B | 2027-05-04 | 2 | train | 41.00, 6.00 | |\n\n"
+    "### Waypoints\n\n| Place | Coordinates | Kind | Between |\n|---|---|---|---|\n"
+    "| Montevideo | -34.84, -56.03 | airport | ida |\n| Madrid | 40.47, -3.56 | airport | ida |\n"
+    "| Roma | 41.80, 12.25 | airport | vuelta |\n"
+    "| Montevideo | -34.84, -56.03 | airport | vuelta |\n"
+    "| Castillo | 40.60, 3.50 | visit | |\n"
+)
+
+
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     """The test pages, served on 127.0.0.1 at a port the OS picks."""
@@ -89,6 +108,7 @@ def server(tmp_path_factory):
         "dos": (generated_trip(2), None),
         "doce": (generated_trip(12), None),
         "junto": (generated_trip(8, radius=0.12), None),
+        "vecinos": (VECINOS, None),
     }
     for name, (text, notes) in trips.items():
         page = render(build(text, atlas, notes)[0])
@@ -239,6 +259,29 @@ def test_the_globe_shows_the_flights_and_goes_back_to_the_route(browser, server)
     assert visible(browser, "#ita") and not visible(browser, "#glo")
 
 
+def test_names_of_airports_close_together_on_the_globe_do_not_cover_each_other(browser, server):
+    go(browser, server, "vecinos")
+    browser.click("#b-glo")
+
+    boxes = browser.js(
+        "return [...document.querySelectorAll('#globe text')].map(t=>{const r=t.getBBox();"
+        "return [t.textContent,r.x,r.y,r.x+r.width,r.y+r.height]})"
+    )
+    assert sorted(b[0] for b in boxes) == ["Madrid", "Montevideo", "Roma"]
+    for (n, *a), (m, *b) in itertools.combinations(boxes, 2):
+        apart = a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+        assert apart, (n, m)
+
+
+def test_a_visited_place_is_a_named_dot_on_the_map(browser, server):
+    go(browser, server, "vecinos")
+
+    assert "Castillo" in browser.js(
+        "return [...document.querySelectorAll('#dots .wp')].map(t=>t.textContent)"
+    )
+    assert browser.js("return document.querySelectorAll('#legs path').length") == 1
+
+
 def test_there_is_no_globe_button_without_flights(browser, server):
     go(browser, server, "doce")
 
@@ -377,3 +420,79 @@ def test_a_refused_write_keeps_the_text_and_says_why(browser, server):
     assert browser.js("return document.getElementById('n-text').value") == "No se va a guardar"
     assert browser.js("return window.__writes") == 0
     assert not browser.js("return document.getElementById('save').disabled")
+
+
+# ---------------------------------------------------------------------------------------
+# Día por día and Precios
+# ---------------------------------------------------------------------------------------
+
+
+def test_the_day_by_day_shows_each_stays_dates_and_one_line_day_labels(browser, server):
+    go(browser, server, "vecinos", hash_="dias")
+
+    sides = browser.js(
+        "return [...document.querySelectorAll('.stop>div:first-child')].map(d=>d.innerText)"
+    )
+    assert sides[0] == "El viaje de ida"
+    assert [line for line in sides[1].split("\n") if line][:4] == [
+        "1",
+        "Pueblo A",
+        "1 al 4 de mayo",
+        "3 noches",
+    ]
+    # Each label's text as line boxes: one box is one line.
+    labels = browser.js(
+        "return [...document.querySelectorAll('.day>b')].map(b=>{const r=document.createRange();"
+        "r.selectNodeContents(b);return [b.textContent,r.getClientRects().length]})"
+    )
+    assert labels == [["vie 30 abr", 1], ["sáb 1", 1]]
+    gap = browser.js(
+        "const [a,b]=document.querySelectorAll('.stop .day>div>div');"
+        "return b.getBoundingClientRect().top-a.getBoundingClientRect().bottom"
+    )
+    assert gap >= 10
+
+
+def test_the_stop_name_sits_close_under_its_number(browser, server):
+    go(browser, server, "vecinos", hash_="dias")
+
+    gap = browser.js(
+        "const s=document.querySelectorAll('.stop')[1];"
+        "return s.querySelector('h3').getBoundingClientRect().top"
+        "-s.querySelector('.num').getBoundingClientRect().bottom"
+    )
+    assert gap < 12
+
+
+PRICE_ROW = (
+    "const r=[...document.querySelectorAll('#prices .row')]"
+    ".find(r=>r.querySelector('.pr').textContent.startsWith('96 USD'));"
+    "const top=c=>r.querySelector(c).getBoundingClientRect().top;"
+)
+
+
+def test_only_the_amount_of_a_price_is_big(browser, server):
+    go(browser, server, "lisboa", hash_="precios")
+
+    big, small = browser.js(
+        PRICE_ROW + "return [r.querySelector('.pr b').textContent,"
+        "r.querySelector('.pr small').textContent]"
+    )
+    assert (big, small) == ("96 USD", "por noche, impuestos no indicados")
+
+
+def test_on_a_phone_the_price_comes_right_under_the_title(phone, server):
+    go(phone, server, "lisboa", hash_="precios")
+
+    assert phone.js(PRICE_ROW + "return top('.t')<top('.pr')&&top('.pr')<top('.d')")
+
+
+@pytest.mark.parametrize("page", ["vecinos", "lisboa"])
+def test_on_a_phone_every_day_label_is_one_line(phone, server, page):
+    go(phone, server, page, hash_="dias")
+
+    lines = phone.js(
+        "return [...document.querySelectorAll('.day>b')].map(b=>{const r=document.createRange();"
+        "r.selectNodeContents(b);return r.getClientRects().length})"
+    )
+    assert lines and set(lines) == {1}

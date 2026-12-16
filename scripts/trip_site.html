@@ -53,15 +53,16 @@ ul{margin:0;padding-left:20px}li{margin-block:4px}
 .stop{margin-top:30px;display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:6px 36px}
 .stop>div:first-child{background:var(--sea);color:#fff;border-radius:14px;padding:18px;align-self:start}
 .stop .num{font:700 44px/1 "Josefin Sans",sans-serif;color:var(--lemon)}
-.day{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 16px;padding:13px 0;border-bottom:1px solid var(--line)}
-.day>b{font-size:15px}.day small,.row small{display:block;font-size:14px;color:var(--soft)}
+.day{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr);gap:0 16px;padding:13px 0;border-bottom:1px solid var(--line)}
+.day>b{font-size:15px;white-space:nowrap}.day>div>div+div{margin-top:12px}.day small,.row small{display:block;font-size:14px;color:var(--soft)}
 .day div p+p{margin-top:6px}
 .total{background:var(--lemon);color:#0c3440;border-radius:14px;padding:22px;margin-block:20px 10px;display:flex;flex-wrap:wrap;gap:6px 28px;align-items:center}
 .total b{font:700 clamp(38px,6vw,58px)/1 "Josefin Sans",sans-serif}.total p{flex:1 1 280px}
-.view h3{margin-top:26px}
-.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 20px;padding:15px 0;border-bottom:1px solid var(--line)}
-.row>b{font-size:19px;text-align:right;max-width:24ch;overflow-wrap:anywhere}
-.row .x{font-weight:400;font-size:15px;color:var(--soft)}
+.view h3{margin-top:26px}.stop h3{margin-top:4px}.stop .when{font-weight:700;margin-top:6px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t p" "d p";gap:4px 20px;padding:15px 0;border-bottom:1px solid var(--line)}
+.row>.t{grid-area:t;font-weight:700}.row>.d{grid-area:d}
+.row>.pr{grid-area:p;text-align:right;max-width:24ch;overflow-wrap:anywhere}.row>.pr b{display:block;font-size:19px}
+.row .x{font-size:15px;color:var(--soft)}
 .q{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px;margin-top:20px}
 .q div{background:var(--zone);border-radius:14px;padding:18px}.q h3{margin:0 0 6px;font-size:20px}
 .first div{background:var(--hot);color:#fff}#decided-box+#questions-box{margin-top:40px}
@@ -76,7 +77,7 @@ textarea{min-height:96px;resize:vertical}
 .note p{white-space:pre-wrap;overflow-wrap:anywhere}.note small{color:var(--soft);font-size:14px}.note button{color:var(--hotx);font-weight:700}
 footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}footer p+p{margin-top:6px}
 @media(max-width:640px){form{grid-template-columns:minmax(0,1fr)}nav{gap:0;justify-content:space-between}nav a{padding:11px 7px;font-size:14px}
- .row{grid-template-columns:minmax(0,1fr)}.row>b{text-align:left;max-width:none;font-size:17px}.wp{display:none}.stop>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}.stop .num{font-size:34px}.stop>div:first-child p{flex-basis:100%}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
+ .row{grid-template-columns:minmax(0,1fr);grid-template-areas:"t" "p" "d"}.row>.pr{text-align:left;max-width:none}.row>.pr b{font-size:17px}.wp{display:none}.stop>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}.stop .num{font-size:34px}.stop>div:first-child p{flex-basis:100%}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
 @media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}}
 </style></head><body>
 <header><div class="w"><h1 id="title"></h1><p id="dates"></p>
@@ -90,7 +91,7 @@ footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}foote
 <g id="globe"></g><g id="plane"></g></svg></div></div>
 <div class="card" aria-live="polite"><div class="w" id="info"></div></div></section>
 <section id="v-dias" class="view" hidden><div class="w"><h2>Día por día</h2><p>El plan, día por día. Los horarios y precios son los de la búsqueda.</p><div id="days"></div></div></section>
-<section id="v-precios" class="view" hidden><div class="w"><h2>Precios</h2><p>Cada precio es lo que mostró una búsqueda en la fecha indicada. Los precios cambian y nada está reservado ni pagado.</p><div id="total"></div><div id="prices"></div></div></section>
+<section id="v-precios" class="view" hidden><div class="w"><h2>Precios</h2><p>Cada precio es lo que mostró una búsqueda en la fecha indicada. Los precios cambian, y esta página no reserva ni paga nada.</p><div id="total"></div><div id="prices"></div></div></section>
 <section id="v-pendientes" class="view" hidden><div class="w"><div id="decided-box"><h2>Ya decidido</h2><div class="q first" id="decided"></div></div><div id="questions-box"><h2>Falta decidir</h2><div class="q" id="questions"></div></div></div></section>
 <section id="v-notas" class="view" hidden><div class="w"><h2>Notas de la familia</h2><p>Lo que cada uno quiere ver, proponer o recordar. Cualquiera que tenga el enlace puede leer las notas publicadas.</p>
 <form id="nf"><label>Lugar<select id="n-stop"></select></label><label>Tipo<select id="n-kind"><option>Quiero ver</option><option>Propuesta</option><option>Nota</option></select></label>
@@ -99,7 +100,7 @@ footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}foote
 <p class="full" id="n-msg" role="status">Con WhatsApp no hace falta tener cuenta: elegí el grupo de la familia y la nota se suma a la página en la próxima actualización.</p></form>
 <div id="notes"></div></div></section>
 </main>
-<footer><div class="w"><p>Precios de búsquedas, con su fuente y su fecha: cambian, y nada está reservado ni pagado. Las líneas del mapa muestran el orden del viaje, no el camino exacto.</p><p id="attribution"></p></div></footer>
+<footer><div class="w"><p>Precios de búsquedas, con su fuente y su fecha: cambian, y esta página no reserva ni paga nada. Las líneas del mapa muestran el orden del viaje, no el camino exacto.</p><p id="attribution"></p></div></footer>
 <script type="application/json" id="trip">__TRIP__</script>
 <script>{
 const D=JSON.parse(document.getElementById('trip').textContent);
@@ -120,6 +121,9 @@ const shortDate=d=>{const p=parts(d);if(!p)return'';const w=new Date(Date.UTC(p.
 const range=(a,b)=>{const p=parts(a),q=parts(b);if(!p)return'';if(!q)return'Desde el '+longDate(a);
  if(p.y===q.y&&p.m===q.m)return`${p.d} al ${q.d} de ${MONTHS[p.m]} de ${p.y}`;
  if(p.y===q.y)return`${p.d} de ${MONTHS[p.m]} al ${q.d} de ${MONTHS[q.m]} de ${p.y}`;return`${longDate(a)} al ${longDate(b)}`};
+const stay=(a,n)=>{const p=parts(a);if(!p)return'';const e=new Date(Date.UTC(p.y,p.m,p.d+(n||0))),q={m:e.getUTCMonth(),d:e.getUTCDate()};
+ if(!n)return`${p.d} de ${MONTHS[p.m]}`;return p.m===q.m?`${p.d} al ${q.d} de ${MONTHS[p.m]}`:`${p.d} de ${MONTHS[p.m]} al ${q.d} de ${MONTHS[q.m]}`};
+const dayOnly=d=>shortDate(d).replace(/ \S+$/,'');
 const nights=n=>n==null?'':`${n} noche${n===1?'':'s'}`;
 const BY={flight:'en avión',train:'en tren',bus:'en ómnibus',car:'en auto',ferry:'en ferry'};
 const SECTION={flights:'Vuelos',lodging:'Alojamiento',transport:'Traslados'};
@@ -207,13 +211,22 @@ const flightItems=days.flatMap(d=>d.items.filter(x=>x.kind==='flight').map(x=>[d
 const flightCard=()=>{const ul=el('ul');for(const[d,x]of flightItems){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):'Día '+d.number)+': '),document.createTextNode(x.title));if(x.price)li.append(el('small','',' '+priceText(x.price)));ul.append(li)}
  card([el('h2','','Los vuelos')],flightItems.length?[ul]:[])};
 let flights=[];
+// Airports' names on the globe: the first spot (beside, then below or above) that covers no other
+// name or dot. Widths are estimated, because the globe is hidden when it is drawn.
+const placed=[],box=(x,y,w,anchor)=>({x0:anchor==='end'?x-w:x,x1:anchor==='end'?x:x+w,y0:y-17,y1:y+5});
+const hits=(r,q)=>r.x0<q.x1&&q.x0<r.x1&&r.y0<q.y1&&q.y0<r.y1;
+const place=(a,right)=>{const w=a.name.length*12,dots=G.airports.filter(x=>x.visible&&x!==a).map(x=>({x0:x.x-6,x1:x.x+6,y0:x.y-6,y1:x.y+6}));
+ const side=right?['start',10]:['end',-10],other=right?['end',-10]:['start',10];
+ for(const[[anchor,dx],dy]of[[side,7],[other,7],[side,30],[side,-14],[other,30],[other,-14]]){const at={x:a.x+dx,y:a.y+dy,anchor},r=box(at.x,at.y,w,anchor);
+  if(!placed.some(q=>hits(r,q))&&!dots.some(q=>hits(r,q))){placed.push(r);return at}}
+ const at={x:a.x+side[1],y:a.y+7,anchor:side[0]};placed.push(box(at.x,at.y,w,at.anchor));return at};
 if(G){const c=G.size/2,R=G.radius,g=$('globe');$('glo-svg').setAttribute('viewBox',`0 0 ${G.size} ${G.size}`);
  g.append(svg('circle',{cx:c+8,cy:c+10,r:R,fill:'var(--sea2)'}),svg('circle',{cx:c,cy:c,r:R,fill:'url(#g)'}));
  g.append(svg('path',{d:G.graticule,fill:'none',stroke:'#fff','stroke-opacity':.22,'stroke-width':1}));
  for(const d of G.land)g.append(svg('path',{d,fill:'var(--land)'}));
  flights=G.flights.map(f=>{const p=svg('path',{d:f.path,class:'leg'});g.append(p);return p});
  for(const a of G.airports.filter(x=>x.visible)){const right=a.x<G.size*.7;g.append(svg('circle',{cx:a.x,cy:a.y,r:5,fill:'#0c3440',stroke:'#fff','stroke-width':2}));
-  g.append(svg('text',{x:a.x+(right?10:-10),y:a.y+7,'text-anchor':right?'start':'end','font-family':'Figtree,sans-serif','font-weight':700,'font-size':21,fill:'#0c3440',stroke:'#fff6d6','stroke-width':4,'paint-order':'stroke'},a.name))}}
+  const at=place(a,right);g.append(svg('text',{x:at.x,y:at.y,'text-anchor':at.anchor,'font-family':'Figtree,sans-serif','font-weight':700,'font-size':21,fill:'#0c3440',stroke:'#fff6d6','stroke-width':4,'paint-order':'stroke'},a.name))}}
 else $('b-glo').remove();
 const globe=async on=>{if(!G)return;$('glo').hidden=!on;ita.hidden=on;$('b-glo').setAttribute('aria-pressed',String(on));$('b-ita').setAttribute('aria-pressed',String(!on));
  if(on){flightCard();$('veh').replaceChildren();for(const f of flights){if($('glo').hidden)break;await go($('plane'),f,'plane',1.2,flights.length>1?1800:2600)}}};
@@ -238,19 +251,23 @@ const itemBlock=x=>{const box=el('div'),t=el('p');const when=[x.start,x.end].fil
  const a=link(x.link,x.link_label,'Ver el enlace');if(a){const s=el('small');s.append(a);box.append(s)}return box};
 {let group=null;const out=$('days');
  for(const d of days){if(!group||group.stop!==d.stop){const s=stops.findIndex(x=>x.id===d.stop),wrap=el('div','stop'),side=el('div');
-   if(s>=0)side.append(el('div','num',String(s+1)),el('h3','',stops[s].name),el('p','',nights(stops[s].nights)));else side.append(el('h3','','Antes de llegar'));
+   if(s>=0)side.append(el('div','num',String(s+1)),el('h3','',stops[s].name),el('p','when',stay(stops[s].arrive,stops[s].nights)),el('p','',nights(stops[s].nights)));else side.append(el('h3','','El viaje de ida'));
    group={stop:d.stop,body:el('div')};wrap.append(side,group.body);out.append(wrap)}
-  const row=el('div','day');row.append(el('b','',d.date?shortDate(d.date):d.label||'Día '+d.number));const list=el('div');for(const x of d.items)list.append(itemBlock(x));row.append(list);group.body.append(row)}}
+  const row=el('div','day');row.append(el('b','',d.date?(d.stop?dayOnly(d.date):shortDate(d.date)):d.label||'Día '+d.number));const list=el('div');for(const x of d.items)list.append(itemBlock(x));row.append(list);group.body.append(row)}}
 
 // ---- prices ----
-if(D.total){const m=/^(\D{0,12}?[\d][\d.,]*\s*[A-Z]{3})\s*(.*)$/.exec(D.total),box=el('div','total');
+// A leading amount and its currency: "664 USD", "US$ 1.200 USD"; the rest is what it covers.
+const AMOUNT=/^(\D{0,12}?\d[\d.,]*\s*[A-Z]{3})[\s,;:]*(.*)$/;
+if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total');
  box.append(el('b','',m?m[1]:D.total),el('p','',m&&m[2]?m[2]:'Total estimado.'));$('total').append(box)}
 {const groups=new Map();for(const o of options){const k=o.group||SECTION[o.section]||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}
  for(const[k,list]of groups){if(k)$('prices').append(el('h3','',k));
-  for(const o of list){const row=el('div','row'),left=el('div');left.append(el('p','',o.title));left.firstChild.style.fontWeight='700';
-   if(o.note)left.append(el('small','',o.note));if(o.price)left.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
-   const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);left.append(s)}
-   row.append(left,o.price?el('b','',o.price):el('b','x','sin precio'));$('prices').append(row)}}}
+  for(const o of list){const row=el('div','row'),more=el('div','d'),pr=el('div','pr');
+   if(o.note)more.append(el('small','',o.note));if(o.price)more.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
+   const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);more.append(s)}
+   const m=o.price&&AMOUNT.exec(o.price);
+   if(m){pr.append(el('b','',m[1]));if(m[2])pr.append(el('small','',m[2]))}else pr.append(el('small','x',o.price||'sin precio'));
+   row.append(el('p','t',o.title),pr,more);$('prices').append(row)}}}
 
 // ---- decided and to decide ----
 const cards=(box,list)=>{for(const c of list){const d=el('div');if(c.title)d.append(el('h3','',c.title));d.append(el('p','',c.text));box.append(d)}};

@@ -127,9 +127,11 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   `right`, `top` or `bottom` puts the name on that side instead of the automatic one. A stop's id
   on the site is its name in lowercase without accents (`sao-paulo`): renaming a stop changes it.
   It stays the same while the name is unique; a repeated name gets `-2`, `-3` in table order.
-- Waypoints: unnumbered dots. `Kind` is `airport` or `via`. For an `airport`, `Between` names a
-  flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight on the
-  globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes there.
+- Waypoints: unnumbered dots. `Kind` is `airport`, `via` or `visit`. For an `airport`, `Between`
+  names a flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight
+  on the globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes
+  there. A `visit` is a place seen on a day trip from a stop: a dot and its name on the map, on
+  no leg, with `Between` left empty.
 - Decided: one bullet per decision already made, in Spanish. A leading bold part
   (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
 - To decide: optional, the questions for the family, bullets like Decided. When this subsection
