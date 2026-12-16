@@ -510,7 +510,7 @@
     "arguments": {
       "from_place": "41.9010,12.5013",
       "to_place": "41.8902,12.4922",
-      "date": "{today+7|%Y-%m-%d}",
+      "date": "{today+2|%Y-%m-%d}",
       "time": "10:00",
       "timezone": "Europe/Rome"
     },

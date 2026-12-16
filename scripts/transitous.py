@@ -227,8 +227,9 @@ def local(stamp: Any, timezone: str | None) -> Any:
         return stamp
 
 
-def stop(place: dict[str, Any], key: str) -> dict[str, Any]:
-    tz = place.get("tz")
+def stop(place: dict[str, Any], key: str, timezone: str) -> dict[str, Any]:
+    """A place on a leg, at its own clock; a coordinate start or end has no zone of its own."""
+    tz = place.get("tz") or timezone
     shown = {"name": place.get("name"), "time": local(place.get(key), tz)}
     track = place.get("track") or place.get("scheduledTrack")
     if track:
@@ -238,12 +239,12 @@ def stop(place: dict[str, Any], key: str) -> dict[str, Any]:
     return shown
 
 
-def leg(found: dict[str, Any]) -> dict[str, Any]:
+def leg(found: dict[str, Any], timezone: str) -> dict[str, Any]:
     start, end = found.get("from") or {}, found.get("to") or {}
     shown: dict[str, Any] = {
         "mode": found.get("mode"),
-        "from": stop(start, "departure"),
-        "to": stop(end, "arrival"),
+        "from": stop(start, "departure", timezone),
+        "to": stop(end, "arrival", timezone),
         "minutes": round((found.get("duration") or 0) / 60),
     }
     if found.get("mode") in ("WALK", "BIKE", "CAR"):
@@ -264,13 +265,15 @@ def leg(found: dict[str, Any]) -> dict[str, Any]:
     if found.get("cancelled"):
         shown["cancelled"] = True
     if found.get("loopedCalendarSince"):
-        shown["timetable_repeated_since"] = local(found["loopedCalendarSince"], start.get("tz"))
+        shown["timetable_repeated_since"] = local(
+            found["loopedCalendarSince"], start.get("tz") or timezone
+        )
         shown["timetable_note"] = LOOPED
     return {key: value for key, value in shown.items() if value is not None}
 
 
 def journey(found: dict[str, Any], timezone: str) -> dict[str, Any]:
-    legs = [leg(part) for part in found.get("legs") or [] if isinstance(part, dict)]
+    legs = [leg(part, timezone) for part in found.get("legs") or [] if isinstance(part, dict)]
     return {
         "departs": local(found.get("startTime"), timezone),
         "arrives": local(found.get("endTime"), timezone),
@@ -291,16 +294,33 @@ def read_as(place: Any) -> dict[str, Any] | None:
     return shown
 
 
+def anchor_zone(answer: dict[str, Any], arrive_by: bool) -> str | None:
+    """The zone of the place the time was given for. A coordinate has none: then the zone of
+    the first stop reached from it (or the last one before it, when arriving by)."""
+    side = "to" if arrive_by else "from"
+    if (answer.get(side) or {}).get("tz"):
+        return answer[side]["tz"]
+    for found in answer.get("itineraries") or []:
+        legs = [part for part in (found or {}).get("legs") or [] if isinstance(part, dict)]
+        for part in reversed(legs) if arrive_by else legs:
+            zone_name = (part.get(side) or {}).get("tz") or (
+                part.get("to" if side == "from" else "from") or {}
+            ).get("tz")
+            if zone_name:
+                return zone_name
+    return None
+
+
 def journeys_of(answer: Any, timezone: str, arrive_by: bool) -> dict[str, Any]:
     if not isinstance(answer, dict) or not isinstance(answer.get("itineraries"), list):
         raise SourceError(
             "Transitous' plan answer has no journey list; its format may have changed"
         )
-    anchor = answer.get("to" if arrive_by else "from") or {}
-    if anchor.get("tz") and anchor["tz"] != timezone:
+    found_zone = anchor_zone(answer, arrive_by)
+    if found_zone and found_zone != timezone:
         raise SourceError(
-            f"the time was read in {timezone}, but the place is in {anchor['tz']}: "
-            f"ask again with timezone {anchor['tz']!r}"
+            f"the time was read in {timezone}, but the place is in {found_zone}: "
+            f"ask again with timezone {found_zone!r}"
         )
     journeys = [
         journey(found, timezone) for found in answer["itineraries"] if isinstance(found, dict)

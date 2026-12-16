@@ -236,3 +236,40 @@ def test_a_place_match_shows_its_country_and_region_and_what_to_pass_on():
     assert elsewhere["place"] == "59.3,18.07"
     assert elsewhere["country"] == "SE"
     assert fetch.params()["numResults"] == "5"
+
+
+def coordinate_end(name: str, **more: object) -> dict[str, object]:
+    """A start or end given as coordinates: Transitous gives it no time zone."""
+    return {"name": name, "lat": 40.85, "lon": 14.25, "vertexType": "NORMAL", **more}
+
+
+def test_a_walk_from_or_to_coordinates_is_in_local_time_not_utc():
+    walk_in = {
+        "mode": "WALK",
+        "from": coordinate_end("START", departure="2027-03-10T07:58:00Z"),
+        "to": place("Piazza Uno", arrival="2027-03-10T08:02:00Z"),
+        "duration": 240,
+        "distance": 300.0,
+    }
+    walk_out = {
+        "mode": "WALK",
+        "from": place("Piazza Due", departure="2027-03-10T08:12:00Z"),
+        "to": coordinate_end("END", arrival="2027-03-10T08:20:00Z"),
+        "duration": 480,
+    }
+    answer = plan_answer([itinerary(walk_in, transit_leg(), walk_out)], to=coordinate_end("END"))
+    legs = run_plan(Recorded(200, answer))["journeys"][0]["legs"]
+    assert legs[0]["from"]["time"] == "2027-03-10 08:58"
+    assert legs[2]["to"]["time"] == "2027-03-10 09:20"
+
+
+def test_from_coordinates_the_wrong_zone_is_still_caught_through_the_first_stop():
+    walk_in = {
+        "mode": "WALK",
+        "from": coordinate_end("START", departure="2027-03-10T07:58:00Z"),
+        "to": place("Piazza Uno", arrival="2027-03-10T08:02:00Z"),
+        "duration": 240,
+    }
+    answer = plan_answer([itinerary(walk_in, transit_leg())], **{"from": coordinate_end("START")})
+    with pytest.raises(SourceError, match="Europe/Rome"):
+        run_plan(Recorded(200, answer), timezone="Europe/Lisbon")
