@@ -7,6 +7,7 @@ Nothing reads a real trip file, the clock or the network.
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -16,15 +17,18 @@ from trip_page import build as build_page
 from trip_page import link_reason, text_reason
 from trip_site import (
     ATLAS,
+    TEMPLATE,
     Safe,
     Side,
     build,
     country_of,
+    default_paths,
     encode,
     label_box,
     load_shapes,
     main,
     overlap,
+    render,
     stop_ids,
     traveller_names,
 )
@@ -80,6 +84,14 @@ def strings(value: object, key: str = "") -> list[tuple[str, str]]:
 
 # The keys whose strings are SVG paths: numbers, not text.
 PATH_KEYS = {"path", "land_stops", "land_other", "land", "graticule"}
+SLOT = re.compile(r'<script type="application/json" id="trip">(.*?)</script>', re.DOTALL)
+
+
+def slot(page: str) -> dict:
+    """The JSON the page carries in its data slot."""
+    found = SLOT.findall(page)
+    assert len(found) == 1
+    return json.loads(found[0])
 
 
 # ---------------------------------------------------------------------------------------
@@ -200,7 +212,8 @@ def test_no_coordinate_reaches_the_json(lisboa):
 def test_kept_text_with_a_travellers_name_or_a_private_word_is_flagged_with_its_line(lisboa):
     _, data, report = lisboa
 
-    assert "Julián elige los paseos del día 3." in data["decided"]  # warned, not dropped
+    decided = [card["text"] for card in data["decided"]]
+    assert "Julián elige los paseos del día 3." in decided  # warned, not dropped
     assert "line 173: a decision holds 'Julián'" in report
     assert "line 174: a decision holds 'Benfica'" in report
     assert "line 123: an open question holds 'Marta'" in report
@@ -226,7 +239,7 @@ def test_an_option_shows_its_page_title_note_price_source_date_and_link(lisboa):
 
     assert train == {
         "section": "transport",
-        "group": "Leg 1, Lisboa a Sintra",
+        "group": "Lisboa a Sintra",
         "title": "Tren a Sintra",
         "note": "Un adulto, la clase no está indicada.",
         "price": "2.40 EUR",
@@ -279,8 +292,8 @@ def test_only_unchecked_open_questions_are_written(lisboa):
     _, data, _ = lisboa
 
     assert data["questions"] == [
-        "¿Hotel en Alfama o apartamento en Graça? Decide Marta.",
-        "¿Llevamos el cochecito de Emilia?",
+        {"title": None, "text": "¿Hotel en Alfama o apartamento en Graça? Decide Marta."},
+        {"title": None, "text": "¿Llevamos el cochecito de Emilia?"},
     ]
 
 
@@ -526,7 +539,7 @@ def test_two_airports_at_the_same_place_get_no_arc_and_a_note(atlas):
 
 
 def test_a_missing_page_section_exits_2_naming_it(atlas, tmp_path, capsys):
-    status = main([str(LISBOA), "--atlas", str(atlas), "--out", str(tmp_path / "x.json")])
+    status = main([str(LISBOA), "--atlas", str(atlas), "--json", "--out", str(tmp_path / "x.json")])
 
     err = capsys.readouterr().err
     assert status == 2
@@ -535,7 +548,9 @@ def test_a_missing_page_section_exits_2_naming_it(atlas, tmp_path, capsys):
 
 
 def test_missing_map_data_exits_2_with_the_install_command(tmp_path, capsys):
-    status = main([str(LISBOA_SITE), "--atlas", str(tmp_path), "--out", str(tmp_path / "x.json")])
+    status = main(
+        [str(LISBOA_SITE), "--atlas", str(tmp_path), "--json", "--out", str(tmp_path / "x.json")]
+    )
 
     assert status == 2
     assert "npm ci --ignore-scripts" in capsys.readouterr().err
@@ -551,15 +566,20 @@ def test_an_output_path_git_does_not_ignore_is_refused(atlas, capsys):
     assert not out.exists()
 
 
-def test_the_command_writes_the_json_and_prints_the_report(atlas, tmp_path, capsys):
-    out = tmp_path / "lisboa.json"
+def test_the_command_writes_the_json_and_the_page_and_prints_the_report(atlas, tmp_path, capsys):
+    out, page = tmp_path / "lisboa.json", tmp_path / "lisboa.html"
 
-    status = main([str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out)])
+    status = main(
+        [str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)]
+    )
 
     printed = capsys.readouterr().out
     assert status == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 1
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 2
+    assert slot(page.read_text(encoding="utf-8")) == data
     assert f"trip-site: wrote {out}" in printed
+    assert f"trip-site: wrote {page}" in printed
     assert "Left out for privacy (" in printed
     assert "Check before sharing (" in printed
 
@@ -667,7 +687,10 @@ def test_an_address_in_free_text_is_removed_and_reported_and_a_link_keeps_its_te
     document, report = build(trip(LISBOA_STOP, more=decided), atlas)
     data = json.loads(document)
 
-    assert data["decided"] == ["Check-in en antes de salir.", "Ver la web del museo antes."]
+    assert [card["text"] for card in data["decided"]] == [
+        "Check-in en antes de salir.",
+        "Ver la web del museo antes.",
+    ]
     assert "x.com" not in document and "ZX81QP" not in document
     assert "address removed from a decision, the rest stays" in report.text()
 
@@ -722,3 +745,408 @@ def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
 
     assert data["options"][0]["title"] == "Tren"
     assert data["options"][0]["group"] is None
+
+
+# ---------------------------------------------------------------------------------------
+# PR 2: the page, the notes copy, names, dates, questions and cards
+# ---------------------------------------------------------------------------------------
+
+
+def notes_file(*notes: dict) -> str:
+    return json.dumps(list(notes), ensure_ascii=False)
+
+
+def site(text: str, atlas: Path, notes: str | None = None) -> tuple[str, dict, str]:
+    """The page, the JSON in its slot and the report."""
+    document, report = build(text, atlas, notes)
+    page = render(document)
+    return page, slot(page), report.text()
+
+
+PLANTED_NOTES = notes_file(
+    {"id": "a1", "stop": "lisboa", "kind": "Propuesta", "text": "Pasaporte X1234567", "src": "db"},
+    {
+        "id": "a2",
+        "stop": "lisboa",
+        "kind": "Nota",
+        "text": "Tarjeta 4111 1111 1111 1111",
+        "src": "wa",
+    },
+    {
+        "id": "a3",
+        "stop": "viaje",
+        "kind": "Nota",
+        "text": "Fecha de nacimiento 1990-04-12",
+        "src": "db",
+    },
+    {"id": "a4", "stop": "viaje", "kind": "Nota", "text": "Reserva ZX81QP", "src": "db"},
+    {
+        "id": "8f14e45f-ceea-467a-9575-0a1f2b3c4d5e",
+        "stop": "sintra",
+        "kind": "Quiero ver",
+        "text": "Marta quiere ver el palacio.",
+        "src": "db",
+        "author": "Marta Inventada",
+        "by": "user-77aa",
+        "uid": "user-77aa",
+        "at": "2027-01-02T10:00:00Z",
+    },
+)
+
+
+@pytest.fixture(scope="module")
+def lisboa_site(atlas) -> tuple[str, dict, str]:
+    return site(LISBOA_SITE.read_text(encoding="utf-8"), atlas, PLANTED_NOTES)
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        # from the trip file, as in the JSON tests above
+        "Calle Falsa", "ZX81QP", "4111", "30123", "0991234567", "UY12", "QWKRTP", "localizador",
+        "pnr=", "KXPLMB", "0012345678", "X1234567", "Tiburón", "QWE789",
+        # from the notes file
+        "1990-04-12", "Marta Inventada", "user-77aa", "2027-01-02T10", "8f14e45f",
+    ],
+)  # fmt: skip
+def test_a_planted_value_never_reaches_the_page(lisboa_site, planted):
+    page, _, report = lisboa_site
+    # The one line that names the private words, for the owner to see an omission.
+    checked = [line for line in report.splitlines() if "names checked for:" in line]
+    rest = "\n".join(line for line in report.splitlines() if line not in checked)
+
+    assert planted not in page
+    assert planted not in rest
+
+
+def test_each_dropped_note_is_reported_by_its_place_in_the_file(lisboa_site):
+    _, _, report = lisboa_site
+
+    assert "notes file, item 1: note dropped: looks like a document or ID number" in report
+    assert "notes file, item 2: note dropped" in report
+    assert "notes file, item 3: note dropped" in report
+    assert "notes file, item 4: note dropped" in report
+
+
+def test_a_name_in_a_note_is_flagged_and_the_note_kept_without_its_author_or_ids(lisboa_site):
+    _, data, report = lisboa_site
+
+    assert data["notes"] == [
+        {
+            "id": "copia-5",
+            "stop": "sintra",
+            "kind": "Quiero ver",
+            "text": "Marta quiere ver el palacio.",
+            "src": "db",
+        }
+    ]
+    assert "notes file, item 5: a note's text holds 'Marta'" in report
+
+
+def test_every_string_the_page_carries_passes_the_privacy_rules(lisboa_site):
+    _, data, _ = lisboa_site
+    checked = 0
+
+    for key, value in strings(data):
+        if key in PATH_KEYS:
+            continue
+        reason = link_reason(value) if key == "link" else text_reason(value)
+        assert reason is None, f"{key}: {value!r}: {reason}"
+        checked += 1
+    assert checked > 50
+
+
+def test_markup_in_a_title_and_in_a_note_stays_text(atlas):
+    title = "Viaje </script> raro & </Script > más"
+    note = 'Hola </script><script>window.pwned=1</script><img src=x onerror="pwned=1">'
+    text = trip(LISBOA_STOP).replace("# Prueba, marzo 2027", f"# {title}, marzo 2027")
+    page, data, _ = site(
+        text, atlas, notes_file({"stop": "viaje", "kind": "Nota", "text": note, "src": "wa"})
+    )
+
+    template = TEMPLATE.read_text(encoding="utf-8")
+    assert page.lower().count("</script") == template.lower().count("</script")
+    assert page.count("<img") == template.count("<img")
+    assert data["title"] == title
+    assert data["notes"][0]["text"] == note
+
+
+def test_a_title_holding_a_tag_is_read_as_a_template_placeholder_and_not_written(atlas):
+    title = 'Viaje <img src=x onerror="window.pwned=1"> raro'
+    text = trip(LISBOA_STOP).replace("# Prueba, marzo 2027", f"# {title}, marzo 2027")
+    page, data, _ = site(text, atlas)
+
+    assert data["title"] is None
+    assert "onerror" not in page
+
+
+def test_the_same_files_give_the_same_page(atlas):
+    text = LISBOA_SITE.read_text(encoding="utf-8")
+
+    assert site(text, atlas, PLANTED_NOTES)[0] == site(text, atlas, PLANTED_NOTES)[0]
+
+
+def test_a_page_path_git_does_not_ignore_is_refused_and_nothing_is_written(atlas, tmp_path, capsys):
+    out, page = tmp_path / "x.json", LISBOA_SITE.with_suffix(".site.html")
+
+    status = main(
+        [str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)]
+    )
+
+    assert status == 2
+    assert "refusing to write" in capsys.readouterr().err
+    assert not out.exists() and not page.exists()
+
+
+def test_json_alone_writes_no_page(atlas, tmp_path):
+    out = tmp_path / "x.json"
+
+    assert main([str(LISBOA_SITE), "--atlas", str(atlas), "--json", "--out", str(out)]) == 0
+    assert out.exists() and list(tmp_path.iterdir()) == [out]
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        (b"{not json", "the notes file is not JSON"),
+        (b'{"a": 1}', "not a list of notes"),
+        (b'[{"text": "caf\xe9"}]', "not UTF-8 text"),
+    ],
+)
+def test_a_notes_file_it_cannot_read_exits_2(atlas, tmp_path, capsys, content, said):
+    notes = tmp_path / "x.notes.json"
+    notes.write_bytes(content)
+    out = tmp_path / "x.json"
+
+    status = main(
+        [
+            str(LISBOA_SITE),
+            "--atlas",
+            str(atlas),
+            "--json",
+            "--out",
+            str(out),
+            "--notes",
+            str(notes),
+        ]
+    )
+
+    assert status == 2
+    assert said in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_note_on_a_stop_that_is_gone_or_of_an_unknown_kind_is_kept_and_reported(atlas):
+    notes = notes_file(
+        {"stop": "oporto", "kind": "Queja", "text": "Algo lindo", "src": "db"},
+        {"stop": "lisboa", "kind": "Nota", "text": "Sin fuente", "src": "mail"},
+    )
+    _, data, report = site(trip(LISBOA_STOP), atlas, notes)
+
+    assert data["notes"] == [
+        {"id": "copia-1", "stop": "viaje", "kind": "Nota", "text": "Algo lindo", "src": "db"}
+    ]
+    assert "notes file, item 1: its stop is not on the trip" in report
+    assert "notes file, item 1: unknown kind" in report
+    assert "notes file, item 2: note dropped: src is not 'db' or 'wa'" in report
+
+
+def test_the_site_never_overwrites_the_offline_page_or_the_wanderlog_state():
+    trip_file = Path("trips/2027-03-x.md")
+    page, data, notes = default_paths(trip_file)
+    offline = trip_file.with_suffix(".html")  # scripts/trip_page.py's default
+    wanderlog = trip_file.with_suffix(".wanderlog.json")  # scripts/wanderlog_sync.py's state
+
+    assert len({page, data, notes, offline, wanderlog, trip_file}) == 6
+    assert (page.name, data.name, notes.name) == (
+        "2027-03-x.site.html",
+        "2027-03-x.site.json",
+        "2027-03-x.notes.json",
+    )
+
+
+def test_the_trip_site_section_never_reaches_the_page(atlas):
+    text = (
+        trip(LISBOA_STOP) + "\n## Trip site\n\n- Link: https://claude.ai/x/ZZTOPSITE\n- Id: 1f2e\n"
+    )
+    page, _, _ = site(text, atlas)
+    offline, _ = build_page(text)
+
+    assert "ZZTOPSITE" not in page and "1f2e" not in page
+    assert "ZZTOPSITE" not in offline and "1f2e" not in offline
+
+
+def test_with_private_words_filled_only_they_are_flagged(atlas):
+    more = "Private words: Rocío\n\n### Decided\n\n- Vamos con Italia desde Roma con Rocío.\n"
+    text = trip(LISBOA_STOP, more=more).replace(
+        "2 adultos; Ana y Luis", "Vamos desde Montevideo con Rocío, con Italia en mente"
+    )
+    _, report = run(text, atlas)
+
+    assert "holds 'Rocío'" in report
+    for not_flagged in ("'Italia'", "'desde'", "'con'", "'Montevideo'"):
+        assert not_flagged not in report
+
+
+def test_without_private_words_only_capitalised_traveller_words_are_flagged(atlas):
+    more = "### Decided\n\n- Ana va desde casa con Luis.\n"
+    text = trip(LISBOA_STOP, more=more).replace(
+        "2 adultos; Ana y Luis", "2 adultos; Ana y Luis, desde casa"
+    )
+    _, report = run(text, atlas)
+
+    assert "holds 'Ana'" in report and "holds 'Luis'" in report
+    assert "'desde'" not in report and "'casa'" not in report
+
+
+def test_the_dates_line_reaches_the_page_only_as_its_dates(atlas):
+    text = trip(LISBOA_STOP).replace(
+        "2027-03-20 (fixed)", "2027-03-20 (fixed; Luis pide vacaciones, no decirle al jefe)"
+    )
+    page, data, _ = site(text, atlas)
+
+    assert data["dates"] == {"start": "2027-03-12", "end": "2027-03-20"}
+    assert "vacaciones" not in page and "jefe" not in page and "fixed" not in page
+
+
+def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
+    data, report = run(trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20", "en marzo"), atlas)
+
+    assert data["dates"] == {"start": None, "end": None}
+    assert "line 5: Dates holds no yyyy-mm-dd date, the page shows none" in report
+
+
+def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
+    questions = "## Open questions\n\n- [ ] ¿Pregunta interna del dueño?\n\n"
+    more = "### To decide\n\n- ¿Playa o montaña el día 3?\n"
+    base = trip(LISBOA_STOP).replace("## Page", questions + "## Page")
+
+    with_list, _ = run(base.replace("### Stops", more + "\n### Stops"), atlas)
+    without, _ = run(base, atlas)
+
+    placeholder, _ = run(
+        base.replace("### Stops", "### To decide\n\n- <question for the family>\n\n### Stops"),
+        atlas,
+    )
+
+    assert with_list["questions"] == [{"title": None, "text": "¿Playa o montaña el día 3?"}]
+    assert without["questions"] == [{"title": None, "text": "¿Pregunta interna del dueño?"}]
+    assert placeholder["questions"] == without["questions"]
+
+
+def test_a_leading_bold_part_becomes_the_cards_title(atlas):
+    more = (
+        "### Decided\n\n- **Auto:** lo alquilamos en Lisboa.\n- **Hotel**: en Alfama.\n"
+        "- Solo **texto** con negrita.\n\n### To decide\n\n- **Auto:** ¿cuántos viajan?\n"
+    )
+    data, _ = run(trip(LISBOA_STOP, more=more), atlas)
+
+    assert data["decided"] == [
+        {"title": "Auto", "text": "Lo alquilamos en Lisboa."},
+        {"title": "Hotel", "text": "En Alfama."},
+        {"title": None, "text": "Solo texto con negrita."},
+    ]
+    assert data["questions"] == [{"title": "Auto", "text": "¿cuántos viajan?"}]
+
+
+def test_inline_markdown_never_reaches_the_page_raw(atlas):
+    days = (
+        "### Day 1, 2027-03-12\n\n- [activity] Paseo por **Alfama** y `Graça`\n"
+        "  - note: Llevar *abrigo* y __paraguas__.\n"
+    )
+    more = "### Decided\n\n- Vamos en _tren_.\n"
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": "Ver **el río**", "src": "wa"})
+    page, data, _ = site(trip(LISBOA_STOP, more=more, days=days), atlas, notes)
+
+    item = data["days"][0]["items"][0]
+    assert item["title"] == "Paseo por Alfama y Graça"
+    assert item["notes"] == ["Llevar abrigo y paraguas."]
+    assert data["decided"][0]["text"] == "Vamos en tren."
+    assert data["notes"][0]["text"] == "Ver el río"
+    for _, value in strings(data):
+        assert "**" not in value and "`" not in value and "](" not in value
+
+
+def test_a_price_line_without_a_source_and_date_is_flagged(atlas):
+    days = "### Day 1, 2027-03-12\n\n- [activity] Museo\n  - price: 12 EUR en la puerta\n"
+    data, report = run(trip(LISBOA_STOP, days=days), atlas)
+
+    assert data["days"][0]["items"][0]["price"] == {"text": "12 EUR en la puerta"}
+    assert "a price line with no readable source and search date is shown as written" in report
+
+
+JOINED = ("4111**1111**1111**1111", "ZX**81**QP")
+
+
+@pytest.mark.parametrize("planted", JOINED)
+def test_a_value_split_by_markdown_marks_is_screened_as_it_would_be_shown(atlas, planted):
+    shown = planted.replace("*", "")
+    days = f"### Day 1, 2027-03-12\n\n- [activity] Pago {planted}\n"
+    more = (
+        f"### Decided\n\n- **Pago:** con {planted}\n- Pagamos con {planted}\n\n"
+        f"### To decide\n\n- ¿Usamos {planted}?\n"
+    )
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": f"Mi {planted}", "src": "wa"})
+    page, data, report = site(trip(LISBOA_STOP, more=more, days=days), atlas, notes)
+
+    assert shown not in page and planted not in page
+    assert data["decided"] == [] and data["questions"] == [] and data["notes"] == []
+    assert data["days"] == []
+    for key, value in strings(data):
+        if key not in PATH_KEYS:
+            assert (link_reason(value) if key == "link" else text_reason(value)) is None
+    assert report.count("decision dropped") == 2
+
+
+@pytest.mark.parametrize("key", ["src", "stop", "kind"])
+@pytest.mark.parametrize("value", [[], ["db"], {"a": 1}])
+def test_a_list_or_an_object_where_a_note_wants_a_word_is_not_a_crash(atlas, key, value):
+    note = {"stop": "lisboa", "kind": "Nota", "text": "Algo lindo", "src": "wa", key: value}
+    _, data, report = site(trip(LISBOA_STOP), atlas, notes_file(note))
+
+    if key == "src":
+        assert data["notes"] == []
+        assert "notes file, item 1: note dropped: src is not 'db' or 'wa'" in report
+    else:
+        assert data["notes"][0]["text"] == "Algo lindo"
+        assert "notes file, item 1:" in report
+
+
+def test_with_private_words_filled_the_names_after_the_semicolon_are_flagged_too(atlas):
+    more = "Private words: Benfica\n\n### Decided\n\n- Marta no quiere conducir.\n"
+    text = trip(LISBOA_STOP, more=more).replace(
+        "2 adultos; Ana y Luis", "2 adultos, 1 niña; Marta, Julián y Emilia"
+    )
+    _, report = run(text, atlas)
+
+    assert "holds 'Marta'" in report
+    assert "names checked for: Benfica, Marta, Julián, Emilia" in report
+
+
+def test_the_report_names_whom_it_checks_for_once_each(atlas):
+    more = "Private words: Ana, Tío Pepe\n"
+    _, report = run(trip(LISBOA_STOP, more=more), atlas)
+
+    assert report.count("names checked for: Ana, Tío Pepe, Luis") == 1
+
+
+def test_a_plain_http_link_is_reported_as_not_shown_on_the_site(atlas):
+    days = "### Day 1, 2027-03-12\n\n- [activity] Plano\n  - link: http://example.com/plano\n"
+    _, data, report = site(trip(LISBOA_STOP, days=days), atlas)
+
+    assert "link not shown on the site: it is plain http, change it to https" in report
+
+
+def test_a_visit_is_a_dot_on_no_leg_inside_the_map(atlas):
+    far = (
+        "| Castillo | 47.00, 9.00 | visit | |\n| Otro | 38.70, -9.10 | visit | lisboa > sintra |\n"
+    )
+    data, report = run(trip(LISBOA_STOP, waypoints=far), atlas)
+
+    dots = {w["name"]: w for w in data["map"]["waypoints"]}
+    assert dots["Castillo"]["kind"] == "visit" and dots["Otro"]["kind"] == "visit"
+    assert (
+        0 <= dots["Castillo"]["x"] <= 1000 and 0 <= dots["Castillo"]["y"] <= data["map"]["height"]
+    )
+    assert len(data["map"]["legs"]) == 0
+    assert "a visit is on no leg: its Between is not read" in report

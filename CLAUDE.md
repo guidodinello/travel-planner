@@ -467,6 +467,13 @@ cover it.
   `scripts/trip_page.py`, from the trip file and nothing else. Never edit it by hand. Free text
   in a trip file is written in Spanish, because the page copies it. The page is personal data
   like the trip file: it stays under `trips/`.
+- The trip site (`trips/<trip>.site.html`, drawn from `trips/<trip>.site.json`) is the page with
+  a map and family notes, made by `scripts/trip_site.py` from the trip file and the notes copy
+  `trips/<trip>.notes.json`. It may be published as a claude.ai artifact that anyone with the
+  link can open, **only through the `trip-site` skill**, only after the owner has approved every
+  line its report flags, and only when the owner says so. Never edit the generated page and
+  never publish any other trip page. The trip file and every generated file stay under
+  `trips/`.
 - Wanderlog is a view of the trip, not the store. A confirmed trip file is created there
   only when the owner asks, with the `wanderlog-sync` skill and `scripts/wanderlog_sync.py`:
   a preview the owner approves, then the calls, and only what the trip file already says.

@@ -1,13 +1,21 @@
 #!/usr/bin/env -S uv run --frozen python
-"""Trip site data: turn one trip file into the JSON document the trip site is drawn from.
+"""Trip site: turn one trip file into the public page with a map, and the JSON it is drawn from.
 
-    scripts/trip_site.py trips/2027-03-lisboa.md            writes trips/2027-03-lisboa.json
-    scripts/trip_site.py <trip.md> --out /some/dir/x.json    writes there instead
-    scripts/trip_site.py <trip.md> --atlas <dir>             reads the map data from <dir>
+    scripts/trip_site.py trips/2027-03-lisboa.md     writes trips/2027-03-lisboa.site.json
+                                                     and trips/2027-03-lisboa.site.html
+    scripts/trip_site.py <trip.md> --json             writes the JSON only
+    scripts/trip_site.py <trip.md> --out x.json --html-out x.html   writes there instead
+    scripts/trip_site.py <trip.md> --notes <file>     the notes copy, instead of
+                                                     trips/<trip>.notes.json (read if it exists)
+    scripts/trip_site.py <trip.md> --atlas <dir>      reads the map data from <dir>
 
-The site is published where anyone with the link can open it, so the JSON is public. It is
-made from the trip file and nothing else, the same bytes every time: no clock, no network.
-Standard library only.
+The site is published where anyone with the link can open it, so the JSON and the page are
+public. They are made from the trip file and the notes copy and nothing else, the same bytes
+every time: no clock, no network. Standard library only.
+
+The page is scripts/trip_site.html with the JSON put into its inert data slot, `<`, `>`, `&`
+and the line separators written as JSON escapes. The page draws every value with textContent
+or an attribute setter. It is never edited by hand.
 
 Steps:
 
@@ -19,7 +27,7 @@ Steps:
            Text holding a traveller's name or a private word is kept and flagged in the report.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
-4. write   the JSON, only where git ignores it (trips/) or outside the repo.
+4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
 
 Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
 refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
@@ -27,16 +35,17 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 1). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 2). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 1,
+      "version": 2,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
-      "dates": {"text": str, "start": date, "end": date},   # Basics "Dates"
+      "dates": {"start": date, "end": date},   # the dates of Basics "Dates", nothing else
+                                               # of that line: it can hold private remarks
       "total": str,                     # Page "Total:", written by hand
       "stops": [{
         "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
@@ -60,8 +69,9 @@ absent are null.
           "notes": [str]
         }]
       }],
-      "decided": [str],                 # Page "### Decided" bullets
-      "questions": [str],               # unchecked "Open questions"
+      "decided": [card],                # Page "### Decided" bullets
+      "questions": [card],              # Page "### To decide" bullets when there is one,
+                                        # else the unchecked "Open questions"
       "options": [{                     # rows with a `Page` cell, in file order
         "section": "flights|lodging|transport",
         "group": str,                   # the row's ### heading (a Transport leg)
@@ -75,7 +85,7 @@ absent are null.
         "land_stops": [path],           # countries holding a stop, fill-rule evenodd
         "land_other": [path],           # all other land in view, fill-rule evenodd
         "legs": [{"from": stop id, "to": stop id, "by": str, "path": path}],
-        "waypoints": [{"name": str, "kind": "airport|via", "x": float, "y": float}],
+        "waypoints": [{"name": str, "kind": "airport|via|visit", "x": float, "y": float}],
         "label_metrics": {"char_width", "height", "pin_radius", "gap"}
       },
       "globe": null | {
@@ -83,8 +93,25 @@ absent are null.
         "land": [path], "graticule": path,
         "flights": [{"name": str, "path": path}],
         "airports": [{"name": str, "x": float, "y": float, "visible": bool}]
-      }
+      },
+      "notes": [{                       # the notes copy, for readers with no account
+        "id": str,                      # "copia-<n>": its place in the notes file
+        "stop": str,                    # a stop id, or "viaje" for the whole trip
+        "kind": "Quiero ver|Propuesta|Nota",
+        "text": str,
+        "src": "db|wa"                  # db: saved on the page, replaced by the live notes;
+      }]                                # wa: sent by WhatsApp, always shown
     }
+
+A card is {"title": str | null, "text": str}: a bullet's leading bold part (`**Auto:** ...`)
+is its title. Free text carries no inline markdown: emphasis and code marks are taken out.
+
+The notes file (`trips/<trip>.notes.json`) is other people's text going public. It is a list
+of {"stop", "kind", "text", "src"}; any other key (an author, a user id, a time) is never
+read, and each text goes through the same screen as the trip file's.
+
+Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
+Basics "Travellers".
 
 Land paths are clipped to the map's box, so their edges along the box are not coastline: fill
 them, do not stroke them. A label's box is estimated as len(name) x char_width by height, next
@@ -130,9 +157,14 @@ from trip_page import (
     screen_link,
     screen_text,
     sections,
+    text_reason,
 )
 
 REPO = Path(__file__).resolve().parent.parent
+TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
+SLOT = "__TRIP__"
+VERSION = 2
+SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
 COUNTRIES_FILE = "countries-10m.json"
 LAND_FILE = "land-110m.json"
@@ -145,7 +177,7 @@ ATTRIBUTION = (
 )
 
 SECTION_PAGE = "Page"
-SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED = "Stops", "Waypoints", "Decided"
+SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE = "Stops", "Waypoints", "Decided", "To decide"
 
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
@@ -182,6 +214,18 @@ OPTION_SECTIONS = {
 class WaypointKind(StrEnum):
     AIRPORT = "airport"
     VIA = "via"
+    VISIT = "visit"  # a place visited from a stop: a dot and a name, on no leg
+
+
+class NoteKind(StrEnum):
+    WANT = "Quiero ver"
+    PROPOSAL = "Propuesta"
+    NOTE = "Nota"
+
+
+class NoteSource(StrEnum):
+    DB = "db"  # saved on the page by a reader signed in; live notes replace these copies
+    WA = "wa"  # sent by WhatsApp and added by the owner; always shown
 
 
 class PageMissing(Exception):
@@ -190,6 +234,10 @@ class PageMissing(Exception):
 
 class AtlasMissing(Exception):
     """The map data is not installed."""
+
+
+class NotesUnreadable(Exception):
+    """The notes file is not a JSON list."""
 
 
 # --------------------------------------------------------------------------------------
@@ -242,6 +290,22 @@ def without_addresses(text: str) -> str:
     """Free text without web addresses: a markdown link keeps its text, a bare one goes."""
     text = MD_LINK.sub(lambda match: match.group(1), text)
     return re.sub(r"\s{2,}", " ", URL.sub("", text)).strip()
+
+
+INLINE_MARKS = (
+    re.compile(r"\*\*(.+?)\*\*"),
+    re.compile(r"__(.+?)__"),
+    re.compile(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])"),
+    re.compile(r"(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])"),
+    re.compile(r"`+([^`]*)`+"),
+)
+
+
+def plain(text: str) -> str:
+    """Free text without inline markdown: emphasis and code marks go, their words stay."""
+    for mark in INLINE_MARKS:
+        text = mark.sub(lambda match: match.group(1), text)
+    return re.sub(r"\s{2,}", " ", text.replace("**", "").replace("`", "")).strip()
 
 
 def public_link_reason(url: str) -> str | None:
@@ -304,7 +368,12 @@ class Screener:
                 f"address removed from {what}, the rest stays",
                 "links belong in a link field (Link column or link: sub-line)",
             )
+        text = plain(text)
         if not text:
+            return None
+        # Marks taken out can join what they split (`4111**1111**...`): screen what is shown.
+        if reason := text_reason(text):
+            self.report.omit(kept.number, dropped, reason)
             return None
         self._check_names(text, kept.number, what)
         return Safe(text)
@@ -320,6 +389,10 @@ class Screener:
         if reason:
             self.report.omit(value.number, dropped, reason)
             return None, None
+        if urlsplit(url.text).scheme.lower() == "http":
+            self.report.warn(
+                value.number, "link not shown on the site: it is plain http, change it to https"
+            )
         self._check_names(unquote_plus(url.text), value.number, "a link's address")
         label = link_label(value.text)
         safe_label = None
@@ -356,7 +429,7 @@ class Waypoint:
     lat: float
     lon: float
     flight: Safe | None  # an airport: the flight it belongs to
-    leg: tuple[str, str] | None  # a via: the ids of the stops it lies between
+    leg: tuple[str, str] | None  # a via: the ids of the stops it lies between; a visit: none
 
 
 def parse_coordinates(text: str) -> tuple[float, float] | None:
@@ -493,6 +566,9 @@ def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -
             if flight is None:
                 report.note(row.line, "waypoint dropped: an airport needs a flight name")
                 continue
+        elif kind is WaypointKind.VISIT:
+            if clean(between):
+                report.note(row.line, "a visit is on no leg: its Between is not read")
         else:
             match = BETWEEN.match(between)
             leg = find_leg(stops, *match.groups()) if match else None
@@ -512,6 +588,15 @@ class Page:
     stops: list[Option]
     waypoints: list[Option]
     decided: list[Line]
+    to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
+
+
+def bullets(lines: list[Line]) -> list[Line]:
+    return [
+        Line(match.group(1).strip(), line.number)
+        for line in lines
+        if (match := BULLET.match(line.text)) and clean(match.group(1))
+    ]
 
 
 def read_page(parts: dict[str, list[Line]]) -> Page:
@@ -537,11 +622,16 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop"
         )
-    decided = []
-    for line in subs.get(SUB_DECIDED, []):
-        if (match := BULLET.match(line.text)) and clean(match.group(1)):
-            decided.append(Line(match.group(1).strip(), line.number))
-    return Page(total, private, stops, parse_table(subs.get(SUB_WAYPOINTS, [])), decided)
+    # A `### To decide` holding nothing but the template's placeholder counts as absent.
+    to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
+    return Page(
+        total,
+        private,
+        stops,
+        parse_table(subs.get(SUB_WAYPOINTS, [])),
+        bullets(subs.get(SUB_DECIDED, [])),
+        to_decide,
+    )
 
 
 # Words in Travellers that are not names: counts, and the particles of a full name.
@@ -556,10 +646,12 @@ WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 
 
 def traveller_names(travellers: str) -> tuple[str, ...]:
-    """Every word of the names in Basics' Travellers (after the ';' if there is one), so a
-    first name alone is matched too. Ages, counts and short particles are not names."""
+    """Every capitalised word of the names in Basics' Travellers (after the ';' if there is
+    one), so a first name alone is matched too. Ages, counts, short particles and words in
+    lowercase are not names. Used when the line has the ';' form or `Private words:` is
+    empty."""
     names = travellers.split(";", 1)[1] if ";" in travellers else travellers
-    words = (word for word in WORD.findall(names) if len(word) > 2)
+    words = (word for word in WORD.findall(names) if len(word) > 2 and word[0].isupper())
     return tuple(dict.fromkeys(w for w in words if fold(w) not in NOT_NAMES))
 
 
@@ -617,6 +709,9 @@ def option_json(
     }
 
 
+LEG_PREFIX = re.compile(r"^Leg\s+\d+\s*,\s*", re.IGNORECASE)
+
+
 def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]:
     found = []
     for name, section in OPTION_SECTIONS.items():
@@ -626,8 +721,14 @@ def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]
         )
         groups: list[tuple[Safe | None, list[Line]]] = [(None, body[:first_heading])]
         for heading, lines in parse_subsections(body):
+            # A Transport leg's heading is `Leg 1, Lisboa a Sintra`: the page shows the places.
+            text = (
+                LEG_PREFIX.sub("", clean(heading.text))
+                if section is Section.TRANSPORT
+                else clean(heading.text)
+            )
             group = screener.text(
-                Line(clean(heading.text), heading.number),
+                Line(text, heading.number),
                 "a heading",
                 "heading dropped, its rows stay",
             )
@@ -640,6 +741,28 @@ def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]
     return found
 
 
+LEAD_BOLD = re.compile(r"^\*\*(?P<title>[^*]+?)\*\*\s*:?\s*(?P<text>.*)$")
+
+
+def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | None:
+    """A decision or a question as a card: a leading bold part (`**Auto:** ...`) is the title,
+    the rest the text. The line is screened whole, then each part as it will be shown."""
+    whole = screener.text(line, what, dropped)
+    if whole is None:
+        return None
+    match = LEAD_BOLD.match(line.text.strip())
+    if match:
+        title = plain(without_addresses(match.group("title"))).rstrip(" :")
+        text = plain(without_addresses(match.group("text")))
+        if title and text:
+            if reason := text_reason(title) or text_reason(text):
+                screener.report.omit(line.number, dropped, reason)
+                return None
+            # The text starts the card's sentence once its title is split off.
+            return {"title": Safe(title), "text": Safe(text[:1].upper() + text[1:])}
+    return {"title": None, "text": whole}
+
+
 def price_json(value: Line, screener: Screener) -> dict | None:
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
@@ -649,6 +772,10 @@ def price_json(value: Line, screener: Screener) -> dict | None:
     if match and searched is None:
         screener.report.note(value.number, "the price line's date does not exist, shown as written")
     if not match or searched is None:
+        screener.report.warn(
+            value.number,
+            "a price line with no readable source and search date is shown as written",
+        )
         return {"text": safe}
     return {
         "amount": Safe(match.group("amount").strip()),
@@ -712,23 +839,102 @@ def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[di
                     "items": items,
                 }
             )
+    # Only the dates themselves go out: the rest of the Dates line can hold private remarks.
     found = [parse_iso(d) for d in ISO_DATE.findall(trip.dates.text)]
     if None in found:
         report.note(
             trip.dates.number, "Dates holds a date that does not exist, start and end left out"
         )
         found = []
+    elif not found:
+        report.note(trip.dates.number, "Dates holds no yyyy-mm-dd date, the page shows none")
     header = {
         "title": again(trip.title, "the title"),
         "updated": parse_iso(trip.updated.text),
         "dates": {
-            "text": again(trip.dates, "the dates"),
             "start": found[0] if found else None,
             "end": found[-1] if len(found) > 1 else None,
         },
-        "questions": [q for q in (again(q, "an open question") for q in trip.questions) if q],
+        "questions": list(trip.questions),
     }
     return days, header
+
+
+# --------------------------------------------------------------------------------------
+# The notes copy: other people's text, going public
+# --------------------------------------------------------------------------------------
+
+WHOLE_TRIP = "viaje"
+NOTE_TEXT_MAX = 500
+
+
+def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
+    """The notes file's notes, each screened like the trip file's text.
+
+    Only `stop`, `kind`, `text` and `src` are read. The note's own id is replaced by its place
+    in the file, and every other key (an author, a user id, a time) is never read. A report
+    line names a note by its place in the file, never by its text.
+    """
+    try:
+        items = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise NotesUnreadable(
+            f"the notes file is not JSON ({error.msg}, line {error.lineno})"
+        ) from None
+    if not isinstance(items, list):
+        raise NotesUnreadable("the notes file is not a list of notes")
+    report = screener.report
+    notes = []
+    for number, item in enumerate(items, start=1):
+        where = f"notes file, item {number}"
+        if not isinstance(item, dict):
+            report.notes.append(f"{where}: note dropped: it is not an object")
+            continue
+        source = item.get("src")
+        if not isinstance(source, str) or source not in {s.value for s in NoteSource}:
+            report.notes.append(f"{where}: note dropped: src is not 'db' or 'wa'")
+            continue
+        raw = item.get("text")
+        if not isinstance(raw, str) or not raw.strip():
+            report.notes.append(f"{where}: note dropped: it has no text")
+            continue
+        if len(raw) > NOTE_TEXT_MAX:
+            report.notes.append(f"{where}: note dropped: longer than {NOTE_TEXT_MAX} characters")
+            continue
+        # Screened on a report of its own, so its lines say which note and not "line 0".
+        own = Report()
+        safe = Screener(own, screener.flagged).text(Line(raw, 0), "a note's text", "note dropped")
+        for found, entries in (
+            (own.omitted, report.omitted),
+            (own.notes, report.notes),
+            (own.warnings, report.warnings),
+        ):
+            entries += [
+                entry.replace("line 0", where, 1)
+                if entry.startswith("line 0")
+                else f"{where}: {entry}"
+                for entry in found
+            ]
+        if safe is None:
+            continue
+        stop = item.get("stop")
+        if not isinstance(stop, str) or (stop != WHOLE_TRIP and stop not in stop_ids):
+            report.notes.append(f"{where}: its stop is not on the trip, shown under the whole trip")
+            stop = WHOLE_TRIP
+        kind = item.get("kind")
+        if not isinstance(kind, str) or kind not in {k.value for k in NoteKind}:
+            report.notes.append(f"{where}: unknown kind, shown as '{NoteKind.NOTE.value}'")
+            kind = NoteKind.NOTE
+        notes.append(
+            {
+                "id": Safe(f"copia-{number}"),
+                "stop": Safe(stop),
+                "kind": NoteKind(kind),
+                "text": safe,
+                "src": NoteSource(source),
+            }
+        )
+    return notes
 
 
 # --------------------------------------------------------------------------------------
@@ -1229,7 +1435,9 @@ def map_json(
     points = [(s.lon, s.lat) for s in stops]
     centre = central_longitude([p[0] for p in points])
     shown = [
-        w for w in waypoints if w.kind is WaypointKind.VIA or nearby((w.lon, w.lat), points, centre)
+        w
+        for w in waypoints
+        if w.kind is not WaypointKind.AIRPORT or nearby((w.lon, w.lat), points, centre)
     ]
     view = fit(points, [(w.lon, w.lat) for w in shown])
 
@@ -1289,8 +1497,8 @@ def map_json(
 # --------------------------------------------------------------------------------------
 
 
-def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
-    """The JSON for a trip file's text, and the run report."""
+def build(text: str, atlas: Path = ATLAS, notes: str | None = None) -> tuple[str, Report]:
+    """The JSON for a trip file's text (and its notes file's text, if any), and the report."""
     countries_file, land_file = atlas_files(atlas)
     report = Report()
     lines = text.splitlines()
@@ -1301,13 +1509,24 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
         None,
     )
     travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
-    names = traveller_names(travellers_text)
-    if travellers and travellers_text and not names:
-        report.warn(
-            travellers.number,
-            "no traveller's name found in Travellers, so no text is checked for one",
+    # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
+    # written as a sentence it gives words that are not names, so then only without that list.
+    listed = traveller_names(travellers_text)
+    if not (";" in travellers_text or not page.private_words):
+        listed = ()
+    names = tuple(dict.fromkeys(page.private_words + listed))
+    if names:
+        report.notes.append(f"names checked for: {', '.join(names)}")
+    else:
+        unnamed = (
+            "no traveller's name found in Travellers and Private words is empty, "
+            "so no text is checked for one"
         )
-    screener = Screener(report, names + page.private_words)
+        if travellers:
+            report.warn(travellers.number, unnamed)
+        else:
+            report.warnings.append(unnamed)
+    screener = Screener(report, names)
 
     stops = parse_stops(page.stops, screener)
     if not stops:
@@ -1315,10 +1534,17 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     days, header = days_json(text, stops, screener)
     decided = [
-        d
-        for d in (screener.text(line, "a decision", "decision dropped") for line in page.decided)
-        if d
+        card
+        for line in page.decided
+        if (card := titled(line, screener, "a decision", "decision dropped"))
     ]
+    asked = header["questions"] if page.to_decide is None else page.to_decide
+    questions = [
+        card
+        for line in asked
+        if (card := titled(line, screener, "an open question", "open question dropped"))
+    ]
+    note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
     options = options_json(parts, screener)
 
@@ -1342,7 +1568,7 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
             }
         )
     document = {
-        "version": 1,
+        "version": VERSION,
         "attribution": Safe(ATTRIBUTION),
         "title": header["title"],
         "updated": header["updated"],
@@ -1351,37 +1577,96 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
         "stops": stop_json,
         "days": days,
         "decided": decided,
-        "questions": header["questions"],
+        "questions": questions,
         "options": options,
         "map": regional,
         "globe": globe,
+        "notes": note_copies,
     }
     data = encode(document)
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n", report
 
 
+# Inside the inert script element, `<` could close it and `&` or a line separator could be
+# misread; each is written as its JSON escape, which JSON.parse reads back unchanged.
+SCRIPT_ESCAPES = {
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "&": "\\u0026",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
+}
+
+
+def render(document: str, template: Path = TEMPLATE) -> str:
+    """The page: the template with the JSON in its data slot. Nothing else goes into markup."""
+    page = template.read_text(encoding="utf-8")
+    if page.count(SLOT) != 1:
+        raise ValueError(f"the page template must hold {SLOT} exactly once")
+    data = json.dumps(
+        json.loads(document), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    for char, escape in SCRIPT_ESCAPES.items():
+        data = data.replace(char, escape)
+    return page.replace(SLOT, data)
+
+
+def default_paths(trip: Path) -> tuple[Path, Path, Path]:
+    """The page, the JSON and the notes file next to a trip file."""
+    stem = trip.with_suffix("")
+    return (
+        stem.with_name(stem.name + SITE_SUFFIX),
+        stem.with_name(stem.name + DATA_SUFFIX),
+        stem.with_name(stem.name + NOTES_SUFFIX),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Write a trip file's trip site data as JSON.")
+    parser = argparse.ArgumentParser(
+        description="Write a trip file's trip site: the page and its JSON."
+    )
     parser.add_argument("trip", type=Path, help="the trip file, trips/<yyyy-mm>-<destination>.md")
-    parser.add_argument("--out", type=Path, help="write here instead of next to the trip file")
+    parser.add_argument("--out", type=Path, help="write the JSON here instead of <trip>.site.json")
+    parser.add_argument(
+        "--html-out", type=Path, help="write the page here instead of <trip>.site.html"
+    )
+    parser.add_argument("--json", action="store_true", help="write the JSON only, not the page")
+    parser.add_argument("--notes", type=Path, help="the notes copy, instead of <trip>.notes.json")
     parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
     args = parser.parse_args(argv)
 
     if not args.trip.is_file():
         print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
         return 2
-    out = args.out or args.trip.with_suffix(".json")
-    refusal = output_refusal(out)
-    if refusal:
-        print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
+    page_path, data_path, notes_path = default_paths(args.trip)
+    data_path = args.out or data_path
+    page_path = None if args.json else (args.html_out or page_path)
+    for out in (data_path, page_path):
+        refusal = out and output_refusal(out)
+        if refusal:
+            print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
+            return 2
+    notes_path = args.notes or notes_path
+    if args.notes and not notes_path.is_file():
+        print(f"trip-site: no such notes file: {notes_path}", file=sys.stderr)
         return 2
     try:
-        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas)
-    except (PageMissing, AtlasMissing) as error:
+        notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else None
+    except UnicodeDecodeError:
+        print(f"trip-site: the notes file is not UTF-8 text: {notes_path}", file=sys.stderr)
+        return 2
+    try:
+        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas, notes)
+    except (PageMissing, AtlasMissing, NotesUnreadable) as error:
         print(f"trip-site: {error}", file=sys.stderr)
         return 2
-    out.write_text(document, encoding="utf-8")
-    print(f"trip-site: wrote {out}")
+    data_path.write_text(document, encoding="utf-8")
+    print(f"trip-site: wrote {data_path}")
+    if page_path:
+        page_path.write_text(render(document), encoding="utf-8")
+        print(f"trip-site: wrote {page_path}")
+    if notes is not None:
+        print(f"trip-site: read the notes copy {notes_path}")
     print(report.text())
     return 0
 

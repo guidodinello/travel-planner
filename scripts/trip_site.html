@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Viaje</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The page template of scripts/trip_site.py. The script puts the trip's JSON into the data
+slot below and changes nothing else. Every value is drawn from that JSON with textContent or
+an attribute setter, never as markup. Edit this file, never a generated page. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700&family=Josefin+Sans:wght@600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#062f3b);--ink:light-dark(#0c3440,#eefafa);--soft:light-dark(#4a6a74,#a9cbd1);--sea:light-dark(#0b7a91,#07495a);--sea2:light-dark(#08667a,#053b49);--land:light-dark(#fff6d6,#d9d3ae);--land2:light-dark(#cfe3d0,#6f938c);--zone:light-dark(#e3f5f4,#0a3e4c);--line:light-dark(#bfdfe0,#1d5a68);--hot:#d3225f;--hotx:light-dark(#b81550,#ff9cbd);--lemon:#ffdc3d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Josefin Sans",Futura,"Trebuchet MS",sans-serif;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:8px}h3{font-size:22px}
+p{margin:0;max-width:68ch}a{color:var(--hotx)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px}
+:focus-visible{outline:3px solid var(--lemon);outline-offset:2px;box-shadow:0 0 0 2px #0c3440}
+.w{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+header{background:var(--sea);color:#fff;padding-top:26px}
+header .w{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end;justify-content:space-between}
+header p{font-weight:500}
+nav{display:flex;gap:4px;overflow-x:auto;margin-top:14px;width:100%}
+nav a{flex:none;color:#fff;text-decoration:none;font-weight:700;padding:11px 15px;border-radius:10px 10px 0 0;min-height:44px;display:flex;align-items:center}
+nav a[aria-current]{background:var(--bg);color:var(--ink)}
+nav a:focus-visible{outline-offset:-5px;box-shadow:inset 0 0 0 7px #0c3440}
+.sea{background:var(--sea);color:#fff}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding-block:14px}
+.bar button{padding:0 16px;border-radius:22px;background:var(--sea2);color:#fff;font-weight:700}
+.bar button[aria-pressed=true]{background:#fff;color:#0c3440}
+.bar #play{background:var(--lemon);color:#0c3440;margin-left:auto}
+.map{position:relative;max-width:1240px;margin:auto}
+.map svg{display:block;width:100%;height:auto}
+#ita{overflow:hidden;max-width:min(1240px,calc(78vh * var(--ar,1.6)))}
+@media(min-width:641px){#ita{border-radius:14px;outline:2px solid var(--sea2);margin-bottom:18px}}
+#glo svg{max-height:560px;min-height:330px}
+.leg{fill:none;stroke:var(--hot);stroke-width:3.5;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.leg.train,.leg.bus{stroke-dasharray:9 7}.leg.ferry{stroke-dasharray:2 7}.leg.on{stroke-width:6}
+.pin{position:absolute;width:44px;height:44px;margin:-22px;display:grid;place-items:center;padding:0}
+.pin b{min-width:28px;height:28px;padding:0 6px;border-radius:14px;background:var(--hot);color:#fff;border:2px solid #fff;display:grid;place-items:center;font-size:14px;line-height:1}
+.pin[aria-pressed=true]{z-index:2}
+.pin[aria-pressed=true] b{background:var(--lemon);color:#0c3440;min-width:36px;height:36px;border-radius:18px;font-size:17px}
+.pin span{position:absolute;color:#0c3440;font-weight:700;font-size:clamp(13px,1.4vw,17px);white-space:nowrap;text-shadow:0 0 3px #fff6d6,0 0 3px #fff6d6,0 0 5px #fff6d6,0 0 6px #fff6d6;pointer-events:none}
+#pins.crowded .pin:not([aria-pressed=true]) span{display:none}
+.wp{fill:#0c3440;font:500 calc(13.5px * var(--u,1)) Figtree,sans-serif;stroke:#fff6d6;stroke-width:calc(3px * var(--u,1));paint-order:stroke}
+.t span{bottom:38px}.b span{top:38px}.l span{right:40px}.r span{left:40px}
+.card{background:var(--bg);color:var(--ink)}
+.card .w{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:8px 40px;padding-block:26px 34px}
+.card .n{font-weight:700;color:var(--hotx)}
+.step{display:flex;gap:8px;margin-top:14px}.step button{padding:0 16px;border-radius:22px;background:var(--zone);font-weight:700}
+ul{margin:0;padding-left:20px}li{margin-block:4px}
+.view{padding-block:34px 60px}.view>.w>p{color:var(--soft)}
+[hidden]{display:none!important}
+.stop{margin-top:30px;display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:6px 36px}
+.stop>div:first-child{background:var(--sea);color:#fff;border-radius:14px;padding:18px;align-self:start}
+.stop .num{font:700 44px/1 "Josefin Sans",sans-serif;color:var(--lemon)}
+.day{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr);gap:0 16px;padding:13px 0;border-bottom:1px solid var(--line)}
+.day>b{font-size:15px;white-space:nowrap}.day>div>div+div{margin-top:12px}.day small,.row small{display:block;font-size:14px;color:var(--soft)}
+.day div p+p{margin-top:6px}
+.total{background:var(--lemon);color:#0c3440;border-radius:14px;padding:22px;margin-block:20px 10px;display:flex;flex-wrap:wrap;gap:6px 28px;align-items:center}
+.total b{font:700 clamp(38px,6vw,58px)/1 "Josefin Sans",sans-serif}.total p{flex:1 1 280px}
+.view h3{margin-top:26px}.stop h3{margin-top:4px}.stop .when{font-weight:700;margin-top:6px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t p" "d p";gap:4px 20px;padding:15px 0;border-bottom:1px solid var(--line)}
+.row>.t{grid-area:t;font-weight:700}.row>.d{grid-area:d}
+.row>.pr{grid-area:p;text-align:right;max-width:24ch;overflow-wrap:anywhere}.row>.pr b{display:block;font-size:19px}
+.row .x{font-size:15px;color:var(--soft)}
+.q{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px;margin-top:20px}
+.q div{background:var(--zone);border-radius:14px;padding:18px}.q h3{margin:0 0 6px;font-size:20px}
+.first div{background:var(--hot);color:#fff}#decided-box+#questions-box{margin-top:40px}
+form{background:var(--zone);border-radius:14px;padding:20px;margin-block:20px 34px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+label{display:grid;gap:5px;font-weight:700;font-size:15px}.full{grid-column:1/-1}
+select,textarea{font:400 16px/1.45 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--soft);border-radius:9px;padding:10px 12px;width:100%;min-height:46px}
+textarea{min-height:96px;resize:vertical}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.go{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:22px;background:var(--lemon);color:#0c3440;font-weight:700;text-decoration:none}
+#save{background:var(--hot);color:#fff}#save:disabled{opacity:.55}
+.note{padding:14px 0;border-bottom:1px solid var(--line);display:flex;gap:16px;justify-content:space-between;align-items:start}
+.note p{white-space:pre-wrap;overflow-wrap:anywhere}.note small{color:var(--soft);font-size:14px}.note button{color:var(--hotx);font-weight:700}
+footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}footer p+p{margin-top:6px}
+@media(max-width:640px){form{grid-template-columns:minmax(0,1fr)}nav{gap:0;justify-content:space-between}nav a{padding:11px 7px;font-size:14px}
+ .row{grid-template-columns:minmax(0,1fr);grid-template-areas:"t" "p" "d"}.row>.pr{text-align:left;max-width:none}.row>.pr b{font-size:17px}.wp{display:none}.stop>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}.stop .num{font-size:34px}.stop>div:first-child p{flex-basis:100%}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
+@media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}}
+</style></head><body>
+<header><div class="w"><h1 id="title"></h1><p id="dates"></p>
+<nav aria-label="Secciones"><a href="#mapa">Mapa</a><a href="#dias">Día por día</a><a href="#precios">Precios</a><a href="#pendientes">Falta decidir</a><a href="#notas">Notas</a></nav></div></header>
+<main>
+<section id="v-mapa"><div class="sea">
+<div class="w bar"><button type="button" id="b-ita" aria-pressed="true">La ruta</button><button type="button" id="b-glo" aria-pressed="false">Los vuelos</button><button type="button" id="play">Recorrer el viaje</button></div>
+<div class="map" id="ita"><svg id="ita-svg" role="img"><g id="land"></g><g id="legs"></g><g id="dots"></g><g id="veh"></g></svg><div id="pins"></div></div>
+<div class="map" id="glo" hidden><svg id="glo-svg" role="img" aria-label="Globo con los vuelos del viaje">
+<defs><radialGradient id="g" cx=".36" cy=".3" r=".8"><stop stop-color="#5fd0d8"/><stop offset="1" stop-color="#087087"/></radialGradient></defs>
+<g id="globe"></g><g id="plane"></g></svg></div></div>
+<div class="card" aria-live="polite"><div class="w" id="info"></div></div></section>
+<section id="v-dias" class="view" hidden><div class="w"><h2>Día por día</h2><p>El plan, día por día. Los horarios y precios son los de la búsqueda.</p><div id="days"></div></div></section>
+<section id="v-precios" class="view" hidden><div class="w"><h2>Precios</h2><p>Cada precio es lo que mostró una búsqueda en la fecha indicada. Los precios cambian, y esta página no reserva ni paga nada.</p><div id="total"></div><div id="prices"></div></div></section>
+<section id="v-pendientes" class="view" hidden><div class="w"><div id="decided-box"><h2>Ya decidido</h2><div class="q first" id="decided"></div></div><div id="questions-box"><h2>Falta decidir</h2><div class="q" id="questions"></div></div></div></section>
+<section id="v-notas" class="view" hidden><div class="w"><h2>Notas de la familia</h2><p>Lo que cada uno quiere ver, proponer o recordar. Cualquiera que tenga el enlace puede leer las notas publicadas.</p>
+<form id="nf"><label>Lugar<select id="n-stop"></select></label><label>Tipo<select id="n-kind"><option>Quiero ver</option><option>Propuesta</option><option>Nota</option></select></label>
+<label class="full">Tu nota<textarea id="n-text" maxlength="500" placeholder="Por ejemplo: me gustaría visitar el castillo"></textarea></label>
+<div class="acts full"><button class="go" id="save" type="submit" hidden>Guardar en la página</button><a class="go" id="wa" target="_blank" rel="noopener">Enviar por WhatsApp</a></div>
+<p class="full" id="n-msg" role="status">Con WhatsApp no hace falta tener cuenta: elegí el grupo de la familia y la nota se suma a la página en la próxima actualización.</p></form>
+<div id="notes"></div></div></section>
+</main>
+<footer><div class="w"><p>Precios de búsquedas, con su fuente y su fecha: cambian, y esta página no reserva ni paga nada. Las líneas del mapa muestran el orden del viaje, no el camino exacto.</p><p id="attribution"></p></div></footer>
+<script type="application/json" id="trip">__TRIP__</script>
+<script>{
+const D=JSON.parse(document.getElementById('trip').textContent);
+const $=id=>document.getElementById(id);
+const NS='http://www.w3.org/2000/svg';
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- building blocks: every value goes in as text or an attribute ----
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const svg=(tag,attrs={},text)=>{const e=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text!=null)e.textContent=text;return e};
+const https=url=>{try{return new URL(url).protocol==='https:'}catch{return false}};
+const link=(url,label,fallback)=>{if(typeof url!=='string'||!https(url))return null;const a=el('a','',label||fallback);a.href=url;a.target='_blank';a.rel='noopener';return a};
+const MONTHS=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const WEEK=['dom','lun','mar','mié','jue','vie','sáb'];
+const parts=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(d||'');return m?{y:+m[1],m:+m[2]-1,d:+m[3]}:null};
+const longDate=d=>{const p=parts(d);return p?`${p.d} de ${MONTHS[p.m]} de ${p.y}`:''};
+const shortDate=d=>{const p=parts(d);if(!p)return'';const w=new Date(Date.UTC(p.y,p.m,p.d)).getUTCDay();return`${WEEK[w]} ${p.d} ${MONTHS[p.m].slice(0,3)}`};
+const range=(a,b)=>{const p=parts(a),q=parts(b);if(!p)return'';if(!q)return'Desde el '+longDate(a);
+ if(p.y===q.y&&p.m===q.m)return`${p.d} al ${q.d} de ${MONTHS[p.m]} de ${p.y}`;
+ if(p.y===q.y)return`${p.d} de ${MONTHS[p.m]} al ${q.d} de ${MONTHS[q.m]} de ${p.y}`;return`${longDate(a)} al ${longDate(b)}`};
+const stay=(a,n)=>{const p=parts(a);if(!p)return'';const e=new Date(Date.UTC(p.y,p.m,p.d+(n||0))),q={m:e.getUTCMonth(),d:e.getUTCDate()};
+ if(!n)return`${p.d} de ${MONTHS[p.m]}`;return p.m===q.m?`${p.d} al ${q.d} de ${MONTHS[p.m]}`:`${p.d} de ${MONTHS[p.m]} al ${q.d} de ${MONTHS[q.m]}`};
+const dayOnly=d=>shortDate(d).replace(/ \S+$/,'');
+const nights=n=>n==null?'':`${n} noche${n===1?'':'s'}`;
+const BY={flight:'en avión',train:'en tren',bus:'en ómnibus',car:'en auto',ferry:'en ferry'};
+const SECTION={flights:'Vuelos',lodging:'Alojamiento',transport:'Traslados'};
+const priceText=p=>!p?'':p.text?p.text:`${p.amount} · ${p.source}, buscado el ${longDate(p.searched)}`;
+
+// ---- header and footer ----
+if(D.title){document.title=D.title;$('title').textContent=D.title}
+$('dates').textContent=range(D.dates&&D.dates.start,D.dates&&D.dates.end);
+$('attribution').textContent=D.attribution||'';
+
+// ---- which views have data ----
+const stops=D.stops||[],days=D.days||[],options=D.options||[],decided=D.decided||[],questions=D.questions||[];
+const VIEWS={mapa:stops.length>0,dias:days.length>0,precios:!!D.total||options.length>0,pendientes:decided.length+questions.length>0,notas:true};
+document.querySelectorAll('nav a').forEach(a=>{if(!VIEWS[a.hash.slice(1)])a.remove()});
+const views=Object.keys(VIEWS).filter(v=>VIEWS[v]);
+
+// ---- the route map ----
+const M=D.map,G=D.globe;
+const ita=$('ita'),itaSvg=$('ita-svg');
+itaSvg.setAttribute('viewBox',`0 0 ${M.width} ${M.height}`);
+itaSvg.setAttribute('aria-label','Mapa de la ruta: '+stops.map(s=>s.name).join(', '));
+ita.style.setProperty('--ar',String(M.width/M.height));
+for(const d of M.land_other||[])$('land').append(svg('path',{d,fill:'var(--land2)','fill-rule':'evenodd'}));
+for(const d of M.land_stops||[])$('land').append(svg('path',{d,fill:'var(--land)','fill-rule':'evenodd'}));
+const legs=(M.legs||[]).map(l=>{const p=svg('path',{d:l.path,class:'leg '+(l.by||'')});$('legs').append(p);return p});
+for(const w of M.waypoints||[]){$('dots').append(svg('circle',{cx:w.x,cy:w.y,r:4,fill:'#0c3440'}));
+ const right=w.x<M.width*.8;$('dots').append(svg('text',{class:'wp',x:w.x+(right?8:-8),y:w.y+4,'text-anchor':right?'start':'end'},w.name))}
+const SIDE={right:'r',left:'l',top:'t',bottom:'b'};
+// Stops at the same place (back to a base town) share one pin, which steps through them.
+const groups=[];stops.forEach((s,i)=>{const g=groups.find(g=>Math.abs(g.x-s.x)<1&&Math.abs(g.y-s.y)<1);if(g)g.at.push(i);else groups.push({x:s.x,y:s.y,at:[i]})});
+const pins=groups.map((g,k)=>{const s=stops[g.at[0]],b=el('button','pin '+(SIDE[s.label]||'r'));b.type='button';b.dataset.g=k;
+ b.style.left=(100*g.x/M.width)+'%';b.style.top=(100*g.y/M.height)+'%';b.setAttribute('aria-pressed','false');
+ b.setAttribute('aria-label',g.at.map(i=>`${i+1}. ${stops[i].name}`).join(', '));
+ b.append(el('b','',g.at.map(i=>i+1).join('·')),el('span','',[...new Set(g.at.map(i=>stops[i].name))].join(' / ')));$('pins').append(b);return b});
+// At this width a name that runs off the map moves to the other side of its pin; if names
+// still cover each other or another pin, they show only for the selected stop.
+const crowd=()=>{const box=$('pins');box.classList.remove('crowded');if(ita.hidden)return;
+ // SVG text is in map units: --u keeps the waypoints' names at 13.5 screen pixels.
+ itaSvg.style.setProperty('--u',String(M.width/(ita.clientWidth||M.width)));
+ const w=ita.getBoundingClientRect(),span=p=>p.querySelector('span').getBoundingClientRect();
+ pins.forEach((p,k)=>{const side=SIDE[stops[groups[k].at[0]].label]||'r';p.className='pin '+side;const a=span(p);
+  if(a.right>w.right)p.className='pin l';else if(a.left<w.left)p.className='pin r'});
+ const r=pins.map(span),d=pins.map(p=>p.querySelector('b').getBoundingClientRect());
+ const hit=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+ const bad=r.some((a,i)=>a.left<w.left||a.right>w.right||r.some((b,j)=>j>i&&hit(a,b))||d.some((b,j)=>j!==i&&hit(a,b)));
+ box.classList.toggle('crowded',bad)};
+addEventListener('resize',crowd);
+
+// ---- vehicles: constant drawings, pointing right ----
+const ART={
+ plane:[['path',{d:'M22 0L8-3-2-16H-7L-1-3-12-2-17-8H-21L-18 0-21 8H-17L-12 2-1 3-7 16H-2L8 3Z',fill:'#fff',stroke:'#0c3440','stroke-width':1.6}]],
+ car:[['path',{d:'M-17 6V-1L-11-3-6-11H6L12-3 17-1V6Z',fill:'#ffdc3d',stroke:'#0c3440','stroke-width':1.8}],['path',{d:'M-7-3-4-8H-1V-3ZM2-3V-8H5L8-3Z',fill:'#0c3440'}],['circle',{cx:-9,cy:6,r:4,fill:'#0c3440'}],['circle',{cx:9,cy:6,r:4,fill:'#0c3440'}]],
+ train:[['path',{d:'M-22 6V-9H8C16-9 22-1 22 6Z',fill:'#fff',stroke:'#0c3440','stroke-width':1.8}],['path',{d:'M-18-5H-11V0H-18ZM-8-5H-1V0H-8ZM2-5H8L13 0H2Z',fill:'#0c3440'}],['path',{d:'M-22 4H21',stroke:'#d3225f','stroke-width':3}]],
+ bus:[['path',{d:'M-21 6V-11H17C20-11 21-9 21-6V6Z',fill:'#fff',stroke:'#0c3440','stroke-width':1.8}],['path',{d:'M-17-7H-10V-1H-17ZM-7-7H0V-1H-7ZM3-7H10V-1H3ZM13-7H18V2H13Z',fill:'#0c3440'}],['circle',{cx:-12,cy:6,r:4,fill:'#0c3440'}],['circle',{cx:11,cy:6,r:4,fill:'#0c3440'}]],
+ ferry:[['path',{d:'M-23-1H23L16 9H-17Z',fill:'#fff',stroke:'#0c3440','stroke-width':1.8}],['path',{d:'M-11-1V-9H9V-1Z',fill:'#ffdc3d',stroke:'#0c3440','stroke-width':1.6}],['path',{d:'M-7-6H-3M1-6H5',stroke:'#0c3440','stroke-width':2.4}],['path',{d:'M-19 5H18',stroke:'#d3225f','stroke-width':2.4}]]};
+const KIND={flight:'plane',train:'train',bus:'bus',car:'car',ferry:'ferry'};
+let raf=0,drawn={};
+const put=(g,p,t,kind,sc)=>{if(drawn[g.id]!==kind){g.replaceChildren(...ART[kind].map(([tag,a])=>svg(tag,a)));drawn[g.id]=kind}
+ const n=p.getTotalLength(),a=p.getPointAtLength(n*t),b=p.getPointAtLength(Math.min(n,n*t+2)),c=p.getPointAtLength(Math.max(0,n*t-2)),r=Math.atan2(b.y-c.y,b.x-c.x)*180/Math.PI;
+ const turn=kind==='plane'?`rotate(${r})`:b.x<c.x?'scale(-1 1)':'';
+ g.setAttribute('transform',`translate(${a.x} ${a.y-(kind==='plane'?0:16)}) ${turn} scale(${sc})`)};
+const size=()=>Math.min(2.4,Math.max(1,900/(ita.clientWidth||900)))*M.width/1000;
+const go=(g,p,kind,sc,ms)=>new Promise(ok=>{cancelAnimationFrame(raf);if(still){put(g,p,1,kind,sc);return ok()}
+ const t0=performance.now(),f=t=>{const x=Math.min(1,(t-t0)/ms),e=x<.5?2*x*x:1-((2-2*x)**2)/2;put(g,p,e,kind,sc);x<1?raf=requestAnimationFrame(f):ok()};raf=requestAnimationFrame(f)});
+
+// ---- the card under the map ----
+const card=(left,right)=>{const a=el('div'),b=el('div');a.append(...left);b.append(...right);$('info').replaceChildren(a,b)};
+const stepButtons=()=>{const s=el('div','step');for(const[d,t]of[[-1,'Anterior'],[1,'Siguiente']]){const b=el('button','',t);b.type='button';b.dataset.s=d;s.append(b)}return s};
+let cur=0,run=0;
+const show=i=>{cur=i;const s=stops[i];
+ pins.forEach((b,k)=>b.setAttribute('aria-pressed',String(groups[k].at.includes(i))));legs.forEach((p,j)=>p.classList.toggle('on',j===i-1));
+ const head=el('p','n',[shortDate(s.arrive),nights(s.nights)].filter(Boolean).join(', '));
+ const right=[];if(s.by)right.push(el('p','','Se llega '+BY[s.by]+'.'));
+ const mine=days.filter(d=>d.stop===s.id);
+ if(mine.length){const ul=el('ul');for(const d of mine){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):d.label||'Día '+d.number)+': '),document.createTextNode(d.items.map(x=>x.title).join(' · ')));ul.append(li)}right.push(ul)}
+ const a=el('a','','Dejar una nota sobre '+s.name);a.href='#notas';a.dataset.note=s.id;const p=el('p');p.style.marginTop='12px';p.append(a);right.push(p);
+ card([el('h2','',`${i+1}. ${s.name}`),head,stepButtons()],right);
+ crowd();
+ $('veh').replaceChildren();drawn.veh=null;
+ const leg=legs[i-1],by=M.legs&&M.legs[i-1]&&M.legs[i-1].by;
+ return leg&&KIND[by]?go($('veh'),leg,KIND[by],size(),1500):Promise.resolve()};
+
+// ---- the globe ----
+const flightItems=days.flatMap(d=>d.items.filter(x=>x.kind==='flight').map(x=>[d,x]));
+const flightCard=()=>{const ul=el('ul');for(const[d,x]of flightItems){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):'Día '+d.number)+': '),document.createTextNode(x.title));if(x.price)li.append(el('small','',' '+priceText(x.price)));ul.append(li)}
+ card([el('h2','','Los vuelos')],flightItems.length?[ul]:[])};
+let flights=[];
+// Airports' names on the globe: the first spot (beside, then below or above) that covers no other
+// name or dot. Widths are estimated, because the globe is hidden when it is drawn.
+const placed=[],box=(x,y,w,anchor)=>({x0:anchor==='end'?x-w:x,x1:anchor==='end'?x:x+w,y0:y-17,y1:y+5});
+const hits=(r,q)=>r.x0<q.x1&&q.x0<r.x1&&r.y0<q.y1&&q.y0<r.y1;
+const place=(a,right)=>{const w=a.name.length*12,dots=G.airports.filter(x=>x.visible&&x!==a).map(x=>({x0:x.x-6,x1:x.x+6,y0:x.y-6,y1:x.y+6}));
+ const side=right?['start',10]:['end',-10],other=right?['end',-10]:['start',10];
+ for(const[[anchor,dx],dy]of[[side,7],[other,7],[side,30],[side,-14],[other,30],[other,-14]]){const at={x:a.x+dx,y:a.y+dy,anchor},r=box(at.x,at.y,w,anchor);
+  if(!placed.some(q=>hits(r,q))&&!dots.some(q=>hits(r,q))){placed.push(r);return at}}
+ const at={x:a.x+side[1],y:a.y+7,anchor:side[0]};placed.push(box(at.x,at.y,w,at.anchor));return at};
+if(G){const c=G.size/2,R=G.radius,g=$('globe');$('glo-svg').setAttribute('viewBox',`0 0 ${G.size} ${G.size}`);
+ g.append(svg('circle',{cx:c+8,cy:c+10,r:R,fill:'var(--sea2)'}),svg('circle',{cx:c,cy:c,r:R,fill:'url(#g)'}));
+ g.append(svg('path',{d:G.graticule,fill:'none',stroke:'#fff','stroke-opacity':.22,'stroke-width':1}));
+ for(const d of G.land)g.append(svg('path',{d,fill:'var(--land)'}));
+ flights=G.flights.map(f=>{const p=svg('path',{d:f.path,class:'leg'});g.append(p);return p});
+ for(const a of G.airports.filter(x=>x.visible)){const right=a.x<G.size*.7;g.append(svg('circle',{cx:a.x,cy:a.y,r:5,fill:'#0c3440',stroke:'#fff','stroke-width':2}));
+  const at=place(a,right);g.append(svg('text',{x:at.x,y:at.y,'text-anchor':at.anchor,'font-family':'Figtree,sans-serif','font-weight':700,'font-size':21,fill:'#0c3440',stroke:'#fff6d6','stroke-width':4,'paint-order':'stroke'},a.name))}}
+else $('b-glo').remove();
+const globe=async on=>{if(!G)return;$('glo').hidden=!on;ita.hidden=on;$('b-glo').setAttribute('aria-pressed',String(on));$('b-ita').setAttribute('aria-pressed',String(!on));
+ if(on){flightCard();$('veh').replaceChildren();for(const f of flights){if($('glo').hidden)break;await go($('plane'),f,'plane',1.2,flights.length>1?1800:2600)}}};
+
+// ---- buttons ----
+const wait=ms=>new Promise(r=>setTimeout(r,still?0:ms));
+const stop=()=>{run++;$('play').textContent='Recorrer el viaje';delete $('play').dataset.on};
+$('play').onclick=async()=>{if($('play').dataset.on)return stop();const me=++run;$('play').dataset.on='1';$('play').textContent='Detener';
+ if(G){await globe(true);await wait(900);if(me!==run)return;globe(false)}
+ for(let i=0;i<stops.length;i++){await show(i);await wait(1500);if(me!==run)return}stop()};
+if(G)$('b-glo').onclick=()=>{stop();globe(true)};
+$('b-ita').onclick=()=>{stop();globe(false);show(cur)};
+$('pins').onclick=e=>{const b=e.target.closest('.pin');if(!b)return;const g=groups[+b.dataset.g].at;stop();show(g.includes(cur)?g[(g.indexOf(cur)+1)%g.length]:g[0])};
+$('info').onclick=e=>{const b=e.target.closest('[data-s]');if(b){const d=+b.dataset.s;stop();show((cur+d+stops.length)%stops.length);$('info').querySelector(`[data-s="${d}"]`).focus({preventScroll:true})}
+ const a=e.target.closest('[data-note]');if(a){$('n-stop').value=a.dataset.note;wa()}};
+
+// ---- day by day ----
+const itemBlock=x=>{const box=el('div'),t=el('p');const when=[x.start,x.end].filter(Boolean).join('–');
+ if(when)t.append(el('b','',when+' '));t.append(document.createTextNode(x.title));box.append(t);
+ for(const n of x.notes||[])box.append(el('small','',n));
+ if(x.price)box.append(el('small','',priceText(x.price)));
+ const a=link(x.link,x.link_label,'Ver el enlace');if(a){const s=el('small');s.append(a);box.append(s)}return box};
+{let group=null;const out=$('days');
+ for(const d of days){if(!group||group.stop!==d.stop){const s=stops.findIndex(x=>x.id===d.stop),wrap=el('div','stop'),side=el('div');
+   if(s>=0)side.append(el('div','num',String(s+1)),el('h3','',stops[s].name),el('p','when',stay(stops[s].arrive,stops[s].nights)),el('p','',nights(stops[s].nights)));else side.append(el('h3','','El viaje de ida'));
+   group={stop:d.stop,body:el('div')};wrap.append(side,group.body);out.append(wrap)}
+  const row=el('div','day');row.append(el('b','',d.date?(d.stop?dayOnly(d.date):shortDate(d.date)):d.label||'Día '+d.number));const list=el('div');for(const x of d.items)list.append(itemBlock(x));row.append(list);group.body.append(row)}}
+
+// ---- prices ----
+// A leading amount and its currency: "664 USD", "US$ 1.200 USD"; the rest is what it covers.
+const AMOUNT=/^(\D{0,12}?\d[\d.,]*\s*[A-Z]{3})[\s,;:]*(.*)$/;
+if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total');
+ box.append(el('b','',m?m[1]:D.total),el('p','',m&&m[2]?m[2]:'Total estimado.'));$('total').append(box)}
+{const groups=new Map();for(const o of options){const k=o.group||SECTION[o.section]||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}
+ for(const[k,list]of groups){if(k)$('prices').append(el('h3','',k));
+  for(const o of list){const row=el('div','row'),more=el('div','d'),pr=el('div','pr');
+   if(o.note)more.append(el('small','',o.note));if(o.price)more.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
+   const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);more.append(s)}
+   const m=o.price&&AMOUNT.exec(o.price);
+   if(m){pr.append(el('b','',m[1]));if(m[2])pr.append(el('small','',m[2]))}else pr.append(el('small','x',o.price||'sin precio'));
+   row.append(el('p','t',o.title),pr,more);$('prices').append(row)}}}
+
+// ---- decided and to decide ----
+const cards=(box,list)=>{for(const c of list){const d=el('div');if(c.title)d.append(el('h3','',c.title));d.append(el('p','',c.text));box.append(d)}};
+cards($('decided'),decided);cards($('questions'),questions);
+$('decided-box').hidden=!decided.length;$('questions-box').hidden=!questions.length;
+
+// ---- notes ----
+// The copy built into the page, for readers with no account: {id,stop,kind,text,src}.
+const SAVED=D.notes||[];
+const places=[['viaje','Todo el viaje'],...stops.map(s=>[s.id,s.name])];
+$('n-stop').append(...places.map(([k,n])=>{const o=el('option','',n);o.value=k;return o}));
+let live=null,names={},uid=null,DB=null,busy=false;
+const say=m=>$('n-msg').textContent=m;
+const draw=()=>{const all=live?[...live,...SAVED.filter(n=>n.src==='wa')]:SAVED,box=$('notes');box.replaceChildren();
+ if(!all.length)return box.append(el('p','','Todavía no hay notas. La primera puede ser tuya.'));
+ for(const[k,n]of places){const ns=all.filter(x=>(places.some(p=>p[0]===x.stop)?x.stop:'viaje')===k);if(!ns.length)continue;box.append(el('h3','',n));
+  for(const x of ns){const d=el('div','note'),c=el('div');c.append(el('p','',x.text),el('small','',[x.kind,x.by&&(x.by===uid?'Tuya':names[x.by]&&names[x.by].name)].filter(Boolean).join(', ')));d.append(c);
+   if(x.by&&x.by===uid){const b=el('button','','Borrar');b.type='button';b.setAttribute('aria-label','Borrar la nota: '+x.text.slice(0,60));b.onclick=()=>change(l=>l.filter(i=>i.id!==x.id),'Nota borrada.');d.append(b)}box.append(d)}}};
+const wa=()=>{const p=places.find(x=>x[0]===$('n-stop').value)[1],x=$('n-text').value.trim();$('wa').href='https://wa.me/?text='+encodeURIComponent(`📍 ${p} · ${$('n-kind').value}: ${x}`)};
+const change=async(f,ok)=>{if(busy||!DB||!uid)return false;busy=$('save').disabled=true;say('Guardando…');
+ try{const d=DB.doc('notes/'+uid),s=await d.get();if(s.metadata&&s.metadata.fromCache)throw 0;const items=(s.data()&&s.data().items)||[];await d.set({items:f(structuredClone(items))});say(ok);return true}
+ catch(e){say(e&&e.code==='invalid_argument'?'Tu invitación no permite guardar notas acá. Mandala por WhatsApp; el texto sigue en el formulario.':'No se pudo guardar. Probá de nuevo o mandala por WhatsApp; el texto sigue en el formulario.');return false}
+ finally{busy=$('save').disabled=false}};
+$('nf').oninput=wa;$('wa').onclick=e=>{if(!$('n-text').value.trim()){e.preventDefault();say('Escribí la nota primero.');$('n-text').focus()}};
+$('nf').onsubmit=async e=>{e.preventDefault();const text=$('n-text').value.trim();if(!text){say('Escribí la nota primero.');return $('n-text').focus()}
+ const n={id:crypto.randomUUID(),stop:$('n-stop').value,kind:$('n-kind').value,text,at:new Date().toISOString()};
+ if(await change(l=>[...l,n],'Nota guardada.')){if($('n-text').value.trim()===text)$('n-text').value='';wa()}};
+wa();draw();
+// The artifact's database, when the host offers one. The page never waits for it.
+(async()=>{const use=window.claude&&window.claude.use;if(!use)return;const[db,user]=await Promise.all([use('db'),use('user')]);if(!db)return;DB=db;
+ uid=user?(await user.id())??null:null;
+ // can() answering null means "not told": the button stays and a refused write decides.
+ if(uid&&await user.can('data.write')!==false){$('save').hidden=false;say('Podés guardar la nota en la página o mandarla por WhatsApp.')}
+ const late=setTimeout(()=>say('Las notas nuevas tardan en cargar. Abajo puede faltar alguna.'),10000);
+ db.collection('notes').onSnapshot(async s=>{if(s.metadata.fromCache&&!live&&s.empty)return;if(!s.metadata.fromCache)clearTimeout(late);
+  live=s.docs.flatMap(d=>{const i=d.data()&&d.data().items;return Array.isArray(i)?i.filter(n=>n&&typeof n.text==='string').map(n=>({id:n.id,stop:places.some(p=>p[0]===n.stop)?n.stop:'viaje',kind:String(n.kind||'Nota'),text:n.text,at:String(n.at||''),by:d.id})):[]}).sort((a,b)=>a.at<b.at?-1:1);
+  draw();const ids=[...new Set(live.map(n=>n.by))];if(user&&ids.length){names=await user.profiles(ids)||{};draw()}},
+  ()=>{clearTimeout(late);$('save').hidden=true;say('No se pudieron cargar las notas nuevas. Podés mandar la tuya por WhatsApp.')})})().catch(()=>{});
+
+// ---- tabs, by hash ----
+const route=()=>{const want=location.hash.slice(1),h=views.includes(want)?want:views[0];
+ Object.keys(VIEWS).forEach(x=>$('v-'+x).hidden=x!==h);
+ document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ const on=document.querySelector('nav [aria-current]');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});
+ if(h!=='mapa')stop();else crowd();scrollTo(0,0)};
+addEventListener('hashchange',route);route();show(0);
+}</script></body></html>
