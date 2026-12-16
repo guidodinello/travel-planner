@@ -354,7 +354,9 @@ const order=[...VOTES.filter(v=>v.status!=='decided'),...VOTES.filter(v=>v.statu
 const items=d=>{const i=d&&d.items;return i&&typeof i==='object'&&!Array.isArray(i)?i:{}};
 const read=(v,i)=>{const x=Object.hasOwn(i,v.id)?i[v.id]:null;if(!x||typeof x!=='object'||!choices(v).includes(x.choice))return null;
  return{choice:x.choice,comment:x.choice===NONE&&typeof x.comment==='string'&&x.comment.length<=COMMENT_MAX?x.comment.trim():''}};
-let ballots=null,mine={},vnames={},vbusy=false,openV=null;
+// touched: the reader changed the form since it was opened or last saved; shown: the stored
+// vote the form was last set to. A later snapshot fills the form only when it is untouched.
+let ballots=null,mine={},vnames={},vbusy=false,openV=null,touched=false,shown='';
 const who=id=>id===uid?'Vos':vnames[id]&&vnames[id].name||'';
 // The copy's db votes are replaced by the live ones; WhatsApp votes always count.
 const tally=v=>{const n=new Map(choices(v).map(k=>[k,0])),by=new Map(),notes=[];
@@ -389,23 +391,29 @@ const vhello=v=>{const m=myVote(v);vsay(m?`Votaste por ${optTitle(m.choice)}. Po
 const openVote=v=>{openV=v;$('vote-index').hidden=!!v;$('vote-page').hidden=!v;if(!v)return;
  $('vq').textContent=v.question;$('vd').textContent=v.detail||'';$('vopts').replaceChildren(...v.options.map(o=>optCard(v,o)));
  const done=v.status==='decided';$('vf').hidden=done;$('vdone').hidden=!done;$('vdone').textContent=done?`Decidido: ${optTitle(v.chosen)}. Los votos quedan como referencia.`:'';
- const m=myVote(v),box=$('vchoices');box.replaceChildren();
- for(const k of choices(v)){const l=el('label','ch'),r=el('input');r.type='radio';r.name='vote';r.value=k;r.checked=!!m&&m.choice===k;l.append(r,document.createTextNode(optTitle(k)));box.append(l)}
- $('vc').value=m?m.comment:'';$('vc').disabled=!(m&&m.choice===NONE);
+ const box=$('vchoices');box.replaceChildren();
+ for(const k of choices(v)){const l=el('label','ch'),r=el('input');r.type='radio';r.name='vote';r.value=k;l.append(r,document.createTextNode(optTitle(k)));box.append(l)}
  const next=order.filter(x=>x.status==='open'&&x!==v),after=next.find(x=>order.indexOf(x)>order.indexOf(v))||next[0];
  $('vnext').hidden=!after;if(after)$('vnext').href='#votar-'+after.id;
- vstate(v);vhello(v);vwa();drawResults(v)};
-const drawVotes=()=>{if(!VOTES.length)return;drawIndex();if(openV){vstate(openV);drawResults(openV)}};
-const vchange=async(f,ok)=>{if(vbusy||!DB||!uid)return false;vbusy=$('vsave').disabled=$('vdel').disabled=true;vsay('Guardando…');
- try{const d=DB.doc('votes/'+uid),s=await d.get();if(s.metadata&&s.metadata.fromCache)throw 0;const i=structuredClone(items(s.data()));f(i);await d.set({items:i});mine=i;vsay(ok);drawVotes();return true}
- catch(e){vsay(e&&e.code==='invalid_argument'?'Tu invitación no permite votar acá. Votá por WhatsApp; tu elección sigue marcada.':'No se pudo guardar el voto. Probá de nuevo o votá por WhatsApp; tu elección sigue marcada.');return false}
+ touched=false;vfill(v);vstate(v);drawResults(v)};
+// The form set to the reader's stored vote, without moving the focus.
+const vfill=v=>{const m=myVote(v);shown=JSON.stringify(m);
+ for(const r of $('vchoices').querySelectorAll('input'))r.checked=!!m&&m.choice===r.value;
+ $('vc').value=m?m.comment:'';$('vc').disabled=!(m&&m.choice===NONE);vhello(v);vwa()};
+const drawVotes=()=>{if(!VOTES.length)return;drawIndex();if(!openV)return;vstate(openV);drawResults(openV);
+ if(JSON.stringify(myVote(openV))!==shown){if(touched)shown=JSON.stringify(myVote(openV));else vfill(openV)}};
+// The result is said only on the subpage of the vote that was saved.
+const vchange=async(v,f,ok)=>{if(vbusy||!DB||!uid)return false;const here=m=>{if(openV===v)vsay(m)};vbusy=$('vsave').disabled=$('vdel').disabled=true;here('Guardando…');
+ try{const d=DB.doc('votes/'+uid),s=await d.get();if(s.metadata&&s.metadata.fromCache)throw 0;const i=structuredClone(items(s.data()));f(i);await d.set({items:i});mine=i;
+  if(openV===v)shown=JSON.stringify(myVote(v));here(ok);drawVotes();if(openV===v)touched=false;return true}
+ catch(e){here(e&&e.code==='invalid_argument'?'Tu invitación no permite votar acá. Votá por WhatsApp; tu elección sigue marcada.':'No se pudo guardar el voto. Probá de nuevo o votá por WhatsApp; tu elección sigue marcada.');return false}
  finally{vbusy=$('vsave').disabled=$('vdel').disabled=false}};
-$('vf').onchange=()=>{$('vc').disabled=picked()!==NONE;vwa()};$('vf').oninput=vwa;
+$('vf').onchange=()=>{touched=true;$('vc').disabled=picked()!==NONE;vwa()};$('vf').oninput=()=>{touched=true;vwa()};
 $('vwa').onclick=e=>{if(!picked()){e.preventDefault();vsay('Elegí una opción primero.')}};
 $('vf').onsubmit=async e=>{e.preventDefault();const v=openV,k=picked();if(!v)return;if(!k)return vsay('Elegí una opción primero.');
  const vote={choice:k,comment:k===NONE?$('vc').value.trim().slice(0,COMMENT_MAX):''};
- await vchange(i=>{i[v.id]=vote},`Voto guardado: ${optTitle(k)}. Podés cambiarlo cuando quieras.`)};
-$('vdel').onclick=async()=>{const v=openV;if(v&&await vchange(i=>{delete i[v.id]},'Voto retirado.')){for(const r of $('vchoices').querySelectorAll('input'))r.checked=false;$('vc').value='';$('vc').disabled=true;vwa()}};
+ await vchange(v,i=>{i[v.id]=vote},`Voto guardado: ${optTitle(k)}. Podés cambiarlo cuando quieras.`)};
+$('vdel').onclick=async()=>{const v=openV;if(v&&await vchange(v,i=>{delete i[v.id]},'Voto retirado.')&&openV===v){for(const r of $('vchoices').querySelectorAll('input'))r.checked=false;$('vc').value='';$('vc').disabled=true;vwa()}};
 {const open=VOTES.filter(v=>v.status==='open').length;if(open){const a=$('vote-hint').firstChild;a.textContent=open===1?'Hay 1 votación abierta: votá acá.':`Hay ${open} votaciones abiertas: votá acá.`;$('vote-hint').hidden=false}}
 drawVotes();
 

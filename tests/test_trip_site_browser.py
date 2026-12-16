@@ -566,6 +566,62 @@ def test_voting_changing_and_withdrawing_a_vote(browser, server, mode):
     assert "Todavía no votaste" in browser.js(CARDS)[0]
 
 
+CHECKED = "return document.querySelector('#vchoices input:checked')?.value ?? null"
+
+
+def test_a_returning_voter_sees_the_stored_vote_when_it_arrives_after_the_subpage(browser, server):
+    go(browser, server, "lisboa", mode="voted", hash_=SUBPAGE)
+    assert browser.js(CHECKED) is None  # the snapshot is not there yet
+
+    browser.until(lambda: browser.js(CHECKED) == "graca", timeout=5)
+    assert text_of(browser, "vmsg").startswith("Votaste por Departamento con cocina.")
+    assert visible(browser, "#vdel")
+    assert "%E2%86%92%20Departamento%20con%20cocina" in browser.js(
+        "return document.getElementById('vwa').href"
+    )
+    assert browser.js("return document.activeElement.id") == "vq"
+
+
+def test_a_late_snapshot_never_overwrites_a_choice_the_reader_made(browser, server):
+    go(browser, server, "lisboa", mode="voted", hash_=SUBPAGE)
+    browser.click('#vchoices input[value="miradouro"]')
+
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"), timeout=5)
+    browser.until(lambda: visible(browser, "#vdel"))
+    assert browser.js(CHECKED) == "miradouro"
+    assert "Hotel%20chico%20en%20Alfama" in browser.js("return document.getElementById('vwa').href")
+
+
+def test_a_vote_changed_on_another_device_fills_an_untouched_form(browser, server):
+    go(browser, server, "lisboa", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    assert browser.js(CHECKED) is None
+
+    browser.js(
+        "window.__store['votes/yo']={items:{'alojamiento-lisboa':"
+        "{choice:'ninguna',comment:'Muy lejos'}}};window.__emit()"
+    )
+    browser.until(lambda: browser.js(CHECKED) == "ninguna")
+    assert browser.js("return document.getElementById('vc').value") == "Muy lejos"
+    assert not browser.js("return document.getElementById('vc').disabled")
+
+
+def test_a_save_that_ends_on_another_subpage_says_nothing_there(browser, server):
+    go(browser, server, "lisboa", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    browser.click('#vchoices input[value="graca"]')
+    browser.click("#vsave")
+    browser.js("location.hash='#votar-ir-a-sintra'")
+    browser.until(lambda: browser.js("return window.__store['votes/yo']") is not None)
+    browser.until(lambda: not browser.js("return document.getElementById('vsave').disabled"))
+    assert "Voto guardado" not in text_of(browser, "vmsg")
+    assert text_of(browser, "vq") == "¿Cómo vamos a Sintra?"
+    browser.click(".back")
+    browser.until(lambda: visible(browser, "#vote-index"))
+    assert "Todavía no votaste" not in browser.js(CARDS)[0]
+
+
 def test_a_refused_vote_keeps_the_choice_and_says_why(browser, server):
     go(browser, server, "lisboa", mode="refused", hash_=SUBPAGE)
     browser.until(lambda: visible(browser, "#vsave"))
