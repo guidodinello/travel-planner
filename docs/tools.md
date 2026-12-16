@@ -122,9 +122,9 @@ Notes from the last check:
   were in both, and on both Skiplagged was lower (50.16 against 54.26 USD a night, Agoda;
   74.95 against 85.06, Trip.com); whether Skiplagged's prices include taxes is not known.
   Offers came from Booking.com (20 properties), Agoda (20), Trip.com (18), Expedia (17),
-  Hotels.com (16) and Hostelworld (2). **Why on**, the orchestrator's choice (2026-12-16), which the owner can
-  reverse: three conditions, independent prices, working links and totals with taxes. Its prices come
-  from the booking sites themselves, Booking.com's included, which no other source here
+  Hotels.com (16) and Hostelworld (2). **Why on**, the orchestrator's choice (2026-12-16),
+  which the owner can reverse: three conditions, independent prices, working links and totals
+  with taxes. Its prices come from the booking sites themselves, Booking.com's included, which no other source here
   reads; both links opened showed the offer at the price returned; both totals included
   taxes. It did not win on price. **Terms:** the B2A terms (2026-05-28) offer the API free
   "under fair-use limits", may revoke keys for "scraping at scale", and forbid users to
