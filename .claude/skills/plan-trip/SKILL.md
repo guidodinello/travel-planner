@@ -109,6 +109,21 @@ A leg is the move from one stop of the chosen route to the next. For each leg:
   **Stop** at each stop for the owner's choice, or once for all stops if the owner prefers.
 - **Day by day**: one `### Day N, yyyy-mm-dd` per day, from the flights, the legs, the stays
   and the research, in the format the template describes. Respect the pace from Phase 1.
+- **Tips for each stop**, once the route, the lodging and the day by day are set: 3 to 5 per
+  stop, written under `## Tips` in the format `trips/_template.md` describes, in Spanish.
+  - Ideas come from the travellers' forums, through the routing table ("What travellers say").
+  - Anything that can cost money or a visit (a restricted traffic zone, a ticket to buy ahead,
+    opening hours, a closing day) is checked on the official site of the place, the operator or
+    the authority, and its source is `Oficial`. A tip that only a forum supports stays
+    `Viajeros`.
+  - Each tip links the page it came from: no link, no tip. Open each link once, as "Prices"
+    asks for an offer, and within "Sites' robots.txt"; drop a tip whose page does not say it.
+  - A `Viajeros` source gives the post's date, or says `sin fecha a la vista`.
+  - Check each tip against the trip's own dates and times in "Day by day": a car that must
+    leave before a restricted zone opens, a museum closed on the day it is planned, a ticket
+    that sells out before the date. Say the clash to the owner; never quietly drop it.
+
+  **Stop:** show the tips with their links; the owner keeps, changes or drops each.
 - **Budget**: estimates from the price lines already in the file; a converted amount follows
   "Weather, money and visas". What no source priced stays empty and goes to "Open questions".
 - **Open questions**: everything still `open`, and who answers it.
