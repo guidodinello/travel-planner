@@ -30,6 +30,7 @@ nav a[aria-current]{background:var(--bg);color:var(--ink)}
 .map{position:relative;max-width:1240px;margin:auto}
 .map svg{display:block;width:100%;height:auto}
 #ita{overflow:hidden;max-width:min(1240px,calc(78vh * var(--ar,1.6)))}
+@media(min-width:641px){#ita{border-radius:14px;outline:2px solid var(--sea2);margin-bottom:18px}}
 #glo svg{max-height:560px;min-height:330px}
 .leg{fill:none;stroke:var(--hot);stroke-width:3.5;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .leg.train,.leg.bus{stroke-dasharray:9 7}.leg.ferry{stroke-dasharray:2 7}.leg.on{stroke-width:6}
@@ -74,7 +75,7 @@ textarea{min-height:96px;resize:vertical}
 .note p{white-space:pre-wrap;overflow-wrap:anywhere}.note small{color:var(--soft);font-size:14px}.note button{color:var(--hotx);font-weight:700}
 footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}footer p+p{margin-top:6px}
 @media(max-width:640px){form{grid-template-columns:minmax(0,1fr)}nav{gap:0;justify-content:space-between}nav a{padding:11px 7px;font-size:14px}
- .row{grid-template-columns:minmax(0,1fr)}.row>b{text-align:left;max-width:none;font-size:17px}.wp{display:none}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
+ .row{grid-template-columns:minmax(0,1fr)}.row>b{text-align:left;max-width:none;font-size:17px}.wp{display:none}.stop>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}.stop .num{font-size:34px}.stop>div:first-child p{flex-basis:100%}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
 @media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}}
 </style></head><body>
 <header><div class="w"><h1 id="title"></h1><p id="dates"></p>

@@ -1015,8 +1015,14 @@ def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
     with_list, _ = run(base.replace("### Stops", more + "\n### Stops"), atlas)
     without, _ = run(base, atlas)
 
+    placeholder, _ = run(
+        base.replace("### Stops", "### To decide\n\n- <question for the family>\n\n### Stops"),
+        atlas,
+    )
+
     assert with_list["questions"] == [{"title": None, "text": "¿Playa o montaña el día 3?"}]
     assert without["questions"] == [{"title": None, "text": "¿Pregunta interna del dueño?"}]
+    assert placeholder["questions"] == without["questions"]
 
 
 def test_a_leading_bold_part_becomes_the_cards_title(atlas):

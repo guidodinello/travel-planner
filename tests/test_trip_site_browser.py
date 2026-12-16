@@ -69,7 +69,9 @@ def generated_trip(count: int, radius: float = 7.0) -> str:
     return (
         "# Recorrida inventada, mayo 2027\n\n## Basics\n\n"
         "- **Dates:** 2027-05-01 to 2027-05-20\n- **Travellers:** 2 adultos\n\n"
-        "## Day by day\n\n### Day 1, 2027-05-01\n\n- [activity] Paseo\n\n"
+        "## Day by day\n\n### Day 1, 2027-05-01\n\n- [activity] Paseo\n"
+        "  - link: http://example.com/plano\n- [activity] Museo\n"
+        "  - link: https://example.com/museo\n\n"
         "## Page\n\nPrivate words: Nadie\n\n### Stops\n\n"
         "| Stop | Arrive | Nights | By | Coordinates | Label |\n|---|---|---|---|---|---|\n"
         f"{rows}\n"
@@ -292,10 +294,17 @@ def test_every_link_opens_https_in_a_new_tab(browser, server):
     go(browser, server, "lisboa")
 
     links = browser.js(
-        "return [...document.querySelectorAll('main a[target]')]"
+        "return [...document.querySelectorAll('main a[href^=http]')]"
         ".map(a=>[a.protocol,a.rel,a.target])"
     )
     assert links and all(link == ["https:", "noopener", "_blank"] for link in links)
+
+
+def test_a_plain_http_link_is_not_shown(browser, server):
+    go(browser, server, "dos", hash_="dias")
+
+    hrefs = browser.js("return [...document.querySelectorAll('#days a')].map(a=>a.href)")
+    assert hrefs == ["https://example.com/museo"]
 
 
 # ---------------------------------------------------------------------------------------

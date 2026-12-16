@@ -1,13 +1,21 @@
 #!/usr/bin/env -S uv run --frozen python
-"""Trip site data: turn one trip file into the JSON document the trip site is drawn from.
+"""Trip site: turn one trip file into the public page with a map, and the JSON it is drawn from.
 
-    scripts/trip_site.py trips/2027-03-lisboa.md            writes trips/2027-03-lisboa.json
-    scripts/trip_site.py <trip.md> --out /some/dir/x.json    writes there instead
-    scripts/trip_site.py <trip.md> --atlas <dir>             reads the map data from <dir>
+    scripts/trip_site.py trips/2027-03-lisboa.md     writes trips/2027-03-lisboa.site.json
+                                                     and trips/2027-03-lisboa.site.html
+    scripts/trip_site.py <trip.md> --json             writes the JSON only
+    scripts/trip_site.py <trip.md> --out x.json --html-out x.html   writes there instead
+    scripts/trip_site.py <trip.md> --notes <file>     the notes copy, instead of
+                                                     trips/<trip>.notes.json (read if it exists)
+    scripts/trip_site.py <trip.md> --atlas <dir>      reads the map data from <dir>
 
-The site is published where anyone with the link can open it, so the JSON is public. It is
-made from the trip file and nothing else, the same bytes every time: no clock, no network.
-Standard library only.
+The site is published where anyone with the link can open it, so the JSON and the page are
+public. They are made from the trip file and the notes copy and nothing else, the same bytes
+every time: no clock, no network. Standard library only.
+
+The page is scripts/trip_site.html with the JSON put into its inert data slot, `<`, `>`, `&`
+and the line separators written as JSON escapes. The page draws every value with textContent
+or an attribute setter. It is never edited by hand.
 
 Steps:
 
@@ -19,7 +27,7 @@ Steps:
            Text holding a traveller's name or a private word is kept and flagged in the report.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
-4. write   the JSON, only where git ignores it (trips/) or outside the repo.
+4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
 
 Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
 refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
@@ -27,16 +35,17 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 1). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 2). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 1,
+      "version": 2,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
-      "dates": {"text": str, "start": date, "end": date},   # Basics "Dates"
+      "dates": {"start": date, "end": date},   # the dates of Basics "Dates", nothing else
+                                               # of that line: it can hold private remarks
       "total": str,                     # Page "Total:", written by hand
       "stops": [{
         "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
@@ -60,8 +69,9 @@ absent are null.
           "notes": [str]
         }]
       }],
-      "decided": [str],                 # Page "### Decided" bullets
-      "questions": [str],               # unchecked "Open questions"
+      "decided": [card],                # Page "### Decided" bullets
+      "questions": [card],              # Page "### To decide" bullets when there is one,
+                                        # else the unchecked "Open questions"
       "options": [{                     # rows with a `Page` cell, in file order
         "section": "flights|lodging|transport",
         "group": str,                   # the row's ### heading (a Transport leg)
@@ -83,8 +93,25 @@ absent are null.
         "land": [path], "graticule": path,
         "flights": [{"name": str, "path": path}],
         "airports": [{"name": str, "x": float, "y": float, "visible": bool}]
-      }
+      },
+      "notes": [{                       # the notes copy, for readers with no account
+        "id": str,                      # "copia-<n>": its place in the notes file
+        "stop": str,                    # a stop id, or "viaje" for the whole trip
+        "kind": "Quiero ver|Propuesta|Nota",
+        "text": str,
+        "src": "db|wa"                  # db: saved on the page, replaced by the live notes;
+      }]                                # wa: sent by WhatsApp, always shown
     }
+
+A card is {"title": str | null, "text": str}: a bullet's leading bold part (`**Auto:** ...`)
+is its title. Free text carries no inline markdown: emphasis and code marks are taken out.
+
+The notes file (`trips/<trip>.notes.json`) is other people's text going public. It is a list
+of {"stop", "kind", "text", "src"}; any other key (an author, a user id, a time) is never
+read, and each text goes through the same screen as the trip file's.
+
+Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
+Basics "Travellers".
 
 Land paths are clipped to the map's box, so their edges along the box are not coastline: fill
 them, do not stroke them. A label's box is estimated as len(name) x char_width by height, next
@@ -548,7 +575,7 @@ class Page:
     stops: list[Option]
     waypoints: list[Option]
     decided: list[Line]
-    to_decide: list[Line] | None  # None: no `### To decide`, the site reads "Open questions"
+    to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
 
 
 def bullets(lines: list[Line]) -> list[Line]:
@@ -582,14 +609,15 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop"
         )
-    to_decide = subs.get(SUB_TO_DECIDE)
+    # A `### To decide` holding nothing but the template's placeholder counts as absent.
+    to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
     return Page(
         total,
         private,
         stops,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
-        None if to_decide is None else bullets(to_decide),
+        to_decide,
     )
 
 
