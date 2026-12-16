@@ -26,6 +26,7 @@ from trip_site import (
     main,
     overlap,
     stop_ids,
+    traveller_names,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -585,3 +586,139 @@ def test_both_fixtures_draw_on_the_real_map_data(fixture):
     assert data["globe"] and data["globe"]["flights"]
     for stop in data["stops"]:
         assert 0 < stop["x"] < data["map"]["width"] and 0 < stop["y"] < data["map"]["height"]
+
+
+# ---------------------------------------------------------------------------------------
+# Review of PR 34: names, links, addresses in text, ids, dates, headings
+# ---------------------------------------------------------------------------------------
+
+LISBOA_STOP = "| Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 | |\n"
+
+
+@pytest.mark.parametrize(
+    ("travellers", "names"),
+    [
+        ("2 adultos; Marta (38), Julián (40)", ("Marta", "Julián")),
+        ("Marta, Julián e Emilia", ("Marta", "Julián", "Emilia")),
+        ("2 adultos; Rocío Gómez y Tomás", ("Rocío", "Gómez", "Tomás")),
+        ("Ana de la Torre and Luis", ("Ana", "Torre", "Luis")),
+        ("2 adultos, 1 niña", ()),
+    ],
+)
+def test_traveller_names_are_read_word_by_word(travellers, names):
+    assert traveller_names(travellers) == names
+
+
+def test_a_first_name_alone_is_flagged_when_travellers_gives_a_full_name_and_an_age(atlas):
+    text = trip(LISBOA_STOP, more="### Decided\n\n- Marta no quiere conducir.\n").replace(
+        "2 adultos; Ana y Luis", "2 adultos; Marta Gómez (38), Julián (40)"
+    )
+    _, report = run(text, atlas)
+
+    assert "a decision holds 'Marta'" in report
+
+
+def test_travellers_that_names_no_one_is_warned_about(atlas):
+    text = trip(LISBOA_STOP).replace("2 adultos; Ana y Luis", "2 adultos")
+    _, report = run(text, atlas)
+
+    assert "line 6: no traveller's name found in Travellers" in report
+
+
+def test_a_name_in_a_link_address_is_flagged_and_the_link_kept(atlas):
+    days = "### Day 1, 2027-03-12\n\n- [activity] Paseo\n  - link: https://x.com/?pax=Ana+Gomez\n"
+    data, report = run(trip(LISBOA_STOP, days=days), atlas)
+
+    assert data["days"][0]["items"][0]["link"] == "https://x.com/?pax=Ana+Gomez"
+    assert "a link's address holds 'Ana'" in report
+
+
+@pytest.mark.parametrize(
+    ("link", "reason"),
+    [
+        ("https://marta:pw@x.com/", "the link carries a user name or password"),
+        (
+            "https://x.com/#pnr=ZX81QP",
+            "the link's fragment carries a booking or personal parameter",
+        ),
+    ],
+)
+def test_a_link_with_userinfo_or_a_personal_fragment_is_dropped_for_the_site(atlas, link, reason):
+    days = f"### Day 1, 2027-03-12\n\n- [activity] Paseo\n  - link: {link}\n"
+    document, report = build(trip(LISBOA_STOP, days=days), atlas)
+
+    assert link not in document
+    assert f"'link' sub-line dropped, its item stays: {reason}" in report.text()
+
+
+def test_a_long_id_in_a_link_path_is_kept(atlas):
+    days = "### Day 1, 2027-03-12\n\n- [activity] Paseo\n  - link: https://x.com/book/ZX81QP99/987654321\n"
+    data, _ = run(trip(LISBOA_STOP, days=days), atlas)
+
+    assert data["days"][0]["items"][0]["link"] == "https://x.com/book/ZX81QP99/987654321"
+
+
+def test_an_address_in_free_text_is_removed_and_reported_and_a_link_keeps_its_text(atlas):
+    decided = (
+        "### Decided\n\n"
+        "- Check-in en https://x.com/manage/ZX81QP antes de salir.\n"
+        "- Ver [la web del museo](https://x.com/museo) antes.\n"
+    )
+    document, report = build(trip(LISBOA_STOP, more=decided), atlas)
+    data = json.loads(document)
+
+    assert data["decided"] == ["Check-in en antes de salir.", "Ver la web del museo antes."]
+    assert "x.com" not in document and "ZX81QP" not in document
+    assert "address removed from a decision, the rest stays" in report.text()
+
+
+def test_the_offline_page_keeps_an_address_in_free_text():
+    page, _ = build_page(
+        "# Prueba, marzo 2027\n\n## Day by day\n\n### Day 1, 2027-03-12\n\n"
+        "- [activity] Ver https://example.com/museo\n"
+    )
+
+    assert 'href="https://example.com/museo"' in page
+
+
+def test_stop_ids_are_never_the_same_twice():
+    assert stop_ids(["Lisboa", "Lisboa 2", "Lisboa"]) == ["lisboa", "lisboa-2", "lisboa-3"]
+    assert stop_ids(["Lisboa", "Lisboa", "Lisboa 2"]) == ["lisboa", "lisboa-2", "lisboa-2-2"]
+
+
+def test_a_dropped_stop_does_not_move_the_ids_after_it(atlas):
+    rows = (
+        LISBOA_STOP
+        + "| Lisboa | 2027-03-13 | 1 | train | cerca | |\n"
+        + "| Lisboa | 2027-03-14 | 1 | train | 38.71, -9.14 | |\n"
+    )
+    data, _ = run(trip(rows), atlas)
+
+    assert [s["id"] for s in data["stops"]] == ["lisboa", "lisboa-3"]
+
+
+def test_impossible_dates_are_reported_not_a_traceback(atlas):
+    days = (
+        "### Day 1, 2027-03-12\n\n- [flight] Vuelo\n"
+        "  - price: 600 USD (Kiwi, searched 2026-02-30)\n"
+    )
+    text = trip(LISBOA_STOP, days=days).replace("2027-03-20 (fixed)", "2027-13-20 (fixed)")
+    data, report = run(text, atlas)
+
+    assert data["dates"]["start"] is None and data["dates"]["end"] is None
+    assert data["days"][0]["items"][0]["price"] == {"text": "600 USD (Kiwi, searched 2026-02-30)"}
+    assert "line 5: Dates holds a date that does not exist" in report
+    assert "the price line's date does not exist, shown as written" in report
+
+
+def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
+    transport = (
+        "## Transport\n\n### Leg 1, <desde> a <hasta>\n\n"
+        "| Mode | Price | Source | Searched | Page |\n|---|---|---|---|---|\n"
+        "| train | 9 EUR | Kombo | 2026-12-14 | Tren |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace("## Page", transport + "## Page")
+    data, _ = run(text, atlas)
+
+    assert data["options"][0]["title"] == "Tren"
+    assert data["options"][0]["group"] is None

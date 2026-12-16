@@ -21,8 +21,11 @@ Steps:
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON, only where git ignores it (trips/) or outside the repo.
 
-Only `Safe` text (made by `Screener`), enum values, dates, numbers and `Geo` paths can be
-written: `encode` refuses a plain string, so no field can skip the screen.
+Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
+refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
+type, not where the text came from: `Safe` is made by `Screener`, or here from text that went
+through it (a slug of a screened name, a part of a screened price line) or from a constant.
+The tests re-check every string of the output against the rules.
 
 The JSON document (`version` 1). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
@@ -37,8 +40,10 @@ absent are null.
       "total": str,                     # Page "Total:", written by hand
       "stops": [{
         "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
-                        # (accents folded, lowercase, [a-z0-9-]); a repeated name gets -2, -3
-                        # in table order. Adding or reordering stops does not change other ids.
+                        # (accents folded, lowercase, [a-z0-9-]), never the same twice. An id is
+                        # stable while its stop's name is unique: adding, dropping or reordering
+                        # other stops does not change it. A repeated name (or slug) gets -2, -3
+                        # by table order, so reordering the repeats swaps their ids.
         "name": str, "arrive": date, "nights": int, "by": "flight|train|bus|car|ferry",
         "x": float, "y": float,
         "label": "right|left|top|bottom"   # the side of the pin the name goes on
@@ -97,6 +102,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 from trip_page import (
     COL_LINK,
@@ -106,7 +112,10 @@ from trip_page import (
     COL_SEARCHED,
     COL_SOURCE,
     ISO_DATE,
+    LINK_PARAMETER_WORDS,
+    MD_LINK,
     PRICE_LINE,
+    URL,
     Kind,
     Line,
     Option,
@@ -190,7 +199,11 @@ class AtlasMissing(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Safe:
-    """Text that passed the privacy rules. Made only by `Screener`."""
+    """Text that passed the privacy rules.
+
+    Made by `Screener`, or in this module from text that went through it, or from a constant.
+    Nothing enforces that: build one from anything else and `encode` writes it all the same.
+    """
 
     text: str
 
@@ -223,6 +236,30 @@ def encode(value: object) -> object:
     if isinstance(value, list | tuple):
         return [encode(item) for item in value]
     raise TypeError(f"trip_site: {type(value).__name__} cannot be written; screen it first")
+
+
+def without_addresses(text: str) -> str:
+    """Free text without web addresses: a markdown link keeps its text, a bare one goes."""
+    text = MD_LINK.sub(lambda match: match.group(1), text)
+    return re.sub(r"\s{2,}", " ", URL.sub("", text)).strip()
+
+
+def public_link_reason(url: str) -> str | None:
+    """Why a link that the offline page keeps must not go to the public site, or None.
+
+    Long ids in the path stay: an offer link needs them.
+    """
+    try:
+        parts = urlsplit(url)
+        has_userinfo = parts.username is not None or parts.password is not None
+    except ValueError:
+        return "the link could not be read"
+    if has_userinfo:
+        return "the link carries a user name or password"
+    names = [name.lower() for name, _ in parse_qsl(parts.fragment, keep_blank_values=True)]
+    if any(word in name for name in names for word in LINK_PARAMETER_WORDS):
+        return "the link's fragment carries a booking or personal parameter"
+    return None
 
 
 def fold(text: str) -> str:
@@ -260,8 +297,17 @@ class Screener:
         kept = screen_text(value, dropped, self.report)
         if kept is None:
             return None
-        self._check_names(kept.text, kept.number, what)
-        return Safe(kept.text.strip())
+        text = without_addresses(kept.text)
+        if text != kept.text:
+            self.report.omit(
+                kept.number,
+                f"address removed from {what}, the rest stays",
+                "links belong in a link field (Link column or link: sub-line)",
+            )
+        if not text:
+            return None
+        self._check_names(text, kept.number, what)
+        return Safe(text)
 
     def link(self, value: Line, dropped: str) -> tuple[Safe | None, Safe | None]:
         """The address and the markdown label of a link field, each screened."""
@@ -270,6 +316,11 @@ class Screener:
         url = screen_link(value, dropped, self.report)
         if url is None:
             return None, None
+        reason = public_link_reason(url.text)
+        if reason:
+            self.report.omit(value.number, dropped, reason)
+            return None, None
+        self._check_names(unquote_plus(url.text), value.number, "a link's address")
         label = link_label(value.text)
         safe_label = None
         if label:
@@ -332,24 +383,40 @@ def slug(name: str) -> str:
 
 
 def stop_ids(names: list[str]) -> list[str]:
-    """One id per name: its slug, and -2, -3 for the later stops with the same slug."""
-    seen: dict[str, int] = {}
+    """One id per name, never the same twice: its slug, or for a slug already taken the slug
+    with the lowest free suffix from -2 up, in table order."""
+    taken: set[str] = set()
     ids = []
     for name in names:
-        base = slug(name)
-        seen[base] = seen.get(base, 0) + 1
-        ids.append(base if seen[base] == 1 else f"{base}-{seen[base]}")
+        base = candidate = slug(name)
+        suffix = 1
+        while candidate in taken:
+            suffix += 1
+            candidate = f"{base}-{suffix}"
+        taken.add(candidate)
+        ids.append(candidate)
     return ids
 
 
 def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
     report = screener.report
-    kept: list[tuple[Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
-    for row in rows:
-        cells = row.cells
-        name = screener.text(
-            Line(cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
+    kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
+    names = [
+        screener.text(
+            Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
         )
+        for row in rows
+    ]
+    # Every row takes its id before any is dropped, so a dropped row moves no other id. A
+    # dropped name's id is never written; a kept one is a slug of the screened name.
+    ids = stop_ids(
+        [
+            name.text if name else row.cells.get("Stop", "")
+            for name, row in zip(names, rows, strict=True)
+        ]
+    )
+    for stop_id, row, name in zip(ids, rows, names, strict=True):
+        cells = row.cells
         if name is None:
             if not cells.get("Stop", "").strip():
                 report.note(row.line, "stop dropped: it has no name")
@@ -373,11 +440,10 @@ def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
         nights = int(nights_text) if NIGHTS.match(nights_text) else None
         if nights_text and nights is None:
             report.note(row.line, "Nights is not a whole number, left out")
-        kept.append((row, name, arrive, nights, by, point))
+        kept.append((stop_id, row, name, arrive, nights, by, point))
 
-    ids = stop_ids([name.text for _, name, *_ in kept])
     stops = []
-    for stop_id, (row, name, arrive, nights, by, (lat, lon)) in zip(ids, kept, strict=True):
+    for stop_id, row, name, arrive, nights, by, (lat, lon) in kept:
         label_text = row.cells.get("Label", "").strip().lower()
         label = None
         if label_text:
@@ -478,11 +544,23 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
     return Page(total, private, stops, parse_table(subs.get(SUB_WAYPOINTS, [])), decided)
 
 
+# Words in Travellers that are not names: counts, and the particles of a full name.
+NOT_NAMES = frozenset(
+    {
+        "adulto", "adultos", "adulta", "adultas", "nino", "ninos", "nina", "ninas", "bebe",
+        "bebes", "persona", "personas", "adult", "adults", "child", "children", "kid", "kids",
+        "baby", "babies", "and", "del", "las", "los", "das", "dos", "van", "von", "der",
+    }
+)  # fmt: skip
+WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+
+
 def traveller_names(travellers: str) -> tuple[str, ...]:
-    """The first names in Basics' Travellers: after the ';' if there is one."""
+    """Every word of the names in Basics' Travellers (after the ';' if there is one), so a
+    first name alone is matched too. Ages, counts and short particles are not names."""
     names = travellers.split(";", 1)[1] if ";" in travellers else travellers
-    found = (n.strip() for n in re.split(r",|\by\b|\band\b", names))
-    return tuple(n for n in found if n and not any(c.isdigit() for c in n))
+    words = (word for word in WORD.findall(names) if len(word) > 2)
+    return tuple(dict.fromkeys(w for w in words if fold(w) not in NOT_NAMES))
 
 
 # --------------------------------------------------------------------------------------
@@ -548,7 +626,11 @@ def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]
         )
         groups: list[tuple[Safe | None, list[Line]]] = [(None, body[:first_heading])]
         for heading, lines in parse_subsections(body):
-            group = screener.text(heading, "a heading", "heading dropped, its rows stay")
+            group = screener.text(
+                Line(clean(heading.text), heading.number),
+                "a heading",
+                "heading dropped, its rows stay",
+            )
             groups.append((group, lines))
         for group, lines in groups:
             for row in parse_table(lines):
@@ -563,12 +645,15 @@ def price_json(value: Line, screener: Screener) -> dict | None:
     if safe is None:
         return None
     match = PRICE_LINE.match(safe.text)
-    if not match:
+    searched = parse_iso(match.group("date")) if match else None
+    if match and searched is None:
+        screener.report.note(value.number, "the price line's date does not exist, shown as written")
+    if not match or searched is None:
         return {"text": safe}
     return {
         "amount": Safe(match.group("amount").strip()),
         "source": Safe(match.group("source").strip()),
-        "searched": date.fromisoformat(match.group("date")),
+        "searched": searched,
     }
 
 
@@ -627,7 +712,12 @@ def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[di
                     "items": items,
                 }
             )
-    found = [date.fromisoformat(d) for d in ISO_DATE.findall(trip.dates.text)]
+    found = [parse_iso(d) for d in ISO_DATE.findall(trip.dates.text)]
+    if None in found:
+        report.note(
+            trip.dates.number, "Dates holds a date that does not exist, start and end left out"
+        )
+        found = []
     header = {
         "title": again(trip.title, "the title"),
         "updated": parse_iso(trip.updated.text),
@@ -1210,7 +1300,13 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
         (line for line in parts.get("Basics", []) if line.text.startswith("- **Travellers:**")),
         None,
     )
-    names = traveller_names(clean(travellers.text.split(":**", 1)[1])) if travellers else ()
+    travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
+    names = traveller_names(travellers_text)
+    if travellers and travellers_text and not names:
+        report.warn(
+            travellers.number,
+            "no traveller's name found in Travellers, so no text is checked for one",
+        )
     screener = Screener(report, names + page.private_words)
 
     stops = parse_stops(page.stops, screener)

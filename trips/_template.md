@@ -124,6 +124,7 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   decimals by the script: write a station or a landmark, never a home. `Label` is optional: `left`,
   `right`, `top` or `bottom` puts the name on that side instead of the automatic one. A stop's id
   on the site is its name in lowercase without accents (`sao-paulo`): renaming a stop changes it.
+  It stays the same while the name is unique; a repeated name gets `-2`, `-3` in table order.
 - Waypoints: unnumbered dots. `Kind` is `airport` or `via`. For an `airport`, `Between` names a
   flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight on the
   globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes there.

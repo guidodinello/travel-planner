@@ -51,8 +51,9 @@ cp secrets.env.example secrets.env    # then fill it in, see "Secrets"
 The first time, Claude Code asks you to approve the servers in `.mcp.json`. After that,
 `./run claude mcp list` shows each one's connection status.
 
-`npm ci` also installs `world-atlas` (2.0.2, pinned): Natural Earth's map data as TopoJSON, data
-files only, no server. `scripts/trip_site.py` draws the trip site's maps from it.
+`npm ci` also installs `world-atlas`, Natural Earth's map data as TopoJSON: data files only, no
+server. `scripts/trip_site.py` draws the trip site's maps from it; its pin and licence are in
+the registry, [docs/tools.md](docs/tools.md), "Data packages".
 
 Servers are installed from lockfiles instead of `npx -y <package>`, so every dependency is
 pinned with a hash and no server downloads code when a session starts. If a Node tool hangs on
