@@ -648,9 +648,33 @@ Static review, same dates:
 | `@mozilla/firefox-mcp` 0.11.1 | npm, Mozilla's account (21 maintainers), first release 2026-11-19, this version 2026-11-27 | Provenance attestation present; all 147 packages in its tree have valid registry signatures. One bundled file of 30,954 lines; the 11 long lines are validation regexes and type lists, not minified code. Searched for hosts, environment variables, child processes and dynamic code. | `new Function` is the JSON-schema validator's; `execFileSync` runs `reg` on Windows only. It starts geckodriver and Firefox, and Selenium Manager (a compiled binary, read with `strings`). Its dependency `geckodriver` has an install script that does nothing unless `GECKODRIVER_AUTO_INSTALL` is set. The `npx` tree that runs differs from the judged one only in patch versions of `express-rate-limit`, `hono`, `jose`, `qs` (its HTTP mode, not used) and `@zip.js/zip.js` (the download the settings switch off); Selenium Manager is the same file. `ENABLE_SCRIPT`, `ENABLE_PRIVILEGED_CONTEXT`, `UNRESTRICTED_SAVE_PATHS` and `CONNECT_EXISTING` stay unset. |
 | `@mozilla/firefox-mcp` 0.11.2 | Same account, published 2026-12-04 | Provenance attestation present; all 147 packages have valid signatures. Its tree is the same as 0.11.1's but for the package itself, and the `npx` tree installed for the owner is identical to it. Read as a diff against 0.11.1 (162 changed lines). | No new host, environment variable, child process or dynamic code. It handles dialogs inside frames, waits 30 s instead of 5 s for its websocket, refuses Firefox older than 153, and `type_text` now answers with the focused field's value, up to 500 characters (password fields left out). |
 
-All 211 Node packages in `package-lock.json` have valid registry signatures (`npm audit
-signatures`); no package in the tree has an install script, and installs run with
+All 208 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+signatures`, 2026-12-15); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
+
+### Dependency overrides
+
+`package.json` has npm `overrides` for four servers whose own releases hold an old, vulnerable
+dependency (Dependabot alerts, 2026-12-15). No parent had a newer release, and none of the old
+ranges admitted a patched version, so each override is scoped to its parent. Each one goes when
+that parent publishes a release that allows a patched version: delete the entry, then
+`npm install --package-lock-only --ignore-scripts`.
+
+| Parent | Override | Why | Remove when |
+|---|---|---|---|
+| `tavily-mcp` 0.2.22 | `@modelcontextprotocol/sdk` 1.26.0 → 1.32.2 (it pins exactly 1.26.0) | Six SDK advisories, fixed in 1.30.1 to 1.32.0, and with it `@hono/node-server` 1.19.19 → 2.1.11 (fixed in 2.1.3). The server uses only the stdio server transport, so the HTTP and OAuth paths they describe are not reached. | `tavily-mcp` depends on sdk ≥1.32.0 |
+| `frankfurter-mcp` 1.0.2, `wanderlog-mcp` 0.3.1 | `zod` 3.25.76 → 4.6.7 | GHSA-mrhx-c7xc-m3w5, fixed only in 4.6.6; no zod 3 release has the fix. Both use only builders that zod 4 keeps (`object`, `string`, `number`, `enum`, `array`, `min`, `max`, `int`, `default`, `optional`, `describe`). | each depends on zod ≥4.6.6 |
+| `@openbnb/mcp-server-airbnb` 0.4.0 | `css-what` 6.2.2 → 8.1.0, under cheerio 1.2.0 and css-select 5.2.2 | Three css-what advisories, fixed in 8.1.0. 8.x only became ESM-only, and the chain from airbnb down is loaded as ESM. The server only passes a constant selector. | cheerio depends on a css-select whose range allows css-what ≥8.1.0 (css-select 7) |
+
+Checked on 2026-12-15 against the old and the new lockfile, each installed in the sandbox with
+`npm ci --ignore-scripts`. `tools/list` of the four servers was the same in both, apart from
+two schema details that come from zod 4: `additionalProperties: false` is no longer listed on
+the frankfurter and wanderlog objects (zod 3 and 4 both drop unknown keys, so the validation
+is unchanged), and wanderlog's integer `geo_id` gains `maximum: 9007199254740991`. Gate runs
+on the new tree reached the same hosts as the verdicts above: `frankfurter` passed and
+converted; `wanderlog`, with a made-up cookie, passed and answered that a sign-in is needed;
+`tavily` had only its known `.env` lookup, and with no key Tavily answered that keyless
+requests from this address were rate limited; `airbnb` passed, and one Lisbon search returned listings parsed through cheerio on css-what 8.1.0.
 
 ## Failing or dropped
 
