@@ -476,10 +476,13 @@ Notes from the last check:
     not accessible to our user agent".
   - `firefox` on a subreddit's search page: "You've been blocked by network security."
 
-  That is Reddit refusing automated readers, so it stops there: no disguised browser, proxy or
-  third-party mirror (CLAUDE.md, "Never"). What is left is the owner pasting a thread's text.
-  For travellers' advice, `tavily_search` with `include_domains` set to
-  `community.ricksteves.com` and `tripadvisor.com` answered the same day.
+  That is Reddit refusing automated readers, and on 2026-12-16 the cause turned out to be a
+  policy change, not a User-Agent: new Data API access closed on 2026-10-31, RSS ended on
+  2026-11-13, and external API access ends in March 2027. No Reddit source is wired. What is
+  left is the owner pasting a thread's text. For travellers' advice, `tavily_search` with
+  `include_domains` set to `community.ricksteves.com` and `tripadvisor.com` answered the same
+  day. The timeline, the tests from this machine and the options (an approved app, Devvit,
+  independent archives, paid scrapers) are in [reddit.md](reddit.md).
 - **The `new-trip` skill** has not been run end to end in a fresh session.
 - **The `plan-trip` skill** was run once on an invented trip (2026-12-14) through the route
   proposal, the international flights and the scan of two legs, without `tavily` (its key was
@@ -700,10 +703,11 @@ requests from this address were rate limited; `airbnb` passed, and one Lisbon se
 
 | Name | Tried | Docs | Last checked | Why |
 |---|---|---|---|---|
-| `reddit-keyless-mcp` | 0.1.0 | [npm](https://www.npmjs.com/package/reddit-keyless-mcp) | 2026-12-09 | Reads Reddit's RSS, which Reddit closed to logged-out clients in November 2026: 404. |
-| `reddit-mcp-buddy` | 1.4.1 | [repo](https://github.com/karanb192/reddit-mcp-buddy) | 2026-12-09 | Needs approved Reddit API credentials; Reddit stopped accepting new applications. |
-| `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. |
+| `reddit-keyless-mcp` | 0.1.0 | [npm](https://www.npmjs.com/package/reddit-keyless-mcp) | 2026-12-09 | Reads Reddit's RSS, which ended on 2026-11-13: 404. See [reddit.md](reddit.md). |
+| `reddit-mcp-buddy` | 1.4.1 | [repo](https://github.com/karanb192/reddit-mcp-buddy) | 2026-12-09 | Needs credentials for an app that already had API access before 2026-10-31; new requests closed that day and external access ends March 2027. See [reddit.md](reddit.md). |
+| `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. The archive's own API answered on 2026-12-16 (see [reddit.md](reddit.md)), but this server was not retried. |
 | `@pipeworx/mcp-reddit` | 0.2.1, by reading | [npm](https://www.npmjs.com/package/@pipeworx/mcp-reddit) | 2026-12-09 | Gate: fail. Sends every request through a third-party gateway. Not run. |
+| Paid scraping APIs | by reading | [AlterLab guide](https://alterlab.io/blog/how-to-give-your-ai-agent-access-to-reddit-data), [SocialCrawl](https://github.com/socialcrawl/mcp), [`web2md`](https://github.com/joshuaonsc/web2md) | 2026-12-16 | They read Reddit through rotating proxies, a paid gateway or a headless browser: the bypass this repo forbids, and a third party sees every query. Not run. See [reddit.md](reddit.md). |
 | Amadeus-based servers | none | | 2026-12-09 | Amadeus closed its self-service API in July 2026. |
 | `frankfurtermcp` | 0.5.0 | [repo](https://github.com/anirbanbasu/frankfurtermcp) | 2026-12-09 | Gate: fail. It loads the first `.env` file it finds between its own directory and the root, the home directory included, and that cannot be switched off. It did answer in the sandbox. `frankfurter` (npm, another project) reads the same data. |
 | `mcp-server-openmeteo` (gbrigandi) | 0.1.0, in the sandbox | [repo](https://github.com/gbrigandi/mcp-server-openmeteo) | 2026-12-09 | Passed the gate and answered a forecast. Not wired and not compared: it is a Rust binary from a GitHub release, and this project pins sources through `package-lock.json` or `uv.lock` only. Its one release is from 2025-06, and its past-weather tool answered 404 from Open-Meteo. |

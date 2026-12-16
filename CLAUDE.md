@@ -33,7 +33,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
 | Destination research, opening hours, events, lodging ideas | `tavily` `tavily_search`, `tavily_extract` | Give the source URL with every fact. |
-| What travellers say | `tavily_search` with `include_domains: ["community.ricksteves.com", "tripadvisor.com"]` | Forum posts are unverified and often old: give the post's date, or say it shows none. Reddit blocks every reader tried here. See the registry. |
+| What travellers say | `tavily_search` with `include_domains: ["community.ricksteves.com", "tripadvisor.com"]` | Forum posts are unverified and often old: give the post's date, or say it shows none. Reddit is not wired: new API access closed on 2026-10-31 and every anonymous reader is blocked. See [docs/reddit.md](docs/reddit.md) and the registry. |
 | Places, guides, the visual itinerary | `wanderlog` | Read tools freely. Writing goes through the `wanderlog-sync` skill only. See "Trip files". |
 
 | The final price of a chosen flight, with bags and seats | `firefox`, if this session has it, on the airline's own site | After the three sources picked the flight. See "Prices" and "Firefox". |
