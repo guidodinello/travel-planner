@@ -17,6 +17,7 @@ from pathlib import Path
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the W3C key of an element reference
 START_TIMEOUT = 30.0
+OLD_PAGE = "__webdriverLeftThisPage"  # set on a page before `open` leaves it
 
 
 def available() -> str | None:
@@ -102,8 +103,39 @@ class Firefox:
         self._value("POST", "/window/rect", {"width": width, "height": height})
 
     def open(self, url: str) -> None:
+        """Load `url` in the top-level page and return once its document has been parsed.
+
+        Navigate alone is not enough: geckodriver does not wait when the old and the new
+        address hold the same fragment (`a?x=1#` to `a?x=2#`: Marionette's isLoadEventExpected
+        compares the hashes only), so it returns while the old page is still there. A script
+        sent then runs in the old page, or gets `null` when that page is torn down under it
+        (Marionette does not retry executeScript). So the old document is marked first, and
+        this waits for a document without the mark, at `url`, parsed: a page in between (an
+        about:blank swapped in during the load) has no mark either.
+        """
+        self._value("POST", "/frame", {"id": None})  # the top-level page, out of any iframe
+        self.js(f"window.{OLD_PAGE}=true")
         self._value("POST", "/url", {"url": url})
-        self.until(lambda: self.js("return document.readyState !== 'loading'"))
+        answers: list[object] = []
+
+        def loaded() -> bool:
+            # `null` here means the old page was being torn down: the answer is lost, wait on.
+            answers.append(
+                self.js(
+                    f"return [!window.{OLD_PAGE}, location.href===new URL(arguments[0]).href,"
+                    "document.readyState]",
+                    url,
+                )
+            )
+            return answers[-1] in ([True, True, "interactive"], [True, True, "complete"])
+
+        self.until(
+            loaded,
+            message=lambda: (
+                f"{url} did not load; the driver last answered "
+                f"{answers[-1] if answers else 'nothing'!r}"
+            ),
+        )
 
     def enter_frame(self, css: str) -> None:
         """Run what follows inside this iframe, until the next `open`."""
@@ -131,7 +163,12 @@ class Firefox:
         """The whole page, not only what is in the window (a geckodriver extension)."""
         path.write_bytes(base64.b64decode(str(self._value("GET", "/moz/screenshot/full"))))
 
-    def until(self, check: Callable[[], object], timeout: float = 5.0) -> object:
+    def until(
+        self,
+        check: Callable[[], object],
+        timeout: float = 5.0,
+        message: Callable[[], str] | None = None,
+    ) -> object:
         """Poll `check` until it gives something true; fail after `timeout` seconds."""
         deadline = time.monotonic() + timeout
         while True:
@@ -139,7 +176,9 @@ class Firefox:
             if found:
                 return found
             if time.monotonic() > deadline:
-                raise AssertionError("the page did not reach the expected state in time")
+                raise AssertionError(
+                    message() if message else "the page did not reach the expected state in time"
+                )
             time.sleep(0.05)
 
     def close(self) -> None:

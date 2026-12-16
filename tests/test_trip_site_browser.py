@@ -235,9 +235,13 @@ def go(
     url = f"{server}/{page}.html{query}#{hash_}"
     if getattr(b, "phone", False):
         b.open(f"{server}/phone.html?u={urllib.parse.quote(url, safe='')}")
+        # The frame starts on about:blank, whose readyState is already "complete": wait for
+        # the page itself, known by its query.
         b.until(
             lambda: b.js(
-                "return document.getElementById('f').contentDocument?.readyState==='complete'"
+                "const w=document.getElementById('f').contentWindow;"
+                "return w.location.search===arguments[0]&&w.document.readyState==='complete'",
+                query,
             )
         )
         b.enter_frame("#f")
@@ -250,6 +254,14 @@ def go(
 # ---------------------------------------------------------------------------------------
 # Tabs, map, globe
 # ---------------------------------------------------------------------------------------
+
+
+def test_open_returns_only_once_the_new_page_is_there(browser, server):
+    # The same fragment on both addresses is where geckodriver's own wait gives up
+    # (tests/webdriver.py, `open`); every answer must come from the page just opened.
+    for load in range(8):
+        browser.open(f"{server}/dos.html?again={load}#mapa")
+        assert browser.js("return location.search") == f"?again={load}"
 
 
 def test_each_tab_shows_its_view_and_hides_the_others(browser, server):
