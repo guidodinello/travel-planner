@@ -158,7 +158,7 @@ of them use.
 Every source stays in `.mcp.json`. The ones that did not win are switched off in
 `.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
 it on. Some sources are on although they did not win, such as `fli` on flights and `bluepillow`
-on hotels: `CLAUDE.md` lists each one with who decided it and why.
+on hotels: `CLAUDE.md` lists the exceptions, with who decided each and why.
 Skiplagged's car search is routed next to the car hire winner although it ranked third: it
 prices in USD only, so the comparison could not rank its prices (the registry says why).
 A source that needs a sign-in or a key nobody supplied is left out of the comparison. The smoke check and the comparison still run them, so their status stays known.

@@ -221,8 +221,8 @@ Notes from the last check:
   with options with and without the Lello Bookshop ticket. Terms: Viator's terms pages
   (`/support/termsAndConditions`, `/terms`) and `llms.txt` answered 403 to an automated
   reader, so no storage or reuse clause was read. Until the owner reads them, a Viator price or link
-  stays in the trip file (git-ignored, on the owner's machine) and out of its `## Page`
-  section, so it is never on the public trip site: the orchestrator's choice (2026-12-16),
+  goes in a trip file's "Research notes" only, which the public trip site never reads; the
+  rule is in `CLAUDE.md`, "Activities", and no script checks it: the orchestrator's choice (2026-12-16),
   which the owner can reverse.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every

@@ -78,7 +78,8 @@ A sixth is the orchestrator's choice (2026-12-16), which the owner can reverse: 
 second source, `bluepillow`, which ranked third of four on lodging, level on lowest prices with
 `trivago` (switched off). It was enabled because it met three conditions: prices from the booking sites themselves (Booking.com, Agoda, Expedia, Trip.com),
 not Skiplagged's; links that opened the offer at the price returned; and totals with taxes, on
-the two offers opened (Agoda, Trip.com); no field of its answer says so. So lodging now has
+the two offers opened (stated on Trip.com's page, worked out from the link on Agoda's); no
+field of its answer says so. So lodging now has
 three enabled sources.
 
 A seventh is the orchestrator's choice (2026-12-16), which the owner can reverse: public
@@ -255,14 +256,17 @@ these servers change, and several are unofficial.
   thing in the title (one Porto tour had options with and without the bookshop ticket). It
   can be nominal (0.75 EUR for a walking tour, 2026-12-16): read `options` before quoting it.
   A price line says so: `51 EUR from, per person, cheapest option (Viator, searched
-  2026-12-16, [affiliate link](...))`, the link as in "Prices".
+  2026-12-16, [affiliate link to the city's list](...))`, the link as in "Prices".
 - Its links carry Viator's partner id (`pid`, `mcid`, `medium=mcp`): call them affiliate
   links and copy them unedited. What each field opens is in the registry, "Offer links":
-  `clickOffToLander` is a list for the city, with no dates and in USD, so write
-  `[affiliate link to the city's list](...)` and say what it leaves out. An experience whose
+  `clickOffToLander` is a list for the city, with no dates and in USD, so say so
+  next to it. An experience whose
   own page was not opened, for instance at a human check, is shown with "link not opened".
 - Viator's terms have not been read (registry). Until the owner reads them, a Viator price or
-  link may go in the trip file but not in its `## Page` section, so never on the trip site.
+  link goes in the trip file's "Research notes" only, which the trip site never reads: not in
+  "Day by day", "Tips", `## Page` or a row with a `Page` cell. No script checks this. In "Day
+  by day", name the activity with no Viator price or link. It is the orchestrator's choice
+  (2026-12-16), which the owner can reverse.
 - Viator's own tool description says booking is limited to dates within 85 days of today.
   For a date further ahead, present the results as research, with no current price.
 - A museum, a monument or a site with its own ticket office: before recommending a ticket,
@@ -324,7 +328,7 @@ these servers change, and several are unofficial.
 - A price line names the booking site and Blue Pillow, and gives night and total:
   `54 USD per night, 163 USD for 3 nights, Agoda through Blue Pillow (Blue Pillow, searched
   2026-12-16, [affiliate link](...))`. On the two offers opened (2026-12-16) the total
-  included taxes; a city tax paid at the hotel may still be extra. Say that, unless the offer's
+  included taxes, stated on Trip.com's page and worked out from the link on Agoda's; a city tax paid at the hotel may still be extra. Say that, unless the offer's
   page was opened and shows it.
 - `deeplink_url` is a Blue Pillow redirect to that booking site's page, carrying Blue Pillow's
   partner ids: an affiliate link. `web_url` is Blue Pillow's own page for the property and the
