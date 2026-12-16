@@ -221,6 +221,22 @@
         "FASTMCP_ENV_FILE": "/dev/null"
       }
     },
+    "italy-fuel": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "python",
+        "${CLAUDE_PROJECT_DIR:-.}/scripts/italy_fuel.py"
+      ],
+      "env": {
+        "FASTMCP_CHECK_FOR_UPDATES": "off",
+        "FASTMCP_ENV_FILE": "/dev/null"
+      },
+      "timeout": 120000
+    },
     "italian-trains": {
       "command": "node",
       "args": [

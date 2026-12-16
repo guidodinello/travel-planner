@@ -31,6 +31,8 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | From an airport to the city, or the reverse: shuttle, taxi or private car, with price and time | `mozio` `search_transfers` | The 5 cheapest only. No airport train in its answers so far. See "Airport transfers". |
 | An airport train into the city (Leonardo Express), with times and prices | `kombo` `search_trips` first | Check the place it read: it found Fiumicino, not Malpensa. See "Airport transfers". |
 | Transport strikes in Italy on travel dates (rail, local transport, air, ferries) | `italy-strikes` `strikes` | Announced only weeks ahead. Give its attribution. See "Strikes in Italy". |
+| Fuel prices in an Italian municipality or province | `italy-fuel` `fuel_prices` | Yesterday's prices at 08:00, from the ministry. See "Fuel and tolls in Italy". |
+| A motorway toll in Italy for a route | Altroconsumo's 2026 gate-to-gate table, then `tavily` | No tool: TrueTravelCost was wrong on Milan routes. See "Fuel and tolls in Italy". |
 | Weather forecast, or past weather, for a place | `open-meteo` `weather_forecast`, `weather_archive` (`geocoding` for the coordinates) | See "Weather, money and visas". |
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
@@ -43,7 +45,8 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | A page no server covers (a lodging search page, a forum thread) | `firefox`, if this session has it | Fallback. See "Firefox". |
 
 No source answers a low-cost carrier's checked bag, or an airport train that `kombo` does not
-find: the registry's "Gaps" says so. Give the operator's site instead.
+find: the registry's "Gaps" says so. Give the operator's site instead. For an Italian
+motorway toll, see "Fuel and tolls in Italy".
 
 `kiwi` dates are `dd/mm/yyyy`. `skiplagged` and `fli` dates are `yyyy-mm-dd`.
 
@@ -543,6 +546,30 @@ not answer from this machine. It is this repo's own server, `scripts/italy_strik
 - Every answer that uses it carries `attribution` (onData, CC-BY-4.0, and the two official
   calendars). Give a strike's `link` with what `link_is` says it opens: for MIT it is the
   calendar's search page, never the strike's own page.
+
+## Fuel and tolls in Italy
+
+`italy-fuel` reads the Italian ministry's daily open data on fuel prices (MIMIT, IODL 2.0).
+It is this repo's own server, `scripts/italy_fuel.py`.
+
+- Give `municipality`, `province` (name or 2-letter code), or both when the municipality's
+  name is in more than one province (the tool says so). A price line says what it is:
+  `1.879 EUR per litre, petrol self-service, typical in Siena (MIMIT open data, prices of
+  2026-12-15 at 08:00, read 2026-12-16)`. Name self-service or served, and say when a price
+  is a motorway station's.
+- `typical` is the median of the area's stations, `cheapest` one station's price. Both are
+  what stations reported, not a quote: a price may have changed since. For a live price,
+  give the ministry's search page named in `coverage`.
+- Say how many prices `dropped` left out and why (stale, absurd, an unreadable price row, or
+  a station row the file breaks), and pass on every `coverage` note about them.
+- Methane is priced per kg, the others per litre.
+- Every answer that uses it carries `attribution`.
+- Tolls: no tool prices Italian motorway tolls (registry, "Gaps"). For a route, look first
+  for its gate-to-gate toll in [Altroconsumo's published table of 2026
+  tolls](https://www.altroconsumo.it/auto-e-moto/automobili/news/aumenti-pedaggi-autostrade-2026)
+  and cite it, with "2026 tariffs": they change every 1 January. Else search with `tavily`
+  for a published toll and give its source and date. Else give autostrade.it, where the
+  owner reads the toll in their own browser.
 
 ## Weather, money and visas
 
