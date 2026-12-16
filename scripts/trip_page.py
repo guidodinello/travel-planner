@@ -57,9 +57,10 @@ COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT = (
 )
 SPECIAL_COLUMNS = {COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT}
 # Columns read only by scripts/trip_site.py: the title and the conditions an option gets on the
-# trip site. This page never reads them: `parse` removes them before anything else sees a row.
-COL_PAGE, COL_PAGE_NOTE = "Page", "Page note"
-SITE_COLUMNS = frozenset({COL_PAGE, COL_PAGE_NOTE})
+# trip site, and the id a vote on the site points at. This page never reads them: `parse`
+# removes them before anything else sees a row.
+COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID = "Page", "Page note", "Page id"
+SITE_COLUMNS = frozenset({COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID})
 
 
 class Kind(StrEnum):

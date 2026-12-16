@@ -238,6 +238,7 @@ def test_an_option_shows_its_page_title_note_price_source_date_and_link(lisboa):
     train = next(o for o in data["options"] if o["title"] == "Tren a Sintra")
 
     assert train == {
+        "id": "tren-sintra",
         "section": "transport",
         "group": "Lisboa a Sintra",
         "title": "Tren a Sintra",
@@ -576,7 +577,7 @@ def test_the_command_writes_the_json_and_the_page_and_prints_the_report(atlas, t
     printed = capsys.readouterr().out
     assert status == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 2
+    assert data["version"] == 3
     assert slot(page.read_text(encoding="utf-8")) == data
     assert f"trip-site: wrote {out}" in printed
     assert f"trip-site: wrote {page}" in printed
@@ -969,15 +970,16 @@ def test_a_note_on_a_stop_that_is_gone_or_of_an_unknown_kind_is_kept_and_reporte
 
 def test_the_site_never_overwrites_the_offline_page_or_the_wanderlog_state():
     trip_file = Path("trips/2027-03-x.md")
-    page, data, notes = default_paths(trip_file)
+    page, data, notes, votes = default_paths(trip_file)
     offline = trip_file.with_suffix(".html")  # scripts/trip_page.py's default
     wanderlog = trip_file.with_suffix(".wanderlog.json")  # scripts/wanderlog_sync.py's state
 
-    assert len({page, data, notes, offline, wanderlog, trip_file}) == 6
-    assert (page.name, data.name, notes.name) == (
+    assert len({page, data, notes, votes, offline, wanderlog, trip_file}) == 7
+    assert (page.name, data.name, notes.name, votes.name) == (
         "2027-03-x.site.html",
         "2027-03-x.site.json",
         "2027-03-x.notes.json",
+        "2027-03-x.votes.json",
     )
 
 
@@ -1166,3 +1168,310 @@ def test_a_visit_is_a_dot_on_no_leg_inside_the_map(atlas):
     )
     assert len(data["map"]["legs"]) == 0
     assert "a visit is on no leg: its Between is not read" in report
+
+
+# ---------------------------------------------------------------------------------------
+# Votes
+# ---------------------------------------------------------------------------------------
+
+LODGING = (
+    "\n## Lodging\n\n"
+    "| Place | Price | Source | Searched | Link | Page | Page id |\n"
+    "|---|---|---|---|---|---|---|\n"
+    "| Hotel A | 90 USD por noche | Skiplagged | 2026-12-09 | https://example.com/a "
+    "| Hotel A | hotel-a |\n"
+    "| Casa B | 700 USD por 8 noches | Airbnb | 2026-12-09 | https://example.com/b "
+    "| Casa B | casa-b |\n"
+    "| Casa C | 600 USD | Airbnb | 2026-12-09 | | | casa-c |\n"
+)
+
+
+def vote(vote_id: str = "dormir", status: str = "open", body: str = "") -> str:
+    return (
+        f"### Vote {vote_id}\n\n- Question: ¿Dónde dormimos?\n- Detail: 3 noches\n"
+        f"- Status: {status}\n- Option hotel-a\n  - pro: Cerca\n  - con: Chico\n"
+        f"- Option casa-b\n{body}\n"
+    )
+
+
+def voting(*votes: str, more: str = "") -> str:
+    return trip(LISBOA_STOP, more=more + "\n" + "".join(votes)) + LODGING
+
+
+def votes_file(*votes: dict, as_of: str = "2027-01-05") -> str:
+    return json.dumps({"as_of": as_of, "votes": list(votes)}, ensure_ascii=False)
+
+
+def test_a_vote_points_at_rows_by_their_page_id_and_copies_nothing_of_them(atlas):
+    data, report = run(voting(vote()), atlas)
+
+    assert [o["id"] for o in data["options"]] == ["hotel-a", "casa-b"]
+    assert data["votes"] == [
+        {
+            "id": "dormir",
+            "question": "¿Dónde dormimos?",
+            "detail": "3 noches",
+            "status": "open",
+            "chosen": None,
+            "options": [
+                {"id": "hotel-a", "pros": ["Cerca"], "cons": ["Chico"]},
+                {"id": "casa-b", "pros": [], "cons": []},
+            ],
+            "copy": {
+                "counts": [
+                    {"option": "hotel-a", "db": 0, "wa": 0},
+                    {"option": "casa-b", "db": 0, "wa": 0},
+                    {"option": "ninguna", "db": 0, "wa": 0},
+                ],
+                "comments": [],
+            },
+        }
+    ]
+    assert data["votes_as_of"] is None
+
+
+def test_a_trip_without_votes_has_none_and_reads_no_site_link(atlas):
+    text = trip(LISBOA_STOP) + "\n## Trip site\n\n- Link: https://claude.ai/x/ZZTOPSITE\n"
+    data, _ = run(text, atlas)
+
+    assert data["votes"] == [] and data["site_link"] is None
+    assert all(o["id"] is None for o in data["options"])
+
+
+def test_the_template_vote_placeholder_is_no_vote(atlas):
+    data, report = run(voting("### Vote <id>\n\n- Question: <pregunta>\n"), atlas)
+
+    assert data["votes"] == []
+    assert "vote" not in report.lower().replace("votes", "")
+
+
+@pytest.mark.parametrize(
+    ("votes", "reported"),
+    [
+        ((vote(status="draft"),), "vote dormir is a draft: not on the page"),
+        ((vote(status="maybe"),), "vote dormir dropped: Status is not open, decided or draft"),
+        ((vote(vote_id="Dormir Ya"),), "vote dropped (its id): an id is a-z, 0-9 and '-'"),
+        ((vote(), vote()), "vote dropped: the id dormir is used twice"),
+        (("### Vote solo\n\n- Question: ¿Y?\n- Status: open\n- Option hotel-a\n",), "fewer than 2"),
+        (("### Vote mudo\n\n- Status: open\n- Option hotel-a\n- Option casa-b\n",), "no Question"),
+    ],
+)
+def test_a_vote_it_cannot_read_is_left_out_and_reported(atlas, votes, reported):
+    data, report = run(voting(*votes), atlas)
+
+    assert [v["id"] for v in data["votes"]] == (["dormir"] if "twice" in reported else [])
+    assert reported in report
+
+
+def test_an_option_with_no_row_on_the_page_is_dropped_and_reported(atlas):
+    body = "- Option casa-c\n- Option no-existe\n"
+    data, report = run(voting(vote(body=body)), atlas)
+
+    assert [o["id"] for o in data["votes"][0]["options"]] == ["hotel-a", "casa-b"]
+    assert "option casa-c dropped: no row on the page has that 'Page id'" in report
+    assert "option no-existe dropped" in report
+
+
+def test_a_page_id_on_two_rows_is_dropped_from_both(atlas):
+    text = voting(vote()).replace("| casa-b |", "| hotel-a |")
+    data, report = run(text, atlas)
+
+    assert all(o["id"] is None for o in data["options"])
+    assert data["votes"] == []
+    assert "'Page id' hotel-a is on 2 rows" in report
+
+
+def test_a_page_id_shaped_like_a_booking_code_is_dropped_and_the_option_stays(atlas):
+    data, report = run(voting(vote()).replace("| casa-b |", "| casa-zx81qp |"), atlas)
+
+    assert [o["id"] for o in data["options"]] == ["hotel-a", None]
+    assert "zx81qp" not in json.dumps(data)
+    assert "'Page id' dropped, no vote can point at this option: a part mixes letters" in report
+
+
+def test_short_ids_with_a_digit_are_kept(atlas):
+    data, _ = run(voting(vote(vote_id="leg1-dia-2")), atlas)
+
+    assert data["votes"][0]["id"] == "leg1-dia-2"
+
+
+def test_ninguna_cannot_be_a_page_id(atlas):
+    data, report = run(voting(vote()).replace("| casa-b |", "| ninguna |"), atlas)
+
+    assert data["votes"] == []
+    assert "'Page id' dropped: 'ninguna' is the vote's own choice" in report
+
+
+def test_a_decided_vote_needs_its_chosen_option_or_is_shown_open_with_a_warning(atlas):
+    good, _ = run(voting(vote(status="decided", body="- Chosen: casa-b\n")), atlas)
+    bad, report = run(voting(vote(status="decided", body="- Chosen: otra\n")), atlas)
+
+    assert (good["votes"][0]["status"], good["votes"][0]["chosen"]) == ("decided", "casa-b")
+    assert (bad["votes"][0]["status"], bad["votes"][0]["chosen"]) == ("open", None)
+    assert "Check before sharing" in report and "Chosen is none of its options" in report
+
+
+@pytest.mark.parametrize(
+    ("planted", "where"),
+    [
+        ("- Question: ¿Pagamos con la tarjeta 4111 1111 1111 1111?", "vote dropped (its question)"),
+        ("- Detail: Reserva ZX81QP", "'Detail' dropped, the vote stays"),
+        ("  - pro: Pasaporte X1234567", "'pro' dropped"),
+        ("  - con: Rua Inventada 45, 3º B", "'con' dropped"),
+    ],
+)
+def test_a_planted_value_in_a_vote_never_reaches_the_json_and_is_reported(atlas, planted, where):
+    lines = vote().splitlines()
+    key = planted.strip().split(":")[0]
+    at = next(i for i, line in enumerate(lines) if line.strip().startswith(key))
+    lines[at] = planted
+    document, report = build(voting("\n".join(lines) + "\n"), atlas)
+
+    value = planted.split(": ", 1)[1]
+    assert value not in document
+    assert where in report.text()
+
+
+@pytest.mark.parametrize(
+    "bad_id", ["reserva-zx81qp-x1234567", "zx81qp", "hotel-qwe789", "casa-de-ana"]
+)
+def test_an_id_is_screened_like_text(atlas, bad_id):
+    data, report = run(voting(vote(vote_id=bad_id)), atlas)
+
+    if bad_id == "casa-de-ana":  # a name is flagged, the id kept
+        assert data["votes"][0]["id"] == bad_id
+        assert "a vote's id holds 'Ana'" in report
+    else:
+        assert data["votes"] == [] and bad_id not in json.dumps(data)
+        assert "vote dropped (its id)" in report
+
+
+def test_the_votes_copy_is_counted_without_voters_and_screened(atlas):
+    copy = votes_file(
+        {"decision": "dormir", "choice": "casa-b", "src": "db", "by": "user-77aa", "name": "Ana"},
+        {"decision": "dormir", "choice": "casa-b", "src": "wa"},
+        {"decision": "dormir", "choice": "ninguna", "comment": "Todo caro", "src": "wa"},
+        {
+            "decision": "dormir",
+            "choice": "ninguna",
+            "comment": "Tarjeta 4111 1111 1111 1111",
+            "src": "db",
+        },
+        {"decision": "dormir", "choice": "hotel-a", "comment": "No se muestra", "src": "db"},
+        {"decision": "dormir", "choice": "ninguna", "comment": "x" * 201, "src": "wa"},
+        {"decision": "otra", "choice": "casa-b", "src": "wa"},
+        {"decision": "dormir", "choice": "casa-c", "src": "wa"},
+        {"decision": "dormir", "choice": "casa-b", "src": "sms"},
+        "no es un objeto",
+    )
+    document, report = build(voting(vote()), atlas, None, copy)
+    data, text = json.loads(document), report.text()
+
+    assert data["votes_as_of"] == "2027-01-05"
+    assert data["votes"][0]["copy"] == {
+        "counts": [
+            {"option": "hotel-a", "db": 1, "wa": 0},
+            {"option": "casa-b", "db": 1, "wa": 1},
+            {"option": "ninguna", "db": 1, "wa": 2},
+        ],
+        "comments": [{"text": "Todo caro", "src": "wa"}],
+    }
+    assert "user-77aa" not in document and "Ana" not in document
+    assert "4111" not in document and "No se muestra" not in document
+    assert "votes file, item 4: comment dropped, the vote stays" in text
+    assert "votes file, item 5: comment not shown: only a 'ninguna' vote has one" in text
+    assert "votes file, item 6: comment dropped, the vote stays: not text of at most 200" in text
+    assert "votes file, item 7: vote dropped: its decision is not on the page" in text
+    assert "votes file, item 8: vote dropped: its choice is not an option of the vote" in text
+    assert "votes file, item 9: vote dropped: src is not 'db' or 'wa'" in text
+    assert "votes file, item 10: vote dropped: it is not an object" in text
+
+
+def test_a_votes_copy_without_a_date_shows_none_and_says_so(atlas):
+    document, report = build(voting(vote()), atlas, None, votes_file(as_of="pronto"))
+
+    assert json.loads(document)["votes_as_of"] is None
+    assert "votes file: as_of is not a yyyy-mm-dd date" in report.text()
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        (b"{not json", "the votes file is not JSON"),
+        (b"[]", "the votes file is not"),
+        (b'{"as_of": "2027-01-05", "votes": {}}', "the votes file is not"),
+        (b'{"votes": ["caf\xe9"]}', "not UTF-8 text"),
+    ],
+)
+def test_a_votes_file_it_cannot_read_exits_2(atlas, tmp_path, capsys, content, said):
+    votes = tmp_path / "x.votes.json"
+    votes.write_bytes(content)
+    out = tmp_path / "x.json"
+
+    status = main(
+        [
+            str(LISBOA_SITE),
+            "--atlas",
+            str(atlas),
+            "--json",
+            "--out",
+            str(out),
+            "--votes",
+            str(votes),
+        ]
+    )
+
+    assert status == 2
+    assert said in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_the_command_reads_the_votes_copy_next_to_the_trip_file(atlas, tmp_path, capsys):
+    trip_file = tmp_path / "x.md"
+    trip_file.write_text(voting(vote()), encoding="utf-8")
+    (tmp_path / "x.votes.json").write_text(
+        votes_file({"decision": "dormir", "choice": "hotel-a", "src": "wa"}), encoding="utf-8"
+    )
+
+    assert main([str(trip_file), "--atlas", str(atlas), "--json"]) == 0
+    data = json.loads((tmp_path / "x.site.json").read_text(encoding="utf-8"))
+    assert data["votes"][0]["copy"]["counts"][0] == {"option": "hotel-a", "db": 0, "wa": 1}
+    assert "read the votes copy" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("link", "kept"),
+    [
+        ("https://claude.ai/public/artifacts/abc", True),
+        ("https://claude.ai/public/artifacts/8f14e45f-ceea-467a-9575-0a1f2b3c4d5e", True),
+        ("https://example.com/claude.ai/abc", False),
+        ("http://claude.ai/public/artifacts/abc", False),
+        ("<the artifact's claude.ai link>", False),
+    ],
+)
+def test_only_a_claude_ai_trip_site_link_reaches_the_votes_and_never_the_id(atlas, link, kept):
+    text = voting(vote()) + f"\n## Trip site\n\n- Link: {link}\n- Id: 1f2e-zzid\n"
+    page, data, report = site(text, atlas)
+
+    assert data["site_link"] == (link if kept else None)
+    assert "1f2e-zzid" not in page
+    if kept:
+        assert "the votes' WhatsApp text carries Trip site Link" in report
+
+
+def test_every_string_of_the_votes_passes_the_privacy_rules(lisboa_site):
+    _, data, _ = lisboa_site
+    for key, value in strings(data["votes"]) + [("site_link", data["site_link"])]:
+        assert text_reason(value) is None, (key, value)
+
+
+def test_the_lisboa_fixture_has_one_open_and_one_decided_vote_on_the_page(lisboa_site):
+    _, data, report = lisboa_site
+
+    assert [(v["id"], v["status"]) for v in data["votes"]] == [
+        ("alojamiento-lisboa", "open"),
+        ("ir-a-sintra", "decided"),
+    ]
+    assert "vote cochecito is a draft: not on the page" in report
+    assert "vote dropped (its question)" in report
+    assert "a vote's pro holds 'Julián'" in report

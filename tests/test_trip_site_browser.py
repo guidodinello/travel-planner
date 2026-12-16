@@ -58,6 +58,24 @@ NOTES = json.dumps(
 )
 
 
+# The votes copy: one vote saved on the page and two sent by WhatsApp, one with a comment.
+VOTES_COPY = json.dumps(
+    {
+        "as_of": "2027-01-05",
+        "votes": [
+            {"decision": "alojamiento-lisboa", "choice": "graca", "src": "db"},
+            {"decision": "alojamiento-lisboa", "choice": "graca", "src": "wa"},
+            {
+                "decision": "alojamiento-lisboa",
+                "choice": "ninguna",
+                "comment": "Muy caro <b>todo</b>",
+                "src": "wa",
+            },
+        ],
+    }
+)
+
+
 def generated_trip(count: int, radius: float = 7.0) -> str:
     """An invented trip of `count` stops round a ring, in the invented world's big country."""
     rows = "".join(
@@ -103,15 +121,19 @@ def server(tmp_path_factory):
     root = tmp_path_factory.mktemp("site")
     atlas = write_atlas(tmp_path_factory.mktemp("atlas"))
     trips = {
-        "lisboa": ((FIXTURES / "2027-03-lisboa-site.md").read_text(encoding="utf-8"), NOTES),
-        "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"), None),
-        "dos": (generated_trip(2), None),
-        "doce": (generated_trip(12), None),
-        "junto": (generated_trip(8, radius=0.12), None),
-        "vecinos": (VECINOS, None),
+        "lisboa": (
+            (FIXTURES / "2027-03-lisboa-site.md").read_text(encoding="utf-8"),
+            NOTES,
+            VOTES_COPY,
+        ),
+        "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"),),
+        "dos": (generated_trip(2),),
+        "doce": (generated_trip(12),),
+        "junto": (generated_trip(8, radius=0.12),),
+        "vecinos": (VECINOS,),
     }
-    for name, (text, notes) in trips.items():
-        page = render(build(text, atlas, notes)[0])
+    for name, (text, *copies) in trips.items():
+        page = render(build(text, atlas, *copies)[0])
         page = FONTS.sub("", page, count=1).replace(
             '<meta charset="utf-8">', '<meta charset="utf-8">' + STAND_IN, 1
         )
@@ -195,7 +217,7 @@ def go(b: webdriver.Firefox, server: str, page: str, mode: str = "", hash_: str 
 
 def test_each_tab_shows_its_view_and_hides_the_others(browser, server):
     go(browser, server, "lisboa")
-    assert tabs(browser) == ["mapa", "dias", "precios", "pendientes", "notas"]
+    assert tabs(browser) == ["mapa", "dias", "precios", "pendientes", "votar", "notas"]
     for name in tabs(browser):
         browser.click(f'nav a[href="#{name}"]')
         browser.until(lambda name=name: visible(browser, f"#v-{name}"))
@@ -312,7 +334,15 @@ def test_a_map_of_two_stops_shows_both_names_on_a_phone(phone, server):
 
 @pytest.mark.parametrize("page", ["lisboa", "pacifico", "doce"])
 def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, server, page):
-    for name in ("mapa", "dias", "precios", "pendientes", "notas"):
+    for name in (
+        "mapa",
+        "dias",
+        "precios",
+        "pendientes",
+        "votar",
+        "votar-alojamiento-lisboa",
+        "notas",
+    ):
         go(phone, server, page, hash_=name)
         assert phone.js("return document.documentElement.scrollWidth <= innerWidth"), name
         out = phone.js(
@@ -420,6 +450,229 @@ def test_a_refused_write_keeps_the_text_and_says_why(browser, server):
     assert browser.js("return document.getElementById('n-text').value") == "No se va a guardar"
     assert browser.js("return window.__writes") == 0
     assert not browser.js("return document.getElementById('save').disabled")
+
+
+# ---------------------------------------------------------------------------------------
+# Votar
+# ---------------------------------------------------------------------------------------
+
+CARDS = (
+    "return [...document.querySelectorAll('.vcard')]"
+    ".map(a=>a.innerText.split('\\n').filter(Boolean))"
+)
+RESULTS = (
+    "return [...document.querySelectorAll('#vres>div>p')]"
+    ".map(p=>[...p.children].map(c=>c.textContent).join(': '))"
+)
+SUBPAGE = "votar-alojamiento-lisboa"
+
+
+def text_of(b: webdriver.Firefox, element_id: str) -> str:
+    return b.js(f"return document.getElementById('{element_id}').textContent")
+
+
+def test_the_index_lists_open_votes_first_and_a_card_opens_its_subpage_and_back(browser, server):
+    go(browser, server, "lisboa", hash_="votar")
+
+    cards = browser.js(CARDS)
+    assert [card[0] for card in cards] == ["¿Dónde dormimos en Lisboa?", "¿Cómo vamos a Sintra?"]
+    assert cards[0][1:] == ["2 opciones · 3 votos", "Va ganando: Departamento con cocina"]
+    assert cards[1][1:] == ["2 opciones · 0 votos", "Decidido: Tren a Sintra"]
+    browser.click(".vcard")
+    browser.until(lambda: visible(browser, "#vote-page"))
+    assert browser.js("return location.hash") == f"#{SUBPAGE}"
+    assert not visible(browser, "#vote-index")
+    assert browser.js("return document.activeElement.id") == "vq"
+    assert text_of(browser, "vq") == "¿Dónde dormimos en Lisboa?"
+    assert text_of(browser, "vd") == "12 al 20 de marzo, para los tres"
+    assert browser.js("return document.querySelectorAll('#vopts .opt').length") == 2
+    assert browser.js("return document.querySelector('nav [aria-current]').hash") == "#votar"
+    browser.click(".back")
+    browser.until(lambda: visible(browser, "#vote-index"))
+    assert browser.js("return document.activeElement.id") == "vi"
+
+
+def test_signed_out_the_copy_shows_counts_without_names_and_whatsapp_carries_the_vote(
+    browser, server
+):
+    go(browser, server, "lisboa", hash_=SUBPAGE)
+
+    assert not visible(browser, "#vsave")
+    assert browser.js(RESULTS) == [
+        "Hotel chico en Alfama: 0 votos",
+        "Departamento con cocina: 2 votos",
+        "Ninguna me convence: 1 voto",
+    ]
+    assert "5 de enero de 2027" in text_of(browser, "vsrc")
+    assert browser.js("return document.querySelectorAll('#vres small').length") == 0
+    assert browser.js(
+        "return [...document.querySelectorAll('#vcom .note p')].map(p=>p.textContent)"
+    ) == ["Muy caro <b>todo</b>"]
+    assert browser.js("return document.querySelectorAll('#vcom b').length") == 0
+    browser.click("#vwa")  # nothing chosen: it asks first
+    assert text_of(browser, "vmsg") == "Elegí una opción primero."
+    browser.click('#vchoices input[value="graca"]')
+    href = browser.js("return document.getElementById('vwa').href")
+    text = urllib.parse.unquote(href.removeprefix("https://wa.me/?text="))
+    assert text == (
+        "🗳️ ¿Dónde dormimos en Lisboa? → Departamento con cocina\n"
+        "https://claude.ai/public/artifacts/inventado-lisboa#votar-alojamiento-lisboa"
+    )
+
+
+@pytest.mark.parametrize("mode", ["write", "cannull"])
+def test_voting_changing_and_withdrawing_a_vote(browser, server, mode):
+    go(browser, server, "lisboa", mode=mode, hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+    # live votes replace the copy's db vote; the WhatsApp votes stay
+    browser.until(lambda: "Hotel chico en Alfama: 1 voto" in browser.js(RESULTS))
+    assert browser.js(RESULTS)[1:] == [
+        "Departamento con cocina: 1 voto",
+        "Ninguna me convence: 1 voto",
+    ]
+    assert "Otra persona" in browser.js("return document.getElementById('vres').textContent")
+    assert not visible(browser, "#vdel")
+
+    browser.click('#vchoices input[value="graca"]')
+    browser.click("#vsave")
+    browser.until(lambda: browser.js("return window.__store['votes/yo']") is not None)
+    assert browser.js("return window.__store['votes/yo'].items") == {
+        "alojamiento-lisboa": {"choice": "graca", "comment": ""}
+    }
+    browser.until(lambda: "Departamento con cocina: 2 votos" in browser.js(RESULTS))
+    assert text_of(browser, "vmsg").startswith("Voto guardado: Departamento con cocina.")
+    assert visible(browser, "#vdel")
+
+    browser.click('#vchoices input[value="ninguna"]')
+    browser.type("#vc", "Prefiero Belém")
+    browser.click("#vsave")
+    browser.until(
+        lambda: (
+            browser.js("return window.__store['votes/yo'].items['alojamiento-lisboa'].choice")
+            == "ninguna"
+        )
+    )
+    assert browser.js("return window.__store['votes/yo'].items['alojamiento-lisboa'].comment") == (
+        "Prefiero Belém"
+    )
+    browser.until(lambda: "Prefiero Belém" in text_of(browser, "vcom"))
+
+    browser.click("#vdel")
+    browser.until(lambda: browser.js("return window.__store['votes/yo'].items") == {})
+    assert text_of(browser, "vmsg") == "Voto retirado."
+    assert browser.js("return !!document.querySelector('#vchoices input:checked')") is False
+    browser.click(".back")
+    browser.until(lambda: visible(browser, "#vote-index"))
+    assert "Todavía no votaste" in browser.js(CARDS)[0]
+
+
+CHECKED = "return document.querySelector('#vchoices input:checked')?.value ?? null"
+
+
+def test_a_returning_voter_sees_the_stored_vote_when_it_arrives_after_the_subpage(browser, server):
+    go(browser, server, "lisboa", mode="voted", hash_=SUBPAGE)
+    assert browser.js(CHECKED) is None  # the snapshot is not there yet
+
+    browser.until(lambda: browser.js(CHECKED) == "graca", timeout=5)
+    assert text_of(browser, "vmsg").startswith("Votaste por Departamento con cocina.")
+    assert visible(browser, "#vdel")
+    assert "%E2%86%92%20Departamento%20con%20cocina" in browser.js(
+        "return document.getElementById('vwa').href"
+    )
+    assert browser.js("return document.activeElement.id") == "vq"
+
+
+def test_a_late_snapshot_never_overwrites_a_choice_the_reader_made(browser, server):
+    go(browser, server, "lisboa", mode="voted", hash_=SUBPAGE)
+    browser.click('#vchoices input[value="miradouro"]')
+
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"), timeout=5)
+    browser.until(lambda: visible(browser, "#vdel"))
+    assert browser.js(CHECKED) == "miradouro"
+    assert "Hotel%20chico%20en%20Alfama" in browser.js("return document.getElementById('vwa').href")
+
+
+def test_a_vote_changed_on_another_device_fills_an_untouched_form(browser, server):
+    go(browser, server, "lisboa", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    assert browser.js(CHECKED) is None
+
+    browser.js(
+        "window.__store['votes/yo']={items:{'alojamiento-lisboa':"
+        "{choice:'ninguna',comment:'Muy lejos'}}};window.__emit()"
+    )
+    browser.until(lambda: browser.js(CHECKED) == "ninguna")
+    assert browser.js("return document.getElementById('vc').value") == "Muy lejos"
+    assert not browser.js("return document.getElementById('vc').disabled")
+
+
+def test_a_save_that_ends_on_another_subpage_says_nothing_there(browser, server):
+    go(browser, server, "lisboa", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    browser.click('#vchoices input[value="graca"]')
+    browser.click("#vsave")
+    browser.js("location.hash='#votar-ir-a-sintra'")
+    browser.until(lambda: browser.js("return window.__store['votes/yo']") is not None)
+    browser.until(lambda: not browser.js("return document.getElementById('vsave').disabled"))
+    assert "Voto guardado" not in text_of(browser, "vmsg")
+    assert text_of(browser, "vq") == "¿Cómo vamos a Sintra?"
+    browser.click(".back")
+    browser.until(lambda: visible(browser, "#vote-index"))
+    assert "Todavía no votaste" not in browser.js(CARDS)[0]
+
+
+def test_a_refused_vote_keeps_the_choice_and_says_why(browser, server):
+    go(browser, server, "lisboa", mode="refused", hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    browser.click('#vchoices input[value="miradouro"]')
+    browser.click("#vsave")
+    browser.until(lambda: "invitación" in text_of(browser, "vmsg"))
+    assert (
+        browser.js("return document.querySelector('#vchoices input:checked').value") == "miradouro"
+    )
+    assert browser.js("return window.__writes") == 0
+    assert not browser.js("return document.getElementById('vsave').disabled")
+
+
+def test_a_decided_vote_shows_its_choice_and_no_vote_control(browser, server):
+    go(browser, server, "lisboa", mode="write", hash_="votar-ir-a-sintra")
+
+    assert visible(browser, "#vdone")
+    assert text_of(browser, "vdone").startswith("Decidido: Tren a Sintra.")
+    assert not visible(browser, "#vf")
+    assert browser.js(
+        "return [...document.querySelectorAll('.opt.win h3')].map(h=>h.textContent)"
+    ) == ["Tren a Sintra"]
+
+
+def test_a_stored_vote_for_an_option_not_on_the_page_is_not_counted(browser, server):
+    go(browser, server, "lisboa", mode="write", hash_="votar-ir-a-sintra")
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+
+    assert browser.js(RESULTS) == [
+        "Tren a Sintra: 0 votos",
+        "Auto por un día: 0 votos",
+        "Ninguna me convence: 0 votos",
+    ]
+
+
+def test_a_trip_with_no_vote_has_no_votar_tab(browser, server):
+    go(browser, server, "pacifico")
+    assert "votar" not in tabs(browser)
+
+    go(browser, server, "pacifico", hash_="votar-algo")
+    assert visible(browser, "#v-mapa")
+    assert not visible(browser, "#v-votar")
+
+
+def test_falta_decidir_links_to_the_open_votes(browser, server):
+    go(browser, server, "lisboa", hash_="pendientes")
+
+    assert text_of(browser, "vote-hint") == "Hay 1 votación abierta: votá acá."
+    browser.click("#vote-hint a")
+    browser.until(lambda: visible(browser, "#v-votar"))
 
 
 # ---------------------------------------------------------------------------------------

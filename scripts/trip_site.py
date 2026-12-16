@@ -7,11 +7,13 @@
     scripts/trip_site.py <trip.md> --out x.json --html-out x.html   writes there instead
     scripts/trip_site.py <trip.md> --notes <file>     the notes copy, instead of
                                                      trips/<trip>.notes.json (read if it exists)
+    scripts/trip_site.py <trip.md> --votes <file>     the votes copy, instead of
+                                                     trips/<trip>.votes.json (read if it exists)
     scripts/trip_site.py <trip.md> --atlas <dir>      reads the map data from <dir>
 
 The site is published where anyone with the link can open it, so the JSON and the page are
-public. They are made from the trip file and the notes copy and nothing else, the same bytes
-every time: no clock, no network. Standard library only.
+public. They are made from the trip file, the notes copy and the votes copy and nothing else,
+the same bytes every time: no clock, no network. Standard library only.
 
 The page is scripts/trip_site.html with the JSON put into its inert data slot, `<`, `>`, `&`
 and the line separators written as JSON escapes. The page draws every value with textContent
@@ -19,8 +21,9 @@ or an attribute setter. It is never edited by hand.
 
 Steps:
 
-1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section and the
-           `Page` and `Page note` columns of "Flights", "Lodging" and each "Transport" leg.
+1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section (its
+           `### Vote <id>` subsections too) and the `Page`, `Page note` and `Page id` columns of
+           "Flights", "Lodging" and each "Transport" leg.
 2. screen  every string with trip_page.py's privacy rules (`text_reason`, `link_reason`). A hit
            is left out and listed in the run report: the control fails closed. Coordinates are
            parsed strictly and rounded to 2 decimals; only projected positions are written.
@@ -35,12 +38,12 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 2). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 3). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 2,
+      "version": 3,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
@@ -73,6 +76,8 @@ absent are null.
       "questions": [card],              # Page "### To decide" bullets when there is one,
                                         # else the unchecked "Open questions"
       "options": [{                     # rows with a `Page` cell, in file order
+        "id": str,                      # CONTRACT: the `Page id` cell, which votes point at;
+                                        # null without one. Unique in the file, never "ninguna"
         "section": "flights|lodging|transport",
         "group": str,                   # the row's ### heading (a Transport leg)
         "title": str,                   # the `Page` cell
@@ -100,7 +105,22 @@ absent are null.
         "kind": "Quiero ver|Propuesta|Nota",
         "text": str,
         "src": "db|wa"                  # db: saved on the page, replaced by the live notes;
-      }]                                # wa: sent by WhatsApp, always shown
+      }],                               # wa: sent by WhatsApp, always shown
+      "votes": [{                       # Page "### Vote <id>", open and decided, in file order
+        "id": str,                      # CONTRACT: readers' stored votes refer to it. The
+                                        # heading's <id>, written by hand: [a-z0-9-], at most 40
+        "question": str, "detail": str,
+        "status": "open|decided",
+        "chosen": str,                  # an option id when decided, else null
+        "options": [{"id": str, "pros": [str], "cons": [str]}],   # ids of `options` above
+        "copy": {                       # the votes copy, as counts: no voter in it
+          "counts": [{"option": str, "db": int, "wa": int}],  # each option id, then "ninguna"
+          "comments": [{"text": str, "src": "db|wa"}]   # the comments of "ninguna" votes
+        }
+      }],
+      "votes_as_of": date,              # the date the votes copy was made
+      "site_link": str                  # `## Trip site` Link, a https://claude.ai/ address, for
+                                        # the votes' WhatsApp text; read only when there is a vote
     }
 
 A card is {"title": str | null, "text": str}: a bullet's leading bold part (`**Auto:** ...`)
@@ -109,6 +129,11 @@ is its title. Free text carries no inline markdown: emphasis and code marks are 
 The notes file (`trips/<trip>.notes.json`) is other people's text going public. It is a list
 of {"stop", "kind", "text", "src"}; any other key (an author, a user id, a time) is never
 read, and each text goes through the same screen as the trip file's.
+
+The votes file (`trips/<trip>.votes.json`) is {"as_of": date, "votes": [{"decision", "choice",
+"comment", "src"}]}: a vote on the page (`db`) or by WhatsApp (`wa`), with no voter. Any other
+key is never read; a vote for a decision or an option not on the page is left out and reported;
+a comment goes with a "ninguna" vote only and goes through the same screen as a note.
 
 Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
 Basics "Travellers".
@@ -134,6 +159,7 @@ from urllib.parse import parse_qsl, unquote_plus, urlsplit
 from trip_page import (
     COL_LINK,
     COL_PAGE,
+    COL_PAGE_ID,
     COL_PAGE_NOTE,
     COL_PRICE,
     COL_SEARCHED,
@@ -163,8 +189,9 @@ from trip_page import (
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
 SLOT = "__TRIP__"
-VERSION = 2
+VERSION = 3
 SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
+VOTES_SUFFIX = ".votes.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
 COUNTRIES_FILE = "countries-10m.json"
 LAND_FILE = "land-110m.json"
@@ -178,6 +205,8 @@ ATTRIBUTION = (
 
 SECTION_PAGE = "Page"
 SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE = "Stops", "Waypoints", "Decided", "To decide"
+SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
+SECTION_TRIP_SITE = "Trip site"
 
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
@@ -186,6 +215,8 @@ COORDINATES = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)
 BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
 FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NIGHTS = re.compile(r"^\d{1,3}$")
+ID = re.compile(r"^[a-z0-9-]{1,40}$")
+ID_CODE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9]{5,}$")
 COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
 
 TRANSPORT = (Kind.FLIGHT, Kind.TRAIN, Kind.BUS, Kind.CAR, Kind.FERRY)
@@ -228,6 +259,12 @@ class NoteSource(StrEnum):
     WA = "wa"  # sent by WhatsApp and added by the owner; always shown
 
 
+class ChoiceStatus(StrEnum):
+    OPEN = "open"
+    DECIDED = "decided"
+    DRAFT = "draft"  # held back: never on the page
+
+
 class PageMissing(Exception):
     """The trip file has no `## Page` section, or no stop in it."""
 
@@ -238,6 +275,10 @@ class AtlasMissing(Exception):
 
 class NotesUnreadable(Exception):
     """The notes file is not a JSON list."""
+
+
+class VotesUnreadable(Exception):
+    """The votes file is not a JSON object with a list of votes."""
 
 
 # --------------------------------------------------------------------------------------
@@ -377,6 +418,23 @@ class Screener:
             return None
         self._check_names(text, kept.number, what)
         return Safe(text)
+
+    def ident(self, value: Line, what: str, dropped: str) -> Safe | None:
+        """An id written by hand (a vote's, a row's `Page id`): [a-z0-9-], at most 40, and
+        screened like text, since unlike a stop's id it is not made from screened text."""
+        text = value.text.strip()
+        if not ID.match(text):
+            self.report.note(value.number, f"{dropped}: an id is a-z, 0-9 and '-', at most 40")
+            return None
+        # The booking-code rule looks for capitals, which an id never has: a part mixing letters
+        # and digits (zx81qp) is read as a code.
+        if any(ID_CODE.match(part) for part in text.split("-")):
+            self.report.omit(
+                value.number, dropped, "a part mixes letters and digits, like a booking reference"
+            )
+            return None
+        safe = self.text(Line(text, value.number), what, dropped)
+        return safe if safe is not None and safe.text == text else None
 
     def link(self, value: Line, dropped: str) -> tuple[Safe | None, Safe | None]:
         """The address and the markdown label of a link field, each screened."""
@@ -589,6 +647,7 @@ class Page:
     waypoints: list[Option]
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
+    votes: list[tuple[Line, list[Line]]]  # each `### Vote <id>`: its id and the lines under it
 
 
 def bullets(lines: list[Line]) -> list[Line]:
@@ -624,6 +683,12 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
         )
     # A `### To decide` holding nothing but the template's placeholder counts as absent.
     to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
+    # The template's `### Vote <id>` is a placeholder: `clean` reads it as no id at all.
+    votes = [
+        (Line(clean(match.group(1)), heading.number), lines)
+        for heading, lines in parse_subsections(body)
+        if (match := SUB_VOTE.match(heading.text)) and clean(match.group(1))
+    ]
     return Page(
         total,
         private,
@@ -631,6 +696,7 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
+        votes,
     )
 
 
@@ -696,7 +762,20 @@ def option_json(
     link, label = screener.link(
         Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
     )
+    option_id = None
+    if cells.get(COL_PAGE_ID, "").strip():
+        option_id = screener.ident(
+            Line(cells[COL_PAGE_ID], row.line),
+            "a 'Page id'",
+            "'Page id' dropped, no vote can point at this option",
+        )
+        if option_id is not None and option_id.text == NONE_OF_THEM:
+            screener.report.note(
+                row.line, f"'Page id' dropped: '{NONE_OF_THEM}' is the vote's own choice"
+            )
+            option_id = None
     return {
+        "id": option_id,
         "section": section,
         "group": group,
         "title": title,
@@ -737,8 +816,23 @@ def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]
             for row in parse_table(lines):
                 option = option_json(row, section, group, screener)
                 if option:
-                    found.append(option)
-    return found
+                    found.append((row.line, option))
+    # A `Page id` on two rows could send a vote to either: no vote may point at it.
+    lines_of: dict[str, list[int]] = {}
+    for line, option in found:
+        if option["id"] is not None:
+            lines_of.setdefault(option["id"].text, []).append(line)
+    for repeated, lines in lines_of.items():
+        if len(lines) > 1:
+            screener.report.note(
+                lines[0],
+                f"'Page id' {repeated} is on {len(lines)} rows (lines "
+                f"{', '.join(map(str, lines))}): dropped from all, no vote can point at it",
+            )
+            for _, option in found:
+                if option["id"] is not None and option["id"].text == repeated:
+                    option["id"] = None
+    return [option for _, option in found]
 
 
 LEAD_BOLD = re.compile(r"^\*\*(?P<title>[^*]+?)\*\*\s*:?\s*(?P<text>.*)$")
@@ -868,6 +962,24 @@ WHOLE_TRIP = "viaje"
 NOTE_TEXT_MAX = 500
 
 
+def screen_copied(raw: str, where: str, what: str, dropped: str, screener: Screener) -> Safe | None:
+    """Other people's text from a copy file, screened on a report of its own, so its report
+    lines say which item (`where`) and not "line 0"."""
+    own = Report()
+    safe = Screener(own, screener.flagged).text(Line(raw, 0), what, dropped)
+    report = screener.report
+    for found, entries in (
+        (own.omitted, report.omitted),
+        (own.notes, report.notes),
+        (own.warnings, report.warnings),
+    ):
+        entries += [
+            entry.replace("line 0", where, 1) if entry.startswith("line 0") else f"{where}: {entry}"
+            for entry in found
+        ]
+    return safe
+
+
 def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
     """The notes file's notes, each screened like the trip file's text.
 
@@ -901,20 +1013,7 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
         if len(raw) > NOTE_TEXT_MAX:
             report.notes.append(f"{where}: note dropped: longer than {NOTE_TEXT_MAX} characters")
             continue
-        # Screened on a report of its own, so its lines say which note and not "line 0".
-        own = Report()
-        safe = Screener(own, screener.flagged).text(Line(raw, 0), "a note's text", "note dropped")
-        for found, entries in (
-            (own.omitted, report.omitted),
-            (own.notes, report.notes),
-            (own.warnings, report.warnings),
-        ):
-            entries += [
-                entry.replace("line 0", where, 1)
-                if entry.startswith("line 0")
-                else f"{where}: {entry}"
-                for entry in found
-            ]
+        safe = screen_copied(raw, where, "a note's text", "note dropped", screener)
         if safe is None:
             continue
         stop = item.get("stop")
@@ -935,6 +1034,206 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
             }
         )
     return notes
+
+
+# --------------------------------------------------------------------------------------
+# Votes: decisions declared in the trip file, and the copy of the family's votes
+# --------------------------------------------------------------------------------------
+
+NONE_OF_THEM = "ninguna"  # the choice "Ninguna me convence", in every vote
+VOTE_COMMENT_MAX = 200
+VOTE_FIELD = re.compile(r"^- (Question|Detail|Status|Chosen):\s*(.*)$")
+VOTE_OPTION = re.compile(r"^- Option\b\s*(.*)$")
+VOTE_POINT = re.compile(r"^\s{2,}- (pro|con):\s*(.*)$")
+
+
+@dataclass(slots=True)
+class VoteDraft:
+    """A `### Vote <id>` as written: its fields, and its options with their pros and cons."""
+
+    id: Line
+    fields: dict[str, Line] = field(default_factory=dict)
+    options: list[tuple[Line, list[tuple[str, Line]]]] = field(default_factory=list)
+
+
+def read_vote(heading: Line, lines: list[Line], report: Report) -> VoteDraft:
+    vote = VoteDraft(heading)
+    for line in lines:
+        if not line.text.strip():
+            continue
+        if match := VOTE_FIELD.match(line.text):
+            vote.fields[match.group(1)] = Line(clean(match.group(2)), line.number)
+        elif match := VOTE_OPTION.match(line.text):
+            vote.options.append((Line(clean(match.group(1)), line.number), []))
+        elif (match := VOTE_POINT.match(line.text)) and vote.options:
+            vote.options[-1][1].append((match.group(1), Line(clean(match.group(2)), line.number)))
+        else:
+            report.note(line.number, "a line of a vote that is not read: see trips/_template.md")
+    return vote
+
+
+def votes_json(
+    page_votes: list[tuple[Line, list[Line]]], option_ids: set[str], screener: Screener
+) -> list[dict]:
+    """The open and decided votes, screened. What cannot be read is left out and reported."""
+    report = screener.report
+    found: list[dict] = []
+    for heading, lines in page_votes:
+        draft = read_vote(heading, lines, report)
+        where = heading.number
+        vote_id = screener.ident(draft.id, "a vote's id", "vote dropped (its id)")
+        if vote_id is None:
+            continue
+        if any(vote["id"].text == vote_id.text for vote in found):
+            report.note(where, f"vote dropped: the id {vote_id.text} is used twice")
+            continue
+        status_text = draft.fields.get("Status", Line("", where)).text.lower()
+        if status_text not in {status.value for status in ChoiceStatus}:
+            report.note(where, f"vote {vote_id.text} dropped: Status is not open, decided or draft")
+            continue
+        status = ChoiceStatus(status_text)
+        if status is ChoiceStatus.DRAFT:
+            report.note(where, f"vote {vote_id.text} is a draft: not on the page")
+            continue
+        question = draft.fields.get("Question", Line("", where))
+        safe_question = screener.text(question, "a vote's question", "vote dropped (its question)")
+        if safe_question is None:
+            if not question.text:
+                report.note(where, f"vote {vote_id.text} dropped: it has no Question")
+            continue
+        detail = screener.text(
+            draft.fields.get("Detail", Line("", where)),
+            "a vote's detail",
+            "'Detail' dropped, the vote stays",
+        )
+        options: list[dict] = []
+        for option_line, points in draft.options:
+            option_id = screener.ident(option_line, "a vote's option", "option of a vote dropped")
+            if option_id is None:
+                continue
+            if option_id.text not in option_ids:
+                report.note(
+                    option_line.number,
+                    f"option {option_id.text} dropped: no row on the page has that 'Page id'",
+                )
+                continue
+            if any(option["id"].text == option_id.text for option in options):
+                report.note(option_line.number, f"option {option_id.text} is listed twice")
+                continue
+            kept: dict[str, list[Safe]] = {"pro": [], "con": []}
+            for kind, point in points:
+                safe = screener.text(point, f"a vote's {kind}", f"'{kind}' dropped")
+                if safe is not None:
+                    kept[kind].append(safe)
+            options.append({"id": option_id, "pros": kept["pro"], "cons": kept["con"]})
+        if len(options) < 2:
+            report.note(where, f"vote {vote_id.text} dropped: it has fewer than 2 options")
+            continue
+        chosen = None
+        if status is ChoiceStatus.DECIDED:
+            chosen_text = draft.fields.get("Chosen", Line("", where)).text
+            chosen = next((o["id"] for o in options if o["id"].text == chosen_text), None)
+            if chosen is None:
+                report.warn(
+                    where,
+                    f"vote {vote_id.text} is decided but Chosen is none of its options: "
+                    "shown as open",
+                )
+                status = ChoiceStatus.OPEN
+        found.append(
+            {
+                "id": vote_id,
+                "question": safe_question,
+                "detail": detail,
+                "status": status,
+                "chosen": chosen,
+                "options": options,
+            }
+        )
+    return found
+
+
+def votes_copy_json(text: str, votes: list[dict], screener: Screener) -> date | None:
+    """Count the votes file's votes into each vote's `copy`, and return its date.
+
+    Only `decision`, `choice`, `comment` and `src` are read. A report line names a vote by its
+    place in the file, never by its comment.
+    """
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise VotesUnreadable(
+            f"the votes file is not JSON ({error.msg}, line {error.lineno})"
+        ) from None
+    if not isinstance(document, dict) or not isinstance(document.get("votes"), list):
+        raise VotesUnreadable('the votes file is not {"as_of": ..., "votes": [...]}')
+    report = screener.report
+    as_of_text = document.get("as_of")
+    as_of = parse_iso(as_of_text) if isinstance(as_of_text, str) else None
+    if as_of is None:
+        report.notes.append("votes file: as_of is not a yyyy-mm-dd date, the page shows none")
+    by_id = {vote["id"].text: vote for vote in votes}
+    for number, item in enumerate(document["votes"], start=1):
+        where = f"votes file, item {number}"
+        if not isinstance(item, dict):
+            report.notes.append(f"{where}: vote dropped: it is not an object")
+            continue
+        source = item.get("src")
+        if not isinstance(source, str) or source not in {s.value for s in NoteSource}:
+            report.notes.append(f"{where}: vote dropped: src is not 'db' or 'wa'")
+            continue
+        vote = by_id.get(item.get("decision")) if isinstance(item.get("decision"), str) else None
+        if vote is None:
+            report.notes.append(f"{where}: vote dropped: its decision is not on the page")
+            continue
+        choice = item.get("choice")
+        counts = {count["option"].text: count for count in vote["copy"]["counts"]}
+        if not isinstance(choice, str) or choice not in counts:
+            report.notes.append(f"{where}: vote dropped: its choice is not an option of the vote")
+            continue
+        counts[choice][source] += 1
+        comment = item.get("comment")
+        if comment is None or (isinstance(comment, str) and not comment.strip()):
+            continue
+        if choice != NONE_OF_THEM:
+            report.notes.append(f"{where}: comment not shown: only a '{NONE_OF_THEM}' vote has one")
+        elif not isinstance(comment, str) or len(comment) > VOTE_COMMENT_MAX:
+            report.notes.append(
+                f"{where}: comment dropped, the vote stays: not text of at most "
+                f"{VOTE_COMMENT_MAX} characters"
+            )
+        elif safe := screen_copied(
+            comment, where, "a vote's comment", "comment dropped, the vote stays", screener
+        ):
+            vote["copy"]["comments"].append({"text": safe, "src": NoteSource(source)})
+    return as_of
+
+
+SITE_LINK = re.compile(r"^- Link:\s*(.*)$")
+SITE_HOST = "https://claude.ai/"
+
+
+def site_link(parts: dict[str, list[Line]], screener: Screener) -> Safe | None:
+    """`## Trip site` Link, for the votes' WhatsApp text: a https://claude.ai/ address only.
+    Nothing else of that section is read."""
+    for line in parts.get(SECTION_TRIP_SITE, []):
+        match = SITE_LINK.match(line.text)
+        if not match or not clean(match.group(1)):
+            continue
+        url = clean(match.group(1))
+        if not url.startswith(SITE_HOST):
+            screener.report.note(
+                line.number, f"Trip site Link is not a {SITE_HOST} address: not in the votes"
+            )
+            return None
+        safe, _ = screener.link(Line(url, line.number), "Trip site Link left out of the votes")
+        if safe is not None:
+            screener.report.warn(
+                line.number,
+                "the votes' WhatsApp text carries Trip site Link: check it is this trip's page",
+            )
+        return safe
+    return None
 
 
 # --------------------------------------------------------------------------------------
@@ -1497,8 +1796,11 @@ def map_json(
 # --------------------------------------------------------------------------------------
 
 
-def build(text: str, atlas: Path = ATLAS, notes: str | None = None) -> tuple[str, Report]:
-    """The JSON for a trip file's text (and its notes file's text, if any), and the report."""
+def build(
+    text: str, atlas: Path = ATLAS, notes: str | None = None, votes: str | None = None
+) -> tuple[str, Report]:
+    """The JSON for a trip file's text (and its notes and votes files' text, if any), and the
+    report."""
     countries_file, land_file = atlas_files(atlas)
     report = Report()
     lines = text.splitlines()
@@ -1547,6 +1849,22 @@ def build(text: str, atlas: Path = ATLAS, notes: str | None = None) -> tuple[str
     note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
     options = options_json(parts, screener)
+    decisions = votes_json(
+        page.votes, {o["id"].text for o in options if o["id"] is not None}, screener
+    )
+    for vote in decisions:
+        choices = [o["id"] for o in vote["options"]] + [Safe(NONE_OF_THEM)]
+        vote["copy"] = {
+            "counts": [{"option": choice, "db": 0, "wa": 0} for choice in choices],
+            "comments": [],
+        }
+    votes_as_of = None
+    if votes is not None:
+        if decisions:
+            votes_as_of = votes_copy_json(votes, decisions, screener)
+        else:
+            report.notes.append("votes file not read: the trip file has no vote on the page")
+    link = site_link(parts, screener) if decisions else None
 
     countries = load_shapes(countries_file, "countries")
     regional, sides, positions = map_json(stops, waypoints, countries, report)
@@ -1582,6 +1900,9 @@ def build(text: str, atlas: Path = ATLAS, notes: str | None = None) -> tuple[str
         "map": regional,
         "globe": globe,
         "notes": note_copies,
+        "votes": decisions,
+        "votes_as_of": votes_as_of,
+        "site_link": link,
     }
     data = encode(document)
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n", report
@@ -1611,13 +1932,14 @@ def render(document: str, template: Path = TEMPLATE) -> str:
     return page.replace(SLOT, data)
 
 
-def default_paths(trip: Path) -> tuple[Path, Path, Path]:
-    """The page, the JSON and the notes file next to a trip file."""
+def default_paths(trip: Path) -> tuple[Path, Path, Path, Path]:
+    """The page, the JSON, the notes file and the votes file next to a trip file."""
     stem = trip.with_suffix("")
     return (
         stem.with_name(stem.name + SITE_SUFFIX),
         stem.with_name(stem.name + DATA_SUFFIX),
         stem.with_name(stem.name + NOTES_SUFFIX),
+        stem.with_name(stem.name + VOTES_SUFFIX),
     )
 
 
@@ -1632,13 +1954,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="write the JSON only, not the page")
     parser.add_argument("--notes", type=Path, help="the notes copy, instead of <trip>.notes.json")
+    parser.add_argument("--votes", type=Path, help="the votes copy, instead of <trip>.votes.json")
     parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
     args = parser.parse_args(argv)
 
     if not args.trip.is_file():
         print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
         return 2
-    page_path, data_path, notes_path = default_paths(args.trip)
+    page_path, data_path, notes_path, votes_path = default_paths(args.trip)
     data_path = args.out or data_path
     page_path = None if args.json else (args.html_out or page_path)
     for out in (data_path, page_path):
@@ -1646,18 +1969,26 @@ def main(argv: list[str] | None = None) -> int:
         if refusal:
             print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
             return 2
+    copies: dict[str, str | None] = {}
+    for what, given, default in (
+        ("notes", args.notes, notes_path),
+        ("votes", args.votes, votes_path),
+    ):
+        path = given or default
+        if given and not path.is_file():
+            print(f"trip-site: no such {what} file: {path}", file=sys.stderr)
+            return 2
+        try:
+            copies[what] = path.read_text(encoding="utf-8") if path.is_file() else None
+        except UnicodeDecodeError:
+            print(f"trip-site: the {what} file is not UTF-8 text: {path}", file=sys.stderr)
+            return 2
     notes_path = args.notes or notes_path
-    if args.notes and not notes_path.is_file():
-        print(f"trip-site: no such notes file: {notes_path}", file=sys.stderr)
-        return 2
+    votes_path = args.votes or votes_path
+    notes, votes = copies["notes"], copies["votes"]
     try:
-        notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else None
-    except UnicodeDecodeError:
-        print(f"trip-site: the notes file is not UTF-8 text: {notes_path}", file=sys.stderr)
-        return 2
-    try:
-        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas, notes)
-    except (PageMissing, AtlasMissing, NotesUnreadable) as error:
+        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes)
+    except (PageMissing, AtlasMissing, NotesUnreadable, VotesUnreadable) as error:
         print(f"trip-site: {error}", file=sys.stderr)
         return 2
     data_path.write_text(document, encoding="utf-8")
@@ -1667,6 +1998,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"trip-site: wrote {page_path}")
     if notes is not None:
         print(f"trip-site: read the notes copy {notes_path}")
+    if votes is not None:
+        print(f"trip-site: read the votes copy {votes_path}")
     print(report.text())
     return 0
 
