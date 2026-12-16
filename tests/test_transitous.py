@@ -6,6 +6,7 @@ The fixtures are invented: stop names, ids and lines do not come from Transitous
 import http.server
 import json
 import threading
+import time
 import urllib.error
 import urllib.parse
 from collections.abc import Iterator
@@ -104,10 +105,14 @@ def test_every_request_names_the_app_its_version_and_the_configured_contact_only
     assert agent == f"travel-planner-transit/{VERSION} (+{CONTACT})"
 
 
-@pytest.mark.parametrize("contact", [CONTACT + "\nX-Extra: 1", CONTACT + "\rX"])
+@pytest.mark.parametrize(
+    "contact", [CONTACT + "\nX-Extra: 1", CONTACT + "\rX", "https://example.org/my\u00a0project"]
+)
 def test_a_contact_with_a_line_break_is_refused_and_nothing_is_sent(contact):
     fetch = Recorded(200, [])
-    with pytest.raises(SourceError, match="control character"):
+    with pytest.raises(
+        SourceError, match="not printable \\(a line break, a control character, an unusual space\\)"
+    ):
         find_places("Roma", None, None, 5, fetch, contact)
     assert fetch.asked == []
 
@@ -401,6 +406,21 @@ def test_with_no_zone_anywhere_in_the_answer_it_says_the_zone_was_not_checked():
     assert "zone_check" not in run_plan(Recorded(200, plan_answer([])))
 
 
+def test_the_other_end_of_the_journey_is_never_the_anchor_and_the_answer_says_so():
+    answer = plan_answer([], **{"from": coordinate_end("START")})  # `to` is a stop in Rome
+    found = run_plan(Recorded(200, answer), timezone="Asia/Tokyo")
+    assert "The other end is in Europe/Rome" in found["zone_check"]
+    assert "No place" not in found["zone_check"]
+
+
+@pytest.mark.parametrize("end", ["from", "to"])
+@pytest.mark.parametrize("broken", [None, "Piazza Uno", 5])
+def test_a_leg_whose_start_or_end_is_not_a_place_is_an_error(end, broken):
+    bad = transit_leg(**{end: broken})
+    with pytest.raises(SourceError, match="start or end is not a place"):
+        run_plan(Recorded(200, plan_answer([itinerary(bad)])))
+
+
 def test_a_walk_only_answer_is_checked_for_the_wrong_zone_too():
     walk = itinerary({"mode": "WALK", "from": place("A"), "to": place("B"), "duration": 900})
     answer = plan_answer([], direct=[walk], **{"from": coordinate_end("START")})
@@ -466,9 +486,18 @@ def test_find_place_says_when_it_returned_as_many_as_it_asked_for(returned, capp
 
 
 def test_a_429_passes_on_how_long_to_wait():
-    with pytest.raises(SourceError, match="wait 120 \\(Retry-After\\)"):
+    with pytest.raises(SourceError, match="wait 120 s \\(Retry-After\\)"):
         run_plan(Recorded(429, b"", retry_after="120"))
     assert "no time to wait" in explain(429, None, None)
+    dated = explain(429, None, "Wed, 10 Feb 2027 09:00:00 GMT")
+    assert "wait until 2027-02-10 09:00:00 UTC (Retry-After)" in dated
+
+
+@pytest.mark.parametrize("junk", ["soon", "\x1b[31m" + "9" * 5000, "-5", "Wed, 10 Feb 2027"])
+def test_a_retry_after_that_is_not_seconds_or_a_date_is_not_repeated(junk):
+    message = explain(429, None, junk)
+    assert "no usable time to wait" in message
+    assert junk not in message and "\x1b" not in message
 
 
 class Response:
@@ -557,6 +586,20 @@ def loopback() -> Iterator[tuple[str, str, list[str]]]:
 
     class Redirecting(Elsewhere):
         def do_GET(self) -> None:
+            if self.path.startswith(("/cut", "/stall")):
+                self.send_response(500)
+                self.send_header("Content-Length", "1000")
+                self.end_headers()
+                self.wfile.write(b'{"error": "')
+                self.wfile.flush()
+                if self.path.startswith("/stall"):
+                    time.sleep(1.5)
+                return
+            if self.path.startswith("/far"):
+                self.send_response(302)
+                self.send_header("Location", target + "/" + "x" * 5000)
+                self.end_headers()
+                return
             if self.path.startswith("/limited"):
                 self.send_response(429)
                 self.send_header("Retry-After", "90")
@@ -582,6 +625,25 @@ def test_a_redirect_is_an_error_and_no_request_reaches_the_other_host(loopback):
     with pytest.raises(SourceError, match="redirects are not followed"):
         http_fetch(f"{first}/api/v1/geocode?text=x", f"travel-planner-transit/{VERSION} (+x)")
     assert visits == []
+
+
+def test_a_long_redirect_target_is_cut_in_the_error(loopback):
+    first, target, visits = loopback
+    with pytest.raises(SourceError) as failure:
+        http_fetch(f"{first}/far", "agent")
+    assert len(str(failure.value)) < 400
+    assert target in str(failure.value) and "..." in str(failure.value)
+    assert visits == []
+
+
+@pytest.mark.parametrize("path", ["/cut", "/stall"])
+def test_an_error_answer_that_breaks_off_or_stalls_is_a_source_error_with_its_status(
+    loopback, monkeypatch, path
+):
+    first, _, _ = loopback
+    monkeypatch.setattr(transitous, "REQUEST_TIMEOUT_S", 0.5)
+    with pytest.raises(SourceError, match="HTTP 500, and its answer broke off or stalled"):
+        http_fetch(f"{first}{path}", "agent")
 
 
 def test_a_real_429_keeps_its_retry_after(loopback):

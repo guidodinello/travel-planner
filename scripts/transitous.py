@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from datetime import date as Date
+from email.utils import parsedate_to_datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -64,6 +65,7 @@ LOOPED = (
 )
 WINDOW = re.compile(r"outside of loaded timetable window \[(?P<start>[^,\]]+), (?P<end>[^\[\]]+)\[")
 COORDINATES = re.compile(r"-?\d{1,2}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?")
+SECONDS = re.compile(r"\d{1,9}")
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 LOCATION_TYPES = ("STOP", "PLACE", "ADDRESS")
 
@@ -89,8 +91,8 @@ def user_agent(contact: str | None) -> str:
         )
     if not contact.isprintable():
         raise SourceError(
-            f"{CONTACT_VARIABLE} holds a line break or another control character, so no "
-            "request was sent"
+            f"{CONTACT_VARIABLE} holds a character that is not printable (a line break, a "
+            "control character, an unusual space), so no request was sent"
         )
     return f"{APP}/{VERSION} (+{contact})"
 
@@ -105,6 +107,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(_NoRedirect())
 
 
+MAX_ECHO = 200
 TIMED_OUT = f"Transitous did not answer within {REQUEST_TIMEOUT_S:.0f} s"
 
 
@@ -117,11 +120,21 @@ def http_fetch(url: str, agent: str) -> Reply:
             return Reply(response.status, response.read())
     except urllib.error.HTTPError as error:
         if 300 <= error.code < 400:
+            location = repr(error.headers.get("Location"))
+            if len(location) > MAX_ECHO:
+                location = location[:MAX_ECHO] + "..."
             raise SourceError(
-                f"Transitous answered HTTP {error.code}, a redirect to "
-                f"{error.headers.get('Location')!r}; redirects are not followed"
+                f"Transitous answered HTTP {error.code}, a redirect to {location}; redirects "
+                "are not followed"
             ) from error
-        return Reply(error.code, error.read() or b"", error.headers.get("Retry-After"))
+        try:
+            body = error.read() or b""
+        except (OSError, http.client.HTTPException) as broken:
+            raise SourceError(
+                f"Transitous answered HTTP {error.code}, and its answer broke off or stalled "
+                f"while it was read: {broken!r}"
+            ) from broken
+        return Reply(error.code, body, error.headers.get("Retry-After"))
     except TimeoutError as error:
         raise SourceError(TIMED_OUT) from error
     except urllib.error.URLError as error:
@@ -151,14 +164,27 @@ def ask(path: str, params: dict[str, str], fetch: Fetch, contact: str | None) ->
     return parsed
 
 
+def wait(retry_after: str | None) -> str:
+    """Retry-After as seconds or an HTTP date; anything else is not repeated."""
+    value = (retry_after or "").strip()
+    if not value:
+        return "it gave no time to wait"
+    if SECONDS.fullmatch(value):
+        return f"it asks to wait {int(value)} s (Retry-After) before asking again"
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        when = None
+    if when is None or when.tzinfo is None:
+        return "it gave no usable time to wait"
+    return f"it asks to wait until {when.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC (Retry-After)"
+
+
 def explain(status: int, said: Any, retry_after: str | None = None) -> str:
     if status == 429:
-        wait = (
-            f"it asks to wait {retry_after.strip()} (Retry-After) before asking again"
-            if retry_after and retry_after.strip()
-            else "it gave no time to wait"
+        return (
+            f"Transitous is limiting requests (HTTP 429): {wait(retry_after)}. Nothing was retried."
         )
-        return f"Transitous is limiting requests (HTTP 429): {wait}. Nothing was retried."
     if not said:
         return f"Transitous answered HTTP {status} with no explanation"
     said = str(said)
@@ -336,16 +362,25 @@ def stop(place: dict[str, Any], key: str, tz: str, asked: str) -> dict[str, Any]
     return shown
 
 
+def ends(found: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    start, end = found.get("from"), found.get("to")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        raise SourceError(
+            "Transitous gave a leg whose start or end is not a place; its format may have changed"
+        )
+    return start, end
+
+
 def leg_zones(found: dict[str, Any], timezone: str) -> tuple[str, str]:
     """Each end's zone. A coordinate end has none of its own: it takes the other end's, as a
     walk or a ride to or from a stop stays in that stop's zone; with neither, the one asked."""
-    start, end = found.get("from") or {}, found.get("to") or {}
+    start, end = ends(found)
     start_zone = start.get("tz") or end.get("tz") or timezone
     return start_zone, end.get("tz") or start_zone
 
 
 def leg(found: dict[str, Any], timezone: str) -> dict[str, Any]:
-    start, end = found.get("from") or {}, found.get("to") or {}
+    start, end = ends(found)
     start_zone, end_zone = leg_zones(found, timezone)
     shown: dict[str, Any] = {
         "mode": found.get("mode"),
@@ -407,16 +442,17 @@ def read_as(place: Any) -> dict[str, Any] | None:
 def anchor_zone(answer: dict[str, Any], arrive_by: bool) -> str | None:
     """The zone of the place the time was given for. A coordinate has none: then the zone of
     the first stop reached from it (or the last one before it, when arriving by), in a public
-    transport journey or else in a walk or ride. None when no place in the answer has one."""
+    transport journey or else in a walk or ride. None when none of those has one. The other
+    end of the whole journey is never the anchor: it can be in another zone."""
     side = "to" if arrive_by else "from"
     if (answer.get(side) or {}).get("tz"):
         return answer[side]["tz"]
     for found in [*answer["itineraries"], *objects(answer.get("direct"), "walks or rides")]:
         legs = objects(found.get("legs"), "legs of a journey")
         for part in reversed(legs) if arrive_by else legs:
-            zone_name = (part.get(side) or {}).get("tz") or (
-                part.get("to" if side == "from" else "from") or {}
-            ).get("tz")
+            start, end = ends(part)
+            near, far = (end, start) if arrive_by else (start, end)
+            zone_name = near.get("tz") or far.get("tz")
             if zone_name:
                 return zone_name
     return None
@@ -454,10 +490,17 @@ def journeys_of(answer: Any, timezone: str, arrive_by: bool) -> dict[str, Any]:
     if walks:
         planned["walk_or_ride_only"] = walks
     if found_zone is None:
+        other = (answer.get("from" if arrive_by else "to") or {}).get("tz")
+        elsewhere = (
+            f" The other end is in {other}, but it can be in another zone, so it was not used."
+            if other
+            else ""
+        )
         planned["zone_check"] = (
-            f"No place in Transitous' answer carried a time zone, so whether {timezone} is the "
-            "place's own zone could not be checked: the times above are right only if it is. "
-            "Pass the `timezone` that `find_place` gave for the place."
+            "Neither the place the time was given for nor a stop next to it carried a time "
+            f"zone in Transitous' answer, so whether {timezone} is that place's zone could not "
+            f"be checked: the times are right only if it is.{elsewhere} Pass the `timezone` "
+            "that `find_place` gave for the place."
         )
     if not journeys:
         planned["note"] = NO_JOURNEY
