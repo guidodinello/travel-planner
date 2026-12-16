@@ -117,7 +117,7 @@ with the wiring; the source is recorded as `unverified`.
 2. `secrets.env.example` and `secrets.op.env.example`: the variable name, if it needs one, and
    a row in the README's "Secrets" table saying where the value comes from.
 3. `smoke/cases.json`: one read-only call with the signal from step 4 as its `expect` rules.
-   Use `{today+N|format}` for dates.
+   Use `{today+N|format}` for dates, `{today-N|format}` for a past one.
 4. `CLAUDE.md`: a row in "Which tool for which question", plus any rule the source needs.
 5. `docs/tools.md`: a registry row with the pinned version, the docs links, today's date, the
    status, the gate verdict and whether robots.txt is ignored. This is the only place those facts are written.

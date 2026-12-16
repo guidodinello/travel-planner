@@ -30,6 +30,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Car hire for set dates | `cheapcarrent` `search_cars`, `skiplagged` `sk_cars_search` **and** `octotrip-cars` `search` | Three inventories, two currencies. Returned in another city: not `cheapcarrent`. Before recommending one, the owner checks Booking.com by hand. See "Car hire". |
 | From an airport to the city, or the reverse: shuttle, taxi or private car, with price and time | `mozio` `search_transfers` | The 5 cheapest only. No airport train in its answers so far. See "Airport transfers". |
 | An airport train into the city (Leonardo Express), with times and prices | `kombo` `search_trips` first | Check the place it read: it found Fiumicino, not Malpensa. See "Airport transfers". |
+| Transport strikes in Italy on travel dates (rail, local transport, air, ferries) | `italy-strikes` `strikes` | Announced only weeks ahead. Give its attribution. See "Strikes in Italy". |
 | Weather forecast, or past weather, for a place | `open-meteo` `weather_forecast`, `weather_archive` (`geocoding` for the coordinates) | See "Weather, money and visas". |
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
@@ -513,6 +514,35 @@ refuses anonymous readers ([docs/reddit.md](docs/reddit.md)). It is this repo's 
   official site before it is given as a fact.
 - The archive may stop when Reddit closes its API in March 2027. If it fails, say so; the
   owner can paste a thread instead.
+
+## Strikes in Italy
+
+`italy-strikes` reads Italy's two official strike calendars, the transport ministry's (MIT) and
+the strike commission's (CGSSE), from onData's nightly copy on GitHub: the official sites did
+not answer from this machine. It is this repo's own server, `scripts/italy_strikes.py`.
+
+- One `strikes` call for the trip's dates, with the region and the sectors the trip uses.
+  National strikes come with any region; general strikes come with any sector, but a regional
+  general strike still needs its region. Other sectors (taxis, freight, schools, hospitals)
+  are left out: `coverage` counts and names them for the asked dates.
+- Read `calendars` before saying anything: `covers_until` is as far as each calendar's copy
+  reaches. After that date, none listed means not covered, never "no strikes". Strikes are
+  announced only weeks ahead: for dates further out, say none is announced yet and to check
+  again nearer the date.
+- Pass on what `coverage` says, and when `latest_copy_failed` or `possibly_stale` is true, say
+  the data may be old.
+- A revoked strike (`revoked: true`) is said as revoked, not dropped; `revoked: null` means
+  the calendar's flag could not be read. A strike with `place_matched: false` names a region
+  or place the table does not know, or none: read `region` or `place` and say so. Say what
+  each entry in a strike's `flags` says (an unreadable end date, a range the calendar wrote
+  backwards, a strike marked national but given a region).
+- `rows_unreadable` counts rows with no readable start date, which could not be checked: when
+  it is not zero, say a strike may be missing. Most rows unreadable is an error.
+- `hours` is the strike's time window as the calendar writes it. The calendars do not say
+  which trains, flights or buses still run during it: give the operator's site for that.
+- Every answer that uses it carries `attribution` (onData, CC-BY-4.0, and the two official
+  calendars). Give a strike's `link` with what `link_is` says it opens: for MIT it is the
+  calendar's search page, never the strike's own page.
 
 ## Weather, money and visas
 
