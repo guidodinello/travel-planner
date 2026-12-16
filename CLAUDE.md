@@ -54,8 +54,8 @@ Which source is enabled for a category was decided by measurement: the tables ar
 `docs/eval/`, and the registry says which sources are configured but switched off and how to
 switch one on. Two exceptions to "winners only", both the owner's decisions (2026-12-09):
 `fli` ranked third on flights but stays on, because Skiplagged resells part of Kiwi's inventory
-and `fli` is the only source of Google Flights prices; and lodging has two enabled sources, the
-measured winner for hotels and `airbnb` for homes, which hotel sources do not list.
+and `fli` is the only source of Google Flights prices; and `airbnb` is on for homes, which the
+measured hotel winner does not list.
 
 A third exception is the orchestrator's choice (2026-12-09), which the owner can reverse:
 visas go to `easyonward`, which ranked second. All three visa sources were right on 5 of 5
@@ -77,8 +77,9 @@ written into a trip file, stays the maps source. See "Google Maps".
 A sixth is the orchestrator's choice (2026-12-16), which the owner can reverse: hotels have a
 second source, `bluepillow`, which ranked third of four on lodging, level on lowest prices with
 `trivago` (switched off). It was enabled because it met three conditions: prices from the booking sites themselves (Booking.com, Agoda, Expedia, Trip.com),
-not Skiplagged's; links that opened the offer at the price returned; and totals with taxes. So
-lodging now has three enabled sources.
+not Skiplagged's; links that opened the offer at the price returned; and totals with taxes, on
+the two offers opened (Agoda, Trip.com); no field of its answer says so. So lodging now has
+three enabled sources.
 
 A seventh is the orchestrator's choice (2026-12-16), which the owner can reverse: public
 transport goes to `transitous` by default, unmeasured. `google-maps`, first on the measured
@@ -256,7 +257,12 @@ these servers change, and several are unofficial.
   A price line says so: `51 EUR from, per person, cheapest option (Viator, searched
   2026-12-16, [affiliate link](...))`, the link as in "Prices".
 - Its links carry Viator's partner id (`pid`, `mcid`, `medium=mcp`): call them affiliate
-  links and copy them unedited. What each field opens is in the registry, "Offer links".
+  links and copy them unedited. What each field opens is in the registry, "Offer links":
+  `clickOffToLander` is a list for the city, with no dates and in USD, so write
+  `[affiliate link to the city's list](...)` and say what it leaves out. An experience whose
+  own page was not opened, for instance at a human check, is shown with "link not opened".
+- Viator's terms have not been read (registry). Until the owner reads them, a Viator price or
+  link may go in the trip file but not in its `## Page` section, so never on the trip site.
 - Viator's own tool description says booking is limited to dates within 85 days of today.
   For a date further ahead, present the results as research, with no current price.
 - A museum, a monument or a site with its own ticket office: before recommending a ticket,

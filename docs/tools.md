@@ -126,9 +126,11 @@ Notes from the last check:
   Offers came from Booking.com (20 properties), Agoda (20), Trip.com (18), Expedia (17),
   Hotels.com (16) and Hostelworld (2). **Why on**, the orchestrator's choice (2026-12-16),
   which the owner can reverse: three conditions, independent prices, working links and totals
-  with taxes. Its prices come from the booking sites themselves, Booking.com's included, which no other source here
-  reads; both links opened showed the offer at the price returned; both totals included
-  taxes. It did not win on price. **Terms:** the B2A terms (2026-05-28) offer the API free
+  with taxes (the last on two offers only). Its prices come from the booking sites themselves, Booking.com's included, which no other source here
+  reads; both links opened showed the offer at the price returned. Trip.com's page said its
+  total included taxes and fees; Agoda's said "before taxes and fees", and the total with taxes
+  was worked out from the `TotalTax` in its link. No other site's offer was opened. It did not
+  win on price. **Terms:** the B2A terms (2026-05-28) offer the API free
   "under fair-use limits", may revoke keys for "scraping at scale", and forbid users to
   "misrepresent the source of data returned by the API to end-users", so a price line names
   Blue Pillow and the booking site. They defer to `bluepillow.com/terms`, whose text did not
@@ -218,8 +220,10 @@ Notes from the last check:
   before discount, a nominal price) to 162.83 EUR; details of the first, 50.99 EUR, in 1.2 s,
   with options with and without the Lello Bookshop ticket. Terms: Viator's terms pages
   (`/support/termsAndConditions`, `/terms`) and `llms.txt` answered 403 to an automated
-  reader, so no storage or reuse clause was read; until the owner reads them, a Viator price
-  is kept like any other price line, in the trip file.
+  reader, so no storage or reuse clause was read. Until the owner reads them, a Viator price or link
+  stays in the trip file (git-ignored, on the owner's machine) and out of its `## Page`
+  section, so it is never on the public trip site: the orchestrator's choice (2026-12-16),
+  which the owner can reverse.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every
   question because this project's source description pointed at the wrong field, not because
