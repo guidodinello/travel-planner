@@ -15,4 +15,4 @@ trips/*
 !trips/_template.md
 
 # Downloads kept for the day by scripts/italy_fuel.py
-.cache/
+/.cache/

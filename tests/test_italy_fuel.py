@@ -3,9 +3,12 @@
 The stations and prices are invented.
 """
 
+import http.server
+import threading
 from datetime import date
 from pathlib import Path
 
+import italy_fuel
 import pytest
 from italy_fuel import (
     BASE,
@@ -40,10 +43,10 @@ ELSEWHERE_PRICES = [price(f"9{n}", 1.90) for n in range(9)]
 
 
 class Files:
-    def __init__(self, stations: list[str], prices: list[str]) -> None:
+    def __init__(self, stations: list[str], prices: list[str], extracted: str = EXTRACTED) -> None:
         self.answers = {
-            f"{BASE}/{STATIONS_FILE}": file(STATION_COLUMNS, ELSEWHERE + stations),
-            f"{BASE}/{PRICES_FILE}": file(PRICE_COLUMNS, ELSEWHERE_PRICES + prices),
+            f"{BASE}/{STATIONS_FILE}": file(STATION_COLUMNS, ELSEWHERE + stations, extracted),
+            f"{BASE}/{PRICES_FILE}": file(PRICE_COLUMNS, ELSEWHERE_PRICES + prices, extracted),
         }
         self.asked: list[str] = []
 
@@ -124,12 +127,15 @@ def test_a_province_by_name_or_code(tmp_path: Path) -> None:
     assert by_name["stations"] == by_code["stations"] == 2
 
 
-def test_rows_with_a_separator_inside_a_field_are_counted(tmp_path: Path) -> None:
-    ragged = station("2").replace("Via Finta 2", "Via | Finta")
-    answer = report(tmp_path, [station("1"), ragged], [price("1", 1.8), price("2", 1.8)],
+def test_a_station_row_that_cannot_be_placed_is_said_in_coverage(tmp_path: Path) -> None:
+    # A separator inside the coordinates: the field third from the end is no province code.
+    unplaceable = station("2").replace("|43.3|", "|43|3|")
+    answer = report(tmp_path, [station("1"), unplaceable], [price("1", 1.8), price("2", 1.7)],
                     municipality="Siena")  # fmt: skip
     assert answer["file_problems"]["station_rows_unreadable"] == 1
-    assert answer["file_problems"]["prices_of_unlisted_stations"] == 1
+    assert answer["file_problems"]["station_rows_placed_anyway"] == 0
+    assert answer["file_problems"]["prices_in_no_area"] == 1
+    assert any("one of them may be in this one" in note for note in answer["coverage"])
 
 
 def test_a_broken_station_row_is_still_placed_and_its_prices_said(tmp_path: Path) -> None:
@@ -178,6 +184,123 @@ def test_an_old_extraction_is_said(tmp_path: Path) -> None:
     assert any("may have stopped updating" in note for note in answer["coverage"])
     fresh = fuel_report(files.cache(tmp_path / "b", date(2027, 3, 10)), "Siena", None)
     assert not any("may have stopped updating" in note for note in fresh["coverage"])
+
+
+def test_a_file_older_than_the_day_can_have_is_said_and_not_kept(tmp_path: Path) -> None:
+    files = Files([station("1")], [price("1", 1.8)], extracted="2027-03-08")
+    answer = fuel_report(files.cache(tmp_path, date(2027, 3, 10)), "Siena", None)
+    assert any("not yet of 2027-03-09" in note for note in answer["coverage"])
+    fuel_report(files.cache(tmp_path, date(2027, 3, 10)), "Siena", None)
+    assert len(files.asked) == 4
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_area_whose_only_prices_are_unreadable_does_not_read_as_no_station(
+    tmp_path: Path,
+) -> None:
+    answer = report(tmp_path, [station("1")], [price("1", 1.8, is_self="2")],
+                    municipality="Siena")  # fmt: skip
+    assert answer["stations"] == 0
+    assert "has stations whose prices could not be read" in answer["coverage"][0]
+    assert not any("No station with prices" in note for note in answer["coverage"])
+    broken = station("1").replace("Via Finta 1", "Via | Finta")
+    only_broken = report(tmp_path, [broken], [price("1", 1.8)], municipality="Siena")
+    assert "has stations whose prices could not be read" in only_broken["coverage"][0]
+
+
+def test_a_price_row_with_a_separator_inside_is_counted_in_its_area(tmp_path: Path) -> None:
+    stations = [station("1"), station("2")]
+    prices = [price("1", 1.90), price("2", 1.70) + "|extra"]
+    answer = report(tmp_path, stations, prices, municipality="Siena")
+    assert answer["fuels"]["Benzina"]["self_service"]["road"]["cheapest"]["price"] == 1.90
+    assert answer["dropped"]["price_unreadable"] == 1
+    assert answer["file_problems"]["price_rows_unreadable"] == 1
+    assert any("a cheaper station may be missing" in note for note in answer["coverage"])
+
+
+def test_a_price_14_days_old_is_kept_and_15_days_old_is_dropped(tmp_path: Path) -> None:
+    # The extraction is of 2027-03-09.
+    prices = [price("1", 1.80, when="23/02/2027 07:00:00"), price("2", 1.70,
+              when="22/02/2027 23:00:00")]  # fmt: skip
+    answer = report(tmp_path, [station("1"), station("2")], prices, municipality="Siena")
+    road = answer["fuels"]["Benzina"]["self_service"]["road"]
+    assert road["stations"] == 1
+    assert road["cheapest"]["price"] == 1.80
+    assert answer["dropped"]["stale"] == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [(0.96, True), (0.94, False), (3.79, True), (3.81, False)],
+)
+def test_the_absurd_bounds_are_half_and_twice_the_national_median(
+    tmp_path: Path, value: float, kept: bool
+) -> None:
+    # The national median of self-service petrol is 1.90: bounds 0.95 and 3.80.
+    answer = report(tmp_path, [station("1")], [price("1", value)], municipality="Siena")
+    assert (answer["fuels"]["Benzina"]["self_service"]["road"] is not None) is kept
+    assert answer["dropped"]["absurd"] == (0 if kept else 1)
+
+
+def test_stale_prices_do_not_move_the_national_median(tmp_path: Path) -> None:
+    # Twenty stale prices at 0.80 would pull the median to 0.80, and 1.70 would then be above
+    # twice it; read without them, the median stays 1.90.
+    elsewhere = [station(f"8{n:02d}", town="ROMA", province="RM") for n in range(20)]
+    stale = [price(f"8{n:02d}", 0.80, when="01/01/2026 07:00:00") for n in range(20)]
+    answer = report(tmp_path, [station("1"), *elsewhere], [price("1", 1.70), *stale],
+                    municipality="Siena")  # fmt: skip
+    assert answer["fuels"]["Benzina"]["self_service"]["road"]["typical"] == 1.70
+    assert answer["dropped"]["absurd"] == 0
+
+
+def test_a_page_that_is_not_the_file_is_an_error_and_not_kept(tmp_path: Path) -> None:
+    files = Files([station("1")], [price("1", 1.8)])
+    files.answers[f"{BASE}/{PRICES_FILE}"] = b"<html>Manutenzione</html>"
+    with pytest.raises(SourceError, match="no 'Estrazione del' line"):
+        fuel_report(files.cache(tmp_path), "Siena", None)
+    assert not any(tmp_path.rglob(PRICES_FILE))
+    files.answers[f"{BASE}/{PRICES_FILE}"] = file(PRICE_COLUMNS, ELSEWHERE_PRICES)
+    fuel_report(files.cache(tmp_path), "Siena", None)
+    assert files.asked.count(f"{BASE}/{PRICES_FILE}") == 2
+
+
+def test_a_file_with_no_rows_is_an_error(tmp_path: Path) -> None:
+    files = Files([station("1")], [price("1", 1.8)])
+    files.answers[f"{BASE}/{PRICES_FILE}"] = file(PRICE_COLUMNS, [])
+    with pytest.raises(SourceError, match="no rows"):
+        fuel_report(files.cache(tmp_path), "Siena", None)
+
+
+def test_a_redirect_is_refused_not_followed() -> None:
+    elsewhere_hit: list[str] = []
+
+    class Elsewhere(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            elsewhere_hit.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
+
+    class Redirecting(Elsewhere):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
+            self.end_headers()
+
+    origin = http.server.HTTPServer(("127.0.0.1", 0), Redirecting)
+    for server in (target, origin):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(SourceError, match="redirects are not followed"):
+            italy_fuel.http_get(f"http://127.0.0.1:{origin.server_port}/", 5.0)
+    finally:
+        for server in (target, origin):
+            server.shutdown()
+    assert elsewhere_hit == []
 
 
 def test_a_known_municipality_with_no_station_says_so(tmp_path: Path) -> None:
@@ -243,6 +366,7 @@ def test_the_files_are_downloaded_once_a_day_and_old_days_deleted(tmp_path: Path
     fuel_report(files.cache(tmp_path, date(2027, 3, 10)), "Siena", None)
     fuel_report(files.cache(tmp_path, date(2027, 3, 10)), "Siena", None)
     assert len(files.asked) == 2
+    files.answers = Files([station("1")], [price("1", 1.8)], extracted="2027-03-10").answers
     fuel_report(files.cache(tmp_path, date(2027, 3, 11)), "Siena", None)
     assert len(files.asked) == 4
     assert [p.name for p in tmp_path.iterdir()] == ["2027-03-11"]

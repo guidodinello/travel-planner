@@ -32,7 +32,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | An airport train into the city (Leonardo Express), with times and prices | `kombo` `search_trips` first | Check the place it read: it found Fiumicino, not Malpensa. See "Airport transfers". |
 | Transport strikes in Italy on travel dates (rail, local transport, air, ferries) | `italy-strikes` `strikes` | Announced only weeks ahead. Give its attribution. See "Strikes in Italy". |
 | Fuel prices in an Italian municipality or province | `italy-fuel` `fuel_prices` | Yesterday's prices at 08:00, from the ministry. See "Fuel and tolls in Italy". |
-| A motorway toll in Italy for a route | Altroconsumo's 2026 gate-to-gate table, then `tavily` | No tool: TrueTravelCost was wrong on Milan routes. See "Fuel and tolls in Italy". |
+| A motorway toll in Italy for a route | Altroconsumo's 2026 table of motorway segments, then `tavily` | No tool: TrueTravelCost disagreed with published tolls on two Milan routes. See "Fuel and tolls in Italy". |
 | Weather forecast, or past weather, for a place | `open-meteo` `weather_forecast`, `weather_archive` (`geocoding` for the coordinates) | See "Weather, money and visas". |
 | An amount in another currency | `frankfurter` `convert` (`latest` for a rate) | A daily reference rate, not what a bank charges. |
 | Whether a passport needs a visa | `easyonward` `check_visa` (`country_code` for a code) | Give its official source links. The official site decides. |
@@ -561,13 +561,16 @@ It is this repo's own server, `scripts/italy_fuel.py`.
   what stations reported, not a quote: a price may have changed since. For a live price,
   give the ministry's search page named in `coverage`.
 - Say how many prices `dropped` left out and why (stale, absurd, an unreadable price row, or
-  a station row the file breaks), and pass on every `coverage` note about them.
+  a station row the file breaks), and pass on every `coverage` note: they also say when the
+  ministry's file is older than it should be, and when rows the file breaks could not be
+  placed in any area (`file_problems`, counted over the whole country).
 - Methane is priced per kg, the others per litre.
 - Every answer that uses it carries `attribution`.
 - Tolls: no tool prices Italian motorway tolls (registry, "Gaps"). For a route, look first
-  for its gate-to-gate toll in [Altroconsumo's published table of 2026
-  tolls](https://www.altroconsumo.it/auto-e-moto/automobili/news/aumenti-pedaggi-autostrade-2026)
-  and cite it, with "2026 tariffs": they change every 1 January. Else search with `tavily`
+  for a segment that matches it, exit to exit, in [Altroconsumo's 2026 table of
+  tolls](https://www.altroconsumo.it/auto-e-moto/automobili/news/aumenti-pedaggi-autostrade-2026) (38 segments, rounded to 0.10 EUR,
+  vehicle class not stated), and cite it, with "2026 tariffs": they change every 1 January.
+  Say which segment it is when its exits are not the route's own. Else search with `tavily`
   for a published toll and give its source and date. Else give autostrade.it, where the
   owner reads the toll in their own browser.
 

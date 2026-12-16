@@ -6,8 +6,11 @@ station reported, as in force at 08:00 of the day before, and the list of active
 under IODL 2.0:
 https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti
 
-Read-only, no key. One host, www.mimit.gov.it. The two files (about 4 MB each) are downloaded
-once a day into `.cache/italy-fuel/` in the repo, which git ignores; older days are deleted.
+Read-only, no key. One host, www.mimit.gov.it, and a redirect is refused, not followed. The two
+files (about 4 MB each) are downloaded into `.cache/italy-fuel/<day>/` in the repo, which git
+ignores, and older days are deleted. A file is kept for the day only once it reads as the
+ministry's file and is of the latest extraction the day can have (yesterday's); else the next
+question downloads it again.
 No answer names a station's operator: they can be a person.
 
     uv run --frozen python scripts/italy_fuel.py      started by .mcp.json as `italy-fuel`
@@ -16,7 +19,9 @@ No answer names a station's operator: they can be a person.
 import csv
 import io
 import re
+import shutil
 import statistics
+import tempfile
 import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
@@ -40,7 +45,8 @@ LIVE_SEARCH = "https://carburanti.mise.gov.it/ospzSearch/home"
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "italy-fuel"
 # Generic and honest: names neither this project nor its owner.
 USER_AGENT = "fuel-price-reader/1.0"
-REQUEST_TIMEOUT_S = 90.0
+# Per socket operation; the two files are read one after the other within .mcp.json's 120 s.
+REQUEST_TIMEOUT_S = 50.0
 # Separator of both files since 2026-02-10 (the dataset page's notice).
 SEPARATOR = "|"
 EXTRACTION_PREFIX = "Estrazione del "
@@ -57,6 +63,8 @@ PROVINCE_CODE = re.compile(r"[A-Z]{2}")
 MOST = 0.5
 # The ministry publishes every day; an extraction older than this may mean it stopped.
 OLD_EXTRACTION = timedelta(days=3)
+# The latest extraction a day can have: the ministry publishes the day before's prices.
+LATEST_LAG = timedelta(days=1)
 MOTORWAY = "Autostradale"
 
 # The base fuels, and the unit each is sold by. Branded variants (Blue Diesel, HVO, ...) are
@@ -86,54 +94,52 @@ class SourceError(Exception):
 # --- the files ---------------------------------------------------------------------------------
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect comes back as the 3xx it is: no request ever goes to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def http_get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with OPENER.open(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as error:
+        if 300 <= error.code < 400:
+            raise SourceError(
+                f"HTTP {error.code} from {url}, a redirect to "
+                f"{error.headers.get('Location')!r}; redirects are not followed"
+            ) from error
         raise SourceError(f"HTTP {error.code} from {url}") from error
     except (urllib.error.URLError, TimeoutError) as error:
         reason = getattr(error, "reason", error)
         raise SourceError(f"no answer from {url} ({reason})") from error
 
 
-@dataclass(slots=True)
-class DayCache:
-    """The two files of one day on disk. The network and the date are injected."""
-
-    get: Callable[[str, float], bytes] = http_get
-    today: Callable[[], date] = date.today
-    root: Path = CACHE_DIR
-
-    def read(self, name: str) -> bytes:
-        day = self.root / self.today().isoformat()
-        path = day / name
-        if path.exists():
-            return path.read_bytes()
-        body = self.get(f"{BASE}/{name}", REQUEST_TIMEOUT_S)
-        day.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(".part")
-        partial.write_bytes(body)
-        partial.replace(path)
-        for old in self.root.iterdir():
-            if old.is_dir() and old != day:
-                for file in old.iterdir():
-                    file.unlink()
-                old.rmdir()
-        return body
+@dataclass(frozen=True, slots=True)
+class Table:
+    extracted: date
+    rows: list[list[str]]
+    ragged: list[list[str]]  # rows with another number of fields: a separator inside a field
 
 
-def table(
-    name: str, body: bytes, columns: tuple[str, ...]
-) -> tuple[str, list[list[str]], list[list[str]]]:
-    """The extraction date, the rows with the expected number of fields, and the rows with
-    another number (a separator inside a field)."""
+def table(name: str, body: bytes, columns: tuple[str, ...]) -> Table:
+    """One file read and checked: its extraction date, its rows, and the rows that cannot be
+    split into its columns. Anything that is not such a file is a SourceError."""
     text = body.decode("utf-8", errors="replace")
     lines = text.splitlines()
     if not lines or not lines[0].startswith(EXTRACTION_PREFIX):
         raise SourceError(f"{name}: no 'Estrazione del' line; its format may have changed")
-    extracted = lines[0].removeprefix(EXTRACTION_PREFIX).strip()
+    stamp = lines[0].removeprefix(EXTRACTION_PREFIX).strip()
+    try:
+        extracted = date.fromisoformat(stamp)
+    except ValueError as error:
+        raise SourceError(f"{name}: unreadable extraction date {stamp!r}") from error
     reader = csv.reader(io.StringIO("\n".join(lines[1:])), delimiter=SEPARATOR,
                         quoting=csv.QUOTE_NONE)  # fmt: skip
     header = next(reader, [])
@@ -146,12 +152,48 @@ def table(
             rows.append(row)
         elif row:
             ragged.append(row)
-    if (rows or ragged) and len(ragged) > (len(rows) + len(ragged)) * MOST:
+    if not rows and not ragged:
+        raise SourceError(f"{name}: the file has no rows; it may be cut short")
+    if len(ragged) > (len(rows) + len(ragged)) * MOST:
         raise SourceError(
             f"{name}: {len(ragged)} of {len(rows) + len(ragged)} rows cannot be split into its "
             "columns; its format may have changed"
         )
-    return extracted, rows, ragged
+    return Table(extracted, rows, ragged)
+
+
+@dataclass(slots=True)
+class DayCache:
+    """The two files of one day on disk. The network and the date are injected.
+
+    A file is checked with `table` before it is kept, so an error page or a broken file is never
+    kept for the day. A file older than the latest the day can have (yesterday's extraction) is
+    used but not kept, so the next call asks again.
+    """
+
+    get: Callable[[str, float], bytes] = http_get
+    today: Callable[[], date] = date.today
+    root: Path = CACHE_DIR
+
+    def read(self, name: str, columns: tuple[str, ...]) -> tuple[Table, bool]:
+        """The file, and whether it is the latest the day can have."""
+        today = self.today()
+        day = self.root / today.isoformat()
+        path = day / name
+        if path.exists():
+            return table(name, path.read_bytes(), columns), True
+        body = self.get(f"{BASE}/{name}", REQUEST_TIMEOUT_S)
+        found = table(name, body, columns)
+        if found.extracted < today - LATEST_LAG:
+            return found, False
+        day.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=day, prefix=f".{name}.", delete=False) as partial:
+            partial.write(body)
+        Path(partial.name).replace(path)
+        for old in self.root.iterdir():
+            if old.is_dir() and old != day:
+                shutil.rmtree(old, ignore_errors=True)
+        return found, True
 
 
 # --- prices ------------------------------------------------------------------------------------
@@ -363,30 +405,31 @@ def area_of(where: Where, stations: dict[str, Station]) -> Area:
 
 def fuel_report(cache: DayCache, municipality: str | None, province: str | None) -> dict[str, Any]:
     where = where_of(municipality, province)
-    extracted, price_rows, ragged_prices = table(
-        PRICES_FILE, cache.read(PRICES_FILE), PRICE_COLUMNS
-    )
-    listed, station_rows, ragged_stations = table(
-        STATIONS_FILE, cache.read(STATIONS_FILE), STATION_COLUMNS
-    )
-    try:
-        extracted_day = date.fromisoformat(extracted)
-    except ValueError as error:
-        raise SourceError(f"unreadable extraction date {extracted!r}") from error
-    prices, unreadable_at = read_prices(price_rows)
-    stations = read_stations(station_rows)
-    broken = place_broken_stations(ragged_stations)
+    price_file, prices_latest = cache.read(PRICES_FILE, PRICE_COLUMNS)
+    station_file, stations_latest = cache.read(STATIONS_FILE, STATION_COLUMNS)
+    extracted = price_file.extracted
+    prices, unreadable_at = read_prices(price_file.rows)
+    # A price row with another number of fields still starts with its station's id.
+    unreadable_at += [row[0] for row in price_file.ragged]
+    stations = read_stations(station_file.rows)
+    broken = place_broken_stations(station_file.ragged)
     area = area_of(where, stations)
     found = area_prices(
         area,
         prices,
         stations,
-        national_medians(prices, extracted_day),
-        extracted_day,
+        national_medians(prices, extracted),
+        extracted,
         broken,
         unreadable_at,
     )
-    if found["stations"] == 0:
+    unreadable_here = area.dropped["price_unreadable"] + area.dropped["station_row_unreadable"]
+    if found["stations"] == 0 and unreadable_here:
+        coverage_zero = [
+            f"{area.name} has stations whose prices could not be read ({unreadable_here} price "
+            "rows): no price can be given, which does not mean there is no station."
+        ]
+    elif found["stations"] == 0:
         if municipality and not places().regions_of(municipality):
             raise ValueError(f"no municipality {municipality!r} in Italy's list, nor in the file")
         coverage_zero = [f"No station with prices is listed for {area.name}."]
@@ -398,18 +441,24 @@ def fuel_report(cache: DayCache, municipality: str | None, province: str | None)
         f"Prices older than {STALE_AFTER.days} days, and prices below {ABSURD_BELOW} or above "
         f"{ABSURD_ABOVE} times the national median for the same fuel and service, are left "
         "out: see `dropped`.",
-        "`typical` is the median over the area's stations. Motorway stations are counted "
-        "apart: they usually charge more.",
+        "`typical` is the median over the area's stations. Motorway stations are counted apart.",
         "Only petrol (Benzina), diesel (Gasolio), LPG (GPL) and methane (Metano) are "
         "summarised; branded products are counted in `other_products`.",
         f"For live prices by station: {LIVE_SEARCH}.",
     ]
-    if listed != extracted:
-        notes.append(f"The station list is of {listed}, the prices of {extracted}.")
-    if cache.today() - extracted_day > OLD_EXTRACTION:
+    if station_file.extracted != extracted:
+        notes.append(f"The station list is of {station_file.extracted}, the prices of {extracted}.")
+    today = cache.today()
+    if today - extracted > OLD_EXTRACTION:
         notes.append(
             f"The ministry's file is of {extracted}, more than {OLD_EXTRACTION.days} days ago: "
             "it may have stopped updating, so these prices may be old."
+        )
+    elif not (prices_latest and stations_latest):
+        notes.append(
+            f"The ministry's file is of {extracted}, not yet of {today - LATEST_LAG}: the newer "
+            "one was not published when it was read. It is not kept, so the next question asks "
+            "again."
         )
     if area.dropped["station_row_unreadable"]:
         notes.append(
@@ -420,12 +469,21 @@ def fuel_report(cache: DayCache, municipality: str | None, province: str | None)
     if area.dropped["price_unreadable"]:
         notes.append(
             f"{area.dropped['price_unreadable']} price rows of stations in {area.name} could "
-            "not be read and are left out."
+            "not be read and are left out, so a cheaper station may be missing."
         )
-    unplaced = sum(price.station not in stations for price in prices)
+    unplaced = sum(
+        price.station not in stations and price.station not in broken for price in prices
+    ) + sum(station_id not in stations and station_id not in broken for station_id in unreadable_at)
+    unplaced_stations = len(station_file.ragged) - len(broken)
+    if unplaced or unplaced_stations:
+        notes.append(
+            f"Across Italy, {unplaced} price rows belong to no station the file lets us place "
+            f"({unplaced_stations} station rows cannot be read at all): they are in no area, "
+            "and one of them may be in this one."
+        )
     return {
         "area": area.name,
-        "extracted": extracted,
+        "extracted": extracted.isoformat(),
         "stations": found["stations"],
         "fuels": found["fuels"],
         "other_products": found["other_products"],
@@ -434,10 +492,10 @@ def fuel_report(cache: DayCache, municipality: str | None, province: str | None)
             for reason in ("stale", "absurd", "price_unreadable", "station_row_unreadable")
         },
         "file_problems": {
-            "price_rows_unreadable": len(ragged_prices) + len(unreadable_at),
-            "station_rows_unreadable": len(ragged_stations),
+            "price_rows_unreadable": len(unreadable_at),
+            "station_rows_unreadable": len(station_file.ragged),
             "station_rows_placed_anyway": len(broken),
-            "prices_of_unlisted_stations": unplaced,
+            "prices_in_no_area": unplaced,
             "note": "Counted over the whole country. A broken station row is still placed by "
             "its municipality and province when they can be read; its prices are counted in "
             "`dropped.station_row_unreadable` for that area.",
@@ -460,8 +518,10 @@ def fuel_prices(municipality: str | None = None, province: str | None = None) ->
     when a municipality's name is found in more than one province. For petrol, diesel, LPG and
     methane, self-service and served apart, road and motorway stations apart: the number of
     stations, the median (`typical`) and the cheapest, with brand and address. `extracted` is
-    the day the prices were in force at 08:00. `dropped`
-    counts stale and absurd prices left out. Give `attribution` with the answer.
+    the day the prices were in force at 08:00. `dropped` counts prices left out in the area:
+    stale, absurd, an unreadable price row, or a station row the file breaks; the last two mean
+    a cheaper station may be missing. Pass on what `coverage` says. Give `attribution` with
+    the answer.
     """
     try:
         return fuel_report(CACHE, municipality, province)
