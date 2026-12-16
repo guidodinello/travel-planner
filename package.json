@@ -17,5 +17,19 @@
     "tavily-mcp": "0.2.22",
     "wanderlog-mcp": "0.3.1",
     "world-atlas": "2.0.2"
+  },
+  "overrides": {
+    "tavily-mcp": {
+      "@modelcontextprotocol/sdk": "1.32.2"
+    },
+    "frankfurter-mcp": {
+      "zod": "4.6.7"
+    },
+    "wanderlog-mcp": {
+      "zod": "4.6.7"
+    },
+    "@openbnb/mcp-server-airbnb": {
+      "css-what": "8.1.0"
+    }
   }
 }
