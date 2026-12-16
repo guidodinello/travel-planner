@@ -117,7 +117,7 @@ def lisboa(atlas) -> tuple[str, dict, str]:
     [
         ("Calle Falsa", "line 150: stop dropped (its name): looks like a street address"),
         ("ZX81QP", "line 163: waypoint dropped (its place): has a code shaped like a booking"),
-        ("4111", "line 171: decision dropped: has a long number"),
+        ("4111", "line 172: decision dropped: has a long number"),
         ("30123", "line 140: 'Total' dropped: looks like a document or ID number"),
         ("0991234567", "line 46: option dropped (its 'Page' cell): has a long number"),
         ("UY12", "line 54: 'Page note' dropped, the option stays: looks like payment details"),
@@ -200,8 +200,8 @@ def test_kept_text_with_a_travellers_name_or_a_private_word_is_flagged_with_its_
     _, data, report = lisboa
 
     assert "Julián elige los paseos del día 3." in data["decided"]  # warned, not dropped
-    assert "line 172: a decision holds 'Julián'" in report
-    assert "line 173: a decision holds 'Benfica'" in report
+    assert "line 173: a decision holds 'Julián'" in report
+    assert "line 174: a decision holds 'Benfica'" in report
     assert "line 123: an open question holds 'Marta'" in report
 
 

@@ -164,6 +164,7 @@ Private words: Benfica, Tiburón
 | Faro | 37.01, -7.97 | lighthouse | Lisboa > Tróia |
 | Belém | 38.69, -9.21 | via | Lisboa > Oporto |
 | MAD | 40.47, -3.56 | airport | vuelo KXPLMB |
+| LIS | 38.77, -9.13 | airport | vuelo KXPLMB |
 
 ### Decided
 
