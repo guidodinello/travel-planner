@@ -25,7 +25,8 @@ Both read the same trip file. Run either when the owner asks; neither replaces t
 
 ## What reaches the page
 
-The script reads the trip file, the notes copy and the votes copy and nothing else. Everything goes through the
+The script reads the trip file, the notes copy, the votes copy and the rates copy and nothing
+else. Everything goes through the
 same privacy rules as `trip-page`: what looks like a document number, a date of birth, payment
 details, a booking reference or a street address is left out and reported.
 
@@ -35,6 +36,7 @@ details, a booking reference or a street address is left out and reported.
 | Mapa | `## Page` "Stops" and "Waypoints" |
 | Día por día | "Day by day" |
 | Precios | `## Page` `Total:`; the rows of "Flights", "Lodging" and "Transport" with a `Page` cell |
+| Prices in USD | Each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
 | Falta decidir | `## Page` "Decided"; "To decide", or without it the unchecked "Open questions" |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
 | Notas | The live notes of signed-in readers, and the copy in `trips/<trip>.notes.json` |
@@ -110,8 +112,21 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      `update` with `ifVersion` and that vote's `comment` emptied. A vote whose decision or
      option is no longer on the page is not counted and is reported; it needs no change.
 
-3. **Render.** `scripts/trip_site.py trips/<trip>.md`. It refuses to write anywhere git does not
-   ignore, and reads `trips/<trip>.notes.json` and `trips/<trip>.votes.json` if they exist.
+3. **Refresh the rates copy, then render.**
+   - `scripts/fx_rates.py trips/<trip>.md EUR UYU`, with the currency code of every price on
+     the page other than USD. It asks Frankfurter's v2 API for those codes and nothing else and
+     writes `trips/<trip>.rates.json`: each rate against USD with its own date. If it fails it
+     says why and leaves the old copy as it was: tell the owner, and render with the old copy
+     or, with none, without the USD switch.
+   - `scripts/trip_site.py trips/<trip>.md`. It refuses to write anywhere git does not ignore,
+     and reads `trips/<trip>.notes.json`, `trips/<trip>.votes.json` and
+     `trips/<trip>.rates.json` if they exist.
+   - A price is converted only when it is certain: a three-letter currency right after the
+     leading amount, a rate for it, and the number written the trip file's way (`14.714` for
+     thousands, `2,40` for decimals). Anything else is shown as written and reported as `price
+     not converted to USD (...)`; `no rate for XYZ` means running `fx_rates.py` again with
+     that code. A number such as `59.63` is not guessed: if the owner wants it converted,
+     write it the trip file's way in the trip file and render again.
 
 4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
    say what it was and whether it is really sensitive (it belongs in no trip file, or only under
@@ -178,6 +193,12 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    - **A vote can be traced by its timing.** On a page with few readers, the owner (and anyone
      who can read the database) sees when a vote document was last written, and can match an
      unnamed WhatsApp vote or a change to a person. Say so if the family asks who sees what.
+   - Prices start in USD, marked "≈", with the price as it was found right below it, source
+     and date included; a price already in USD shows as it is. The "USD · Original" switch in
+     the header shows every price as it was found, and the reader's device remembers the
+     choice. The footer says the rate is Frankfurter's of the date shown: a reference rate, not
+     what a bank or a card charges. A price the report lists as not converted shows as written
+     in both.
    - Say nothing that suggests a booking: the page shows search results, with their dates.
 
 ## Rules
@@ -185,12 +206,13 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
 - Publish only through this skill, only after the owner approved every flagged line, and only
   when the owner says so. Sharing the link more widely is the owner's call, in claude.ai.
 - The trip file, `trips/<trip>.site.html`, `trips/<trip>.site.json`,
-  `trips/<trip>.notes.json` and `trips/<trip>.votes.json` stay under `trips/`. Never paste the
+  `trips/<trip>.notes.json`, `trips/<trip>.votes.json` and `trips/<trip>.rates.json` stay
+  under `trips/`. Never paste the
   page, the JSON, a note, a vote or any trip detail into a tracked file, a commit or a pull
   request.
 - Never edit the generated page or work around the screen by editing it. A change to how the
   page looks is a change to `scripts/trip_site.html` or `scripts/trip_site.py`, with their tests
-  (`uv run pytest tests/test_trip_site.py tests/test_trip_site_browser.py`), checked on the
+  (`uv run pytest tests/test_trip_site.py tests/test_trip_site_browser.py tests/test_fx_rates.py`), checked on the
   invented trips in `tests/fixtures/trip-page/`. Never test with a real trip file.
 - The page loads nothing from the network except Google Fonts: the stylesheet from
   `fonts.googleapis.com` and the font files from `fonts.gstatic.com`. Do not add an image, a

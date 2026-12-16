@@ -504,6 +504,15 @@ Data files, not servers: no tool calls, no network, so the security gate does no
 |---|---|---|---|---|
 | `world-atlas` | npm 2.0.2 in `package-lock.json`, no dependencies, no install script | Package ISC, © Michael Bostock; data Natural Earth 4.1.0, public domain ([terms](https://www.naturalearthdata.com/about/terms-of-use/), read 2026-12-15) | [repo](https://github.com/topojson/world-atlas) | `scripts/trip_site.py`: `countries-10m.json` for the regional map, `land-110m.json` for the globe. The JSON credits both. |
 
+## Direct API calls
+
+Plain HTTP requests from a script in this repo, not MCP servers: no third-party code runs here,
+so the security gate does not apply. Each request carries only what the row says.
+
+| API | Called by | Request | Docs | Last checked | Notes |
+|---|---|---|---|---|---|
+| Frankfurter v2, `https://api.frankfurter.dev/v2/rates` | `scripts/fx_rates.py`, for the trip site's USD prices (the `trip-site` skill runs it before each render) | `?base=USD&quotes=<codes>`: the currency codes and nothing else; a generic User-Agent, no key | [frankfurter.dev](https://frankfurter.dev), [OpenAPI](https://api.frankfurter.dev/v2/openapi.json) | 2026-12-16 | Each rate is a blend across central banks' published rates, with its own date: on 2026-12-16, EUR was of that day and UYU of the day before. It has UYU; v1 (`/v1/latest?symbols=UYU` answered 404, "not found") and the `frankfurter` MCP server, which calls `api.frankfurter.app`, do not. An unknown code is refused with HTTP 422, "invalid currency". A reference rate, not what a bank or a card charges. |
+
 ## Offer links
 
 Where each price source puts the link to an offer, and what the link opens. The rule for
