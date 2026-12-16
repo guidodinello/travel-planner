@@ -21,8 +21,8 @@ flights, hotels and cars.
 
 ## Sources
 
-Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
-from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains from
+Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged` and
+`bluepillow`, tours and activities from `viator`, homes from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains from
 `kombo`, buses from `virail`, Reddit threads from `reddit-archive` (an independent archive, not live Reddit), public transport lines and times from `transitous`, Italian transport strikes from `italy-strikes`, Italian fuel prices from `italy-fuel`, car hire from `cheapcarrent`, `skiplagged` and `octotrip-cars`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
 `easyonward`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
 browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
@@ -157,8 +157,8 @@ of them use.
 
 Every source stays in `.mcp.json`. The ones that did not win are switched off in
 `.claude/settings.json` under `disabledMcpjsonServers`; remove a name from that list to switch
-it on. Two sources are on by the owner's decision and not by rank: `fli`, third on flights, as
-the independent cross-check, and `airbnb`, which lists homes where the hotel winner does not.
+it on. Some sources are on although they did not win, such as `fli` on flights and `bluepillow`
+on hotels: `CLAUDE.md` lists the exceptions, with who decided each and why.
 Skiplagged's car search is routed next to the car hire winner although it ranked third: it
 prices in USD only, so the comparison could not rank its prices (the registry says why).
 A source that needs a sign-in or a key nobody supplied is left out of the comparison. The smoke check and the comparison still run them, so their status stays known.
