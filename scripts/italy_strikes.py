@@ -7,7 +7,7 @@ every night into CSV files, under CC-BY-4.0: the Ministry of Infrastructure and 
 official sites did not answer from the owner's machine, so this server reads onData's copy.
 Read-only, no key, nothing written: the files are kept in memory for an hour. Two hosts and
 no other: raw.githubusercontent.com for the files and api.github.com for when onData last
-copied each calendar.
+copied each calendar. A redirect is refused, not followed.
 
     uv run --frozen python scripts/italy_strikes.py      started by .mcp.json as `italy-strikes`
 """
@@ -144,12 +144,27 @@ class SourceError(Exception):
 # --- the network -------------------------------------------------------------------------------
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect comes back as the 3xx it is: no request ever goes to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def http_get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with OPENER.open(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as error:
+        if 300 <= error.code < 400:
+            raise SourceError(
+                f"HTTP {error.code} from {url}, a redirect to "
+                f"{error.headers.get('Location')!r}; redirects are not followed"
+            ) from error
         raise SourceError(f"HTTP {error.code} from {url}") from error
     except (urllib.error.URLError, TimeoutError) as error:
         reason = getattr(error, "reason", error)

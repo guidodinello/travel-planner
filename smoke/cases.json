@@ -607,6 +607,37 @@
       "calendars.CGSSE.copied_at"
     ]
   },
+  "italy-fuel": {
+    "tool": "fuel_prices",
+    "arguments": {
+      "province": "FI"
+    },
+    "expect": [
+      {
+        "path": "stations",
+        "greater_than": 0
+      },
+      {
+        "path": "fuels.Benzina.self_service.road.typical",
+        "greater_than": 0
+      },
+      {
+        "path": "fuels.Gasolio.self_service.road.typical",
+        "greater_than": 0
+      },
+      {
+        "path": "extracted",
+        "min_length": 10
+      }
+    ],
+    "show": [
+      "extracted",
+      "stations",
+      "fuels.Benzina.self_service.road.typical",
+      "dropped.stale",
+      "dropped.absurd"
+    ]
+  },
   "italian-trains": {
     "tool": "search_train_journeys",
     "arguments": {

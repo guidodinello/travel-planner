@@ -4,10 +4,13 @@ The rows are invented: companies, unions and dates do not come from the calendar
 """
 
 import csv
+import http.server
 import io
 import json
+import threading
 from datetime import UTC, datetime
 
+import italy_strikes
 import pytest
 from italy_places import places
 from italy_strikes import (
@@ -361,3 +364,35 @@ def test_place_table_finds_the_region(place: str, regions: list[str]) -> None:
 
 def test_place_table_has_every_region() -> None:
     assert len(places().regions) == 20
+
+
+def test_a_redirect_is_refused_not_followed() -> None:
+    elsewhere_hit: list[str] = []
+
+    class Elsewhere(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            elsewhere_hit.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
+
+    class Redirecting(Elsewhere):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
+            self.end_headers()
+
+    origin = http.server.HTTPServer(("127.0.0.1", 0), Redirecting)
+    for server in (target, origin):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(SourceError, match="redirects are not followed"):
+            italy_strikes.http_get(f"http://127.0.0.1:{origin.server_port}/", 5.0)
+    finally:
+        for server in (target, origin):
+            server.shutdown()
+    assert elsewhere_hit == []
