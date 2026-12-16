@@ -469,6 +469,17 @@ Notes from the last check:
   schema): run twice on 2026-12-14 with the key (two South Africa itinerary queries); both
   answers held no results at all. The same session's general `tavily` search answered. Not
   known whether Tavily's index has little Reddit or the filter misbehaves.
+  Looked into again on 2026-12-16, with Italy travel queries, and no route worked:
+  - `tavily_search` filtered to `reddit.com`, and to `www.reddit.com` and `old.reddit.com`:
+    empty. Without the filter and with "reddit" in the query: ten results, none from Reddit.
+  - Claude Code's own `WebSearch` limited to `reddit.com`: refused, "The following domains are
+    not accessible to our user agent".
+  - `firefox` on a subreddit's search page: "You've been blocked by network security."
+
+  That is Reddit refusing automated readers, so it stops there: no disguised browser, proxy or
+  third-party mirror (CLAUDE.md, "Never"). What is left is the owner pasting a thread's text.
+  For travellers' advice, `tavily_search` with `include_domains` set to
+  `community.ricksteves.com` and `tripadvisor.com` answered the same day.
 - **The `new-trip` skill** has not been run end to end in a fresh session.
 - **The `plan-trip` skill** was run once on an invented trip (2026-12-14) through the route
   proposal, the international flights and the scan of two legs, without `tavily` (its key was
@@ -701,5 +712,5 @@ requests from this address were rate limited; `airbnb` passed, and one Lisbon se
 | Trainline, Omio, SNCF Connect, Rail Europe, Rome2Rio | none | | 2026-12-10 | Each has a ChatGPT app or a partner integration and publishes no MCP address; Rome2Rio's answered 403. |
 | Other car hire servers | by reading | | 2026-12-10 | Gondola (sign-in, and tools that book and cancel), Wingie Enuygun (403), Apify's car scrapers (paid per search), and servers for one supplier or one region. |
 
-What stands in for them: `tavily_search` for lodging ideas and for Reddit threads, then the
+What stands in for them: `tavily_search` for lodging ideas and travellers' forums (not Reddit), then the
 `firefox` fallback for a page that needs a real browser.

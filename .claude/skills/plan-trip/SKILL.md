@@ -37,9 +37,8 @@ goes to "Open questions" later. Nothing about the traveller beyond these goes to
 
 Ask the sources the routing table names, a handful of calls in all:
 
-- the destination: `tavily`, one general search and one on Reddit, about regions, how long
-  each needs, and how people get around. The Reddit search can come back with no results at
-  all: say so and go on, one retry at most;
+- the destination: `tavily`, one general search and one on the travellers' forums the
+  routing table names, about regions, how long each needs, and how people get around;
 - good places to visit: `wanderlog` `wanderlog_search_guides`, then `wanderlog_get_guide`
   for one guide. Read tools only: never a `wanderlog` write tool here (writing goes through
   `wanderlog-sync`, "Trip files"). Guides are per city, so search each candidate stop by
