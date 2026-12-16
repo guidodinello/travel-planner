@@ -214,6 +214,10 @@
     "mozio": {
       "type": "http",
       "url": "https://mcp.mozio.com/mcp"
+    },
+    "viator": {
+      "type": "http",
+      "url": "https://exp-app-mcp.prod.ep.viator.com/mcp"
     }
   }
 }

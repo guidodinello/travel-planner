@@ -38,6 +38,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
 | `mozio` | Transfers between an airport and the city: shuttle, taxi, private car | Vendor-hosted at `https://mcp.mozio.com/mcp`, server `mozio-search` 1.30.0 | [server page](https://mcp.mozio.com/), [terms of service](https://www.mozio.com/terms-of-service) | 2026-12-14 | verified | vendor-hosted | no | on | not compared: only source |
+| `viator` | Tours, activities and tickets (Viator, a Tripadvisor company) | Vendor-hosted at `https://exp-app-mcp.prod.ep.viator.com/mcp`, server `experiences-mcp` 1.0.0 | [MCP tool contract](https://docs.viator.com/partner-api/mcp/), [Claude connector page](https://claude.com/connectors/viator), [privacy policy](https://www.viator.com/support/privacyPolicy); terms not read (403) | 2026-12-16 | verified | vendor-hosted | no | on | not compared: the only routed activity source |
 | `virail` | Buses, and the cheapest connection of any kind | Vendor-hosted at `https://virail.ai/mcp`, server 0.1.0 | [setup page](https://virail.ai/mcp-setup), [repo](https://github.com/viraildev/virail-mcp) | 2026-12-09 | verified | vendor-hosted | no | on | [Trains and buses](eval/rail-bus.md): only source, 5 of 5. [Trains](eval/trains.md): 2nd of 3, a train on 2 of 5 |
 | `openstreetmap` | Place lookup; mainly an editor for OpenStreetMap (unofficial) | npm `openstreetmap-mcp` 0.3.0 (latest, published 2026-11-27) in `package-lock.json` | [repo README](https://github.com/TracksideTransport/OpenStreetMap-MCP) | 2026-12-09 | verified | pass, with one setting | no | off | [Maps](eval/maps.md): 3rd of 3, out: no travel times |
 | `google-maps` | Travel times by car, foot, bike and public transport, places, weather | Vendor-hosted at `https://mapstools.googleapis.com/mcp`, no version | [Maps Experience agent tools](https://developers.google.com/maps/ai/grounding-lite) (formerly Grounding Lite), [service terms, section 10](https://cloud.google.com/maps-platform/terms/maps-service-terms), [platform terms](https://cloud.google.com/maps-platform/terms), [demo key terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) | 2026-12-10 | verified | vendor-hosted | no | off | [Maps](eval/maps.md): 1st of 3; off by the owner's decision, see the notes |
@@ -139,6 +140,33 @@ Notes from the last check:
   and on the family trip page, because that page is private and non-commercial (§8.9 does
   not apply) and the terms have no storage clause; if the trip page is ever published
   openly, read §10 again.
+- **`viator` (2026-12-16):** run by Viator. Evidence: Viator's own docs page, "MCP Tool
+  Contract - Viator Experiences" ([docs.viator.com](https://docs.viator.com/partner-api/mcp/)),
+  gives this URL ("Configure this as the server URL in your MCP client"); Claude's connector
+  page ([claude.com](https://claude.com/connectors/viator)) gives the same URL, "Made by
+  Viator", "Sign-in Not required"; the host is a subdomain of `viator.com` (AWS Route 53 name
+  servers, a CNAME to Fastly's CDN), its TLS certificate is `CN=exp-app-mcp.prod.ep.viator.com`,
+  issued by Certainly (Fastly's certificate authority); `initialize` names it `experiences-mcp`
+  1.0.0; every link is on `www.viator.com`. No key. 2 tools, both marked read-only:
+  `search_experiences` and `get_experience_details`. Their descriptions also name
+  `check_availability`, `hold_booking` (booking "limited to travel dates within 85 days of
+  today") and `get_experience_itinerary`, which the live tool list does not offer and the docs
+  do not document; `mcp__viator__hold_booking` is denied in `.claude/settings.json` in case it
+  appears. The docs and the live list differ: the docs say `search_experiences` needs
+  `sessionId` and that `endDate` is optional; the live list requires `searchTerm`,
+  `startDate` and `endDate`, and makes `sessionId` optional, made by the server when left out.
+  The live list wins. The docs give no rate limit numbers ("Rate limit exceeded. Please retry
+  after X seconds") and ask callers with "unusually high call volumes" to write first. The
+  answer's `experiences[]` holds `code`, `title`, `fromPrice` (per person, the cheapest
+  option), `fromPriceBeforeDiscount` when discounted, duration, rating, review count, free
+  cancellation and `clickOffToLander`; the details add options, inclusions, exclusions, age
+  bands, meeting point, operator, time zone, cancellation policy and `clickOffToPDP`. Spike,
+  walking tours in Porto, 2027-03-05 to 2027-03-07, EUR, 5 results in 1.0 s: 0.75 EUR (3.00
+  before discount, a nominal price) to 162.83 EUR; details of the first, 50.99 EUR, in 1.2 s,
+  with options with and without the Lello Bookshop ticket. Terms: Viator's terms pages
+  (`/support/termsAndConditions`, `/terms`) and `llms.txt` answered 403 to an automated
+  reader, so no storage or reuse clause was read; until the owner reads them, a Viator price
+  is kept like any other price line, in the trip file.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every
   question because this project's source description pointed at the wrong field, not because
@@ -611,6 +639,8 @@ whose link changes shape is re-measured here.
 | `ferryhopper` `search_ferry_trips` | no | none | The search returns option ids only. |
 | `ferryhopper` `get_booking_link` | yes | `deepLink` | Ferryhopper's booking results page with that sailing chosen (`ferryhopper.com/en/booking/results?...&IDSCode=...`), with `utm_source=llm_mcp` and `aff_uid=mcpint`. |
 | `mozio` `search_transfers` | yes | `AllTransfers[].booking_url` | Mozio's booking page for that offer (`www.mozio.com/v2/en-us/book?trip_id=...&session_id=...&ref=chatgpt-app`): Mozio's own site with its own `ref` tag, not a third party's affiliate redirect. It carries the search session's id and may stop working when that session ends. Measured 2026-12-14 (FCO, LIS, JNB, 2027-02-15); not opened. |
+| `viator` `search_experiences` | yes | `experiences[].clickOffToLander` | **Opened 2026-12-16:** Viator's list of things to do in that city, with that experience pinned on top as "You selected", no dates, "2 Adults" and prices in USD, although EUR was asked. Carries Viator's partner id (`pid=P00280233&medium=mcp&mcid=42383`): an **affiliate link**. |
+| `viator` `get_experience_details` | yes | `clickOffToPDP` | The same address with `target_lander=NONE`, read as the experience's own page. **Not read:** opened next, it showed Viator's human check ("Verification Required", a slider), which this project does not pass; the owner can, in that window. |
 | `apify-trains`, Italy Actor | yes, from its docs | `bookingUrl` | The operator's **home page** (`https://www.trenitalia.com/`, `https://www.italotreno.com/`), not the train. Not run: it spends credit; read from [its Store page](https://apify.com/polyglot-data/trenitalia-italo-train-prices). |
 | `apify-trains`, Spain Actor | yes, from its docs | `bookingUrl` per train, `cheapestBookingUrl` per day | For Ouigo, a **search page** on Ouigo's site for the route and date; for Renfe the page shows no example. Not run; read from [its Store page](https://apify.com/phantom-x64/spain-train-fares-scraper). |
 

@@ -624,5 +624,32 @@
       "AllTransfers.0.total_price.total_price.display",
       "AllTransfers.0.steps.0.details.time"
     ]
+  },
+  "viator": {
+    "tool": "search_experiences",
+    "arguments": {
+      "searchTerm": "walking tours in Porto, Portugal",
+      "startDate": "{today+60|%Y-%m-%d}",
+      "endDate": "{today+62|%Y-%m-%d}",
+      "currency": "EUR",
+      "limit": 3
+    },
+    "expect": [
+      {
+        "path": "experiences",
+        "min_length": 1
+      },
+      {
+        "path": "experiences.0.fromPrice",
+        "greater_than": 0
+      },
+      {
+        "text_matches": "\"clickOffToLander\": ?\"https://www\\.viator\\.com/tours/"
+      }
+    ],
+    "show": [
+      "experiences.0.title",
+      "experiences.0.fromPrice"
+    ]
   }
 }
