@@ -144,6 +144,9 @@ Everything here, and every `Page` and `Page note` cell, goes through the same pr
 the offline page; a traveller's name or a private word is flagged in the run report, not dropped.
 
 - `Total:` one line of text for the price header, written by hand.
+- `Currency:` optional, the currency the site converts prices to and opens in: `USD`, `EUR` or
+  `UYU`. Left out, or as the placeholder, it is USD. Any other value stops the script. The rates
+  copy must be made against it (`scripts/fx_rates.py <trip> --base EUR ...`).
 - `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the
   reliable list. Only when it is empty does the script guess names from the capitalised words of
   `Travellers`, which misses a name written in lowercase and flags words that are not names.
@@ -180,6 +183,7 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   listed is not counted. Votes are advice: nothing on the page books or decides.
 
 Total: <one line, e.g. unos 3600 USD para los tres>
+Currency: <USD, EUR or UYU; leave as is for USD>
 Private words: <names or words, comma-separated>
 
 ### Stops

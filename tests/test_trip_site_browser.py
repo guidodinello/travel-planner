@@ -59,6 +59,18 @@ RATES = json.dumps(
         },
     }
 )
+# Frankfurter's real rates of 2026-12-16 against EUR, as `fx_rates.py --base EUR` writes them.
+EUR_RATES = json.dumps(
+    {
+        "source": "Frankfurter",
+        "base": "EUR",
+        "rates": {
+            "USD": {"rate": 1.0746, "date": "2026-12-16"},
+            "UYU": {"rate": 44.74, "date": "2026-12-16"},
+        },
+    }
+)
+COSTA = (FIXTURES / "2027-05-costa-site.md").read_text(encoding="utf-8")
 
 NOTES = json.dumps(
     [
@@ -154,11 +166,13 @@ def server(tmp_path_factory):
             RATES,
         ),
         "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"),),
-        "costa": (
-            (FIXTURES / "2027-05-costa-site.md").read_text(encoding="utf-8"),
+        "costa": (COSTA, None, None, RATES),
+        # The same invented trip, priced for a family that pays in euros.
+        "costa-eur": (
+            COSTA.replace("\nTotal:", "\nCurrency: EUR\nTotal:", 1),
             None,
             None,
-            RATES,
+            EUR_RATES,
         ),
         "dos": (generated_trip(2),),
         "doce": (generated_trip(12),),
@@ -829,7 +843,7 @@ def money(b: webdriver.Firefox) -> list[str]:
 def test_prices_start_in_usd_with_the_whole_original_line_below(browser, server):
     go(browser, server, "costa", hash_="precios")
 
-    assert money(browser) == ["usd", "true", "false"]
+    assert money(browser) == ["conv", "true", "false"]
     assert browser.js(SHOWN, ".total *") == ["≈ 1250 USD", "52.000 UYU para los dos, sin vuelos"]
     rows = browser.js(
         "return [...document.querySelectorAll('#prices .row')].map(r=>"
@@ -879,7 +893,7 @@ def test_original_shows_every_tab_as_written_and_usd_comes_back(browser, server)
         assert money(browser) == ["orig", "false", "true"]
         assert browser.js(SHOWN, css)[: len(original)] == original, hash_
         assert browser.js(SHOWN, "#fxsrc") == []
-        browser.click('#money [data-money="usd"]')
+        browser.click('#money [data-money="conv"]')
         assert browser.js(SHOWN, css)[: len(usd)] == usd, hash_
 
 
@@ -890,17 +904,73 @@ def test_the_choice_is_kept_after_a_reload(browser, server):
     go(browser, server, "costa", hash_="precios", store="keep")
     assert money(browser) == ["orig", "false", "true"]
     go(browser, server, "costa", hash_="precios")  # storage emptied: USD again
-    assert money(browser) == ["usd", "true", "false"]
+    assert money(browser) == ["conv", "true", "false"]
 
 
 def test_storage_that_throws_keeps_the_choice_for_the_visit(browser, server):
     go(browser, server, "costa", hash_="precios", store="throw")
 
     assert browser.js("try{localStorage;return false}catch{return true}")
-    assert money(browser) == ["usd", "true", "false"]
+    assert money(browser) == ["conv", "true", "false"]
     browser.click('#money [data-money="orig"]')
     assert money(browser) == ["orig", "false", "true"]
     assert browser.js(SHOWN, ".total b") == ["52.000 UYU"]
+
+
+def prices(b: webdriver.Firefox) -> list[list]:
+    """Each row of the prices tab: its title and the price texts on the screen."""
+    return b.js(
+        "return [...document.querySelectorAll('#prices .row')].map(r=>"
+        "[r.querySelector('.t').textContent,"
+        "[...r.querySelectorAll('.pr *')].filter(e=>e.checkVisibility()).map(e=>e.textContent)])"
+    )
+
+
+def test_a_eur_trip_opens_in_euros_and_switches_both_ways(browser, server):
+    go(browser, server, "costa-eur", hash_="precios")
+
+    assert money(browser) == ["conv", "true", "false"]
+    assert browser.js(SHOWN, "#money button") == ["EUR", "Original"]
+    assert "euros" in browser.js("return document.getElementById('money').ariaLabel")
+    # By hand at 1.0746 USD and 44.74 UYU to the euro: 52000/44.74, 1250/1.0746, 14714/44.74.
+    assert browser.js(SHOWN, ".total *") == ["≈ 1162 EUR", "52.000 UYU para los dos, sin vuelos"]
+    euros = [
+        ["Vuelo a Puerto Viejo", ["≈ 1163 EUR", "1.250 USD"]],
+        ["Posada del Faro", ["≈ 329 EUR", "14.714 UYU por dos noches (7.357 cada una)"]],
+        ["Hostel del Muelle", ["59.63 EUR", "por noche"]],  # in euros already: as written
+        ["Ómnibus a Cabo Norte", ["2,40 EUR"]],
+        ["Remise a Cabo Norte", ["3.500 ARS"]],  # no rate: as written
+    ]
+    assert prices(browser) == euros
+    assert browser.js(SHOWN, "footer #fxsrc") == [
+        "Conversión aproximada a euros: Frankfurter, cambio del 16 de diciembre de 2026."
+        " Es un cambio de referencia, no el que cobra un banco o una tarjeta."
+    ]
+
+    browser.click('#money [data-money="orig"]')
+    assert money(browser) == ["orig", "false", "true"]
+    assert browser.js(SHOWN, ".total *") == ["52.000 UYU", "para los dos, sin vuelos"]
+    assert prices(browser)[:2] == [
+        ["Vuelo a Puerto Viejo", ["1.250 USD"]],
+        ["Posada del Faro", ["14.714 UYU", "por dos noches (7.357 cada una)"]],
+    ]
+    browser.click('#money [data-money="conv"]')
+    assert money(browser) == ["conv", "true", "false"]
+    assert prices(browser) == euros
+
+
+@pytest.mark.parametrize(("stored", "lands_on"), [("usd", "conv"), ("orig", "orig")])
+def test_a_choice_stored_by_the_usd_page_lands_on_the_trips_currency(
+    browser, server, stored, lands_on
+):
+    go(browser, server, "costa-eur", hash_="precios")
+    browser.js(f"localStorage.setItem('viaje-moneda','{stored}')")
+
+    go(browser, server, "costa-eur", hash_="precios", store="keep")
+
+    assert money(browser)[0] == lands_on
+    total = "≈ 1162 EUR" if lands_on == "conv" else "52.000 UYU"
+    assert browser.js(SHOWN, ".total b") == [total]
 
 
 def test_switching_keeps_an_unsaved_vote_choice_the_subpage_and_the_scroll(browser, server):
@@ -932,7 +1002,7 @@ def test_a_trip_with_no_rates_has_no_switch_and_shows_prices_as_written(browser,
 
     assert not visible(browser, "#money") and not visible(browser, "#fxsrc")
     assert browser.js("return document.documentElement.dataset.money") is None
-    assert browser.js("return document.querySelectorAll('main :is(.fxu,.fxo)').length") == 0
+    assert browser.js("return document.querySelectorAll('main :is(.fxc,.fxo)').length") == 0
 
 
 # ---------------------------------------------------------------------------------------

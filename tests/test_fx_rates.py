@@ -140,3 +140,56 @@ def test_a_path_git_does_not_ignore_is_refused_before_asking(capsys):
     assert asked == []
     assert "refusing to write" in capsys.readouterr().err
     assert not FIXTURE.with_name("2027-05-costa-site.rates.json").exists()
+
+
+# The trip's currency as the base: Frankfurter's real answer of 2026-12-16 for base=EUR.
+EUR_BASED = json.dumps(
+    [
+        {"date": "2026-12-16", "base": "EUR", "quote": "USD", "rate": 1.0746},
+        {"date": "2026-12-16", "base": "EUR", "quote": "UYU", "rate": 44.74},
+    ]
+).encode()
+
+
+def test_rates_against_the_trips_currency_are_asked_for_and_written(tmp_path, capsys):
+    out, asked = tmp_path / "x.rates.json", []
+
+    status = main(
+        [str(tmp_path / "x.md"), "--base", "eur", "USD", "UYU"], answering(EUR_BASED, asked)
+    )
+
+    assert status == 0
+    assert asked == ["https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,UYU"]
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "source": "Frankfurter",
+        "base": "EUR",
+        "rates": {
+            "USD": {"rate": 1.0746, "date": "2026-12-16"},
+            "UYU": {"rate": 44.74, "date": "2026-12-16"},
+        },
+    }
+    assert f"wrote 2 rates against EUR to {out}" in capsys.readouterr().out
+
+
+def test_an_answer_against_another_base_than_asked_is_odd(tmp_path, capsys):
+    out = tmp_path / "x.rates.json"
+    out.write_text(OLD, encoding="utf-8")
+
+    assert main([str(tmp_path / "x.md"), "--base", "EUR", "UYU"], answering(GOOD)) == 1
+    assert "its base is not EUR" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == OLD
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (["--base", "EUR", "EUR", "UYU"], "not a currency code other than EUR: EUR"),
+        (["--base", "EURO", "UYU"], "the base is not a currency code: EURO"),
+    ],
+)
+def test_a_bad_base_or_the_base_as_a_quote_is_refused_before_asking(tmp_path, capsys, argv, said):
+    asked: list[str] = []
+
+    assert main([str(tmp_path / "x.md"), *argv], answering(EUR_BASED, asked)) == 2
+    assert asked == []
+    assert said in capsys.readouterr().err

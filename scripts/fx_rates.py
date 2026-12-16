@@ -2,22 +2,25 @@
 """Exchange rates for the trip site: write a trip's rates copy from Frankfurter.
 
     scripts/fx_rates.py trips/2027-03-lisboa.md EUR UYU    writes trips/2027-03-lisboa.rates.json
+    scripts/fx_rates.py <trip.md> --base EUR USD UYU       rates against EUR instead of USD
     scripts/fx_rates.py <trip.md> EUR --out <file>         writes there instead
 
-The codes are the currencies of the trip's prices other than USD; trip_site.py's report names
-any price whose currency has no rate in the copy.
+The base is the trip's currency, the `Currency:` line of its `## Page` (USD when there is
+none); trip_site.py refuses a copy made against another base. The codes are the currencies of
+the trip's prices other than the base; trip_site.py's report names any price whose currency has
+no rate in the copy.
 
-The trip site converts its prices to USD at these rates (scripts/trip_site.py, "The rates
+The trip site converts its prices to the base at these rates (scripts/trip_site.py, "The rates
 file"). The page cannot ask a rates service and trip_site.py reads no network, so the rates are
 a copy, made here before each render.
 
-One request to Frankfurter's v2 API, `https://api.frankfurter.dev/v2/rates?base=USD&quotes=EUR,UYU`:
-each currency's rate against USD, with that rate's own date. The request carries the currency
+One request to Frankfurter's v2 API, `https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,UYU`:
+each currency's rate against the base, with that rate's own date. The request carries the currency
 codes and nothing else; the trip file is not read. Frankfurter blends the rates that
 central banks publish (https://frankfurter.dev): a reference rate, not what a bank or a card
 charges. Its v1 API, and the `frankfurter` MCP server, which reads it, have no UYU.
 
-The file written is {"source": "Frankfurter", "base": "USD", "rates": {<code>: {"rate":
+The file written is {"source": "Frankfurter", "base": <code>, "rates": {<code>: {"rate":
 number, "date": "yyyy-mm-dd"}}}. Nothing is written unless the whole answer is good: a failed
 request or an odd answer exits 1 and leaves the existing file as it was. Like trip_site.py, it
 refuses to write anywhere git does not ignore. Standard library only.
@@ -44,7 +47,7 @@ from trip_page import output_refusal
 
 API = "https://api.frankfurter.dev/v2/rates"
 SOURCE = "Frankfurter"
-BASE = "USD"
+DEFAULT_BASE = "USD"
 SUFFIX = ".rates.json"
 TIMEOUT = 20  # seconds
 # A generic client name: nothing about the owner or this project goes out with the request.
@@ -53,11 +56,11 @@ CODE = re.compile(r"^[A-Z]{3}$")
 
 
 class OddAnswer(Exception):
-    """Frankfurter's answer is not a list of USD rates."""
+    """Frankfurter's answer is not a list of rates against the base asked for."""
 
 
-def url(codes: list[str]) -> str:
-    return f"{API}?{urllib.parse.urlencode({'base': BASE, 'quotes': ','.join(codes)}, safe=',')}"
+def url(codes: list[str], base: str = DEFAULT_BASE) -> str:
+    return f"{API}?{urllib.parse.urlencode({'base': base, 'quotes': ','.join(codes)}, safe=',')}"
 
 
 def fetch(address: str) -> bytes:
@@ -73,9 +76,9 @@ def fetch(address: str) -> bytes:
         raise urllib.error.URLError(f"HTTP {error.code}: {said}") from None
 
 
-def parse_answer(body: bytes, codes: list[str]) -> dict[str, dict]:
-    """The rates asked for, by code. A record that is not a USD rate, or a code missing from the
-    answer, makes the answer odd."""
+def parse_answer(body: bytes, codes: list[str], base: str = DEFAULT_BASE) -> dict[str, dict]:
+    """The rates asked for, by code. A record that is not a rate against `base`, or a code
+    missing from the answer, makes the answer odd."""
     try:
         records = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
@@ -87,8 +90,8 @@ def parse_answer(body: bytes, codes: list[str]) -> dict[str, dict]:
         if not isinstance(record, dict):
             raise OddAnswer(f"record {number} is not an object")
         quote, rate, day = record.get("quote"), record.get("rate"), record.get("date")
-        if record.get("base") != BASE:
-            raise OddAnswer(f"record {number}: its base is not {BASE}")
+        if record.get("base") != base:
+            raise OddAnswer(f"record {number}: its base is not {base}")
         if not isinstance(quote, str) or not CODE.match(quote):
             raise OddAnswer(f"record {number}: its quote is not a currency code")
         if isinstance(rate, bool) or not isinstance(rate, int | float):
@@ -101,16 +104,16 @@ def parse_answer(body: bytes, codes: list[str]) -> dict[str, dict]:
             raise OddAnswer(f"record {number} ({quote}): its date is not yyyy-mm-dd") from None
         if quote in rates:
             raise OddAnswer(f"record {number}: {quote} is in the answer twice")
-        if quote != BASE:  # the answer's own line for USD, at 1
+        if quote != base:  # the answer's own line for the base, at 1
             rates[quote] = {"rate": rate, "date": day}
     if missing := [code for code in codes if code not in rates]:
         raise OddAnswer(f"no rate for {', '.join(missing)}")
     return {code: rates[code] for code in sorted(codes)}
 
 
-def write(path: Path, rates: dict[str, dict]) -> None:
+def write(path: Path, base: str, rates: dict[str, dict]) -> None:
     """The rates file, put in place in one step: a reader sees the old file or the new one."""
-    text = json.dumps({"source": SOURCE, "base": BASE, "rates": rates}, indent=1) + "\n"
+    text = json.dumps({"source": SOURCE, "base": base, "rates": rates}, indent=1) + "\n"
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -124,12 +127,21 @@ def write(path: Path, rates: dict[str, dict]) -> None:
 def main(argv: list[str] | None = None, get: Callable[[str], bytes] = fetch) -> int:
     parser = argparse.ArgumentParser(description="Write a trip's exchange rates copy.")
     parser.add_argument("trip", type=Path, help="the trip file, trips/<yyyy-mm>-<destination>.md")
-    parser.add_argument("codes", nargs="+", help="currency codes, other than USD: EUR UYU")
+    parser.add_argument("codes", nargs="+", help="currency codes, other than the base: EUR UYU")
+    parser.add_argument(
+        "--base",
+        default=DEFAULT_BASE,
+        help="the trip's currency, its `Currency:` line (default USD)",
+    )
     parser.add_argument("--out", type=Path, help="write here instead of <trip>.rates.json")
     args = parser.parse_args(argv)
+    base = args.base.upper()
+    if not CODE.match(base):
+        print(f"fx-rates: the base is not a currency code: {args.base}", file=sys.stderr)
+        return 2
     codes = sorted({code.upper() for code in args.codes})
-    if bad := [code for code in codes if not CODE.match(code) or code == BASE]:
-        print(f"fx-rates: not a currency code other than USD: {', '.join(bad)}", file=sys.stderr)
+    if bad := [code for code in codes if not CODE.match(code) or code == base]:
+        print(f"fx-rates: not a currency code other than {base}: {', '.join(bad)}", file=sys.stderr)
         return 2
 
     stem = args.trip.with_suffix("")
@@ -138,7 +150,7 @@ def main(argv: list[str] | None = None, get: Callable[[str], bytes] = fetch) -> 
         print(f"fx-rates: refusing to write: {refusal}", file=sys.stderr)
         return 2
     try:
-        rates = parse_answer(get(url(codes)), codes)
+        rates = parse_answer(get(url(codes, base)), codes, base)
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         print(
             f"fx-rates: Frankfurter could not be read ({error}); {out} unchanged", file=sys.stderr
@@ -147,8 +159,8 @@ def main(argv: list[str] | None = None, get: Callable[[str], bytes] = fetch) -> 
     except OddAnswer as error:
         print(f"fx-rates: odd answer from Frankfurter: {error}; {out} unchanged", file=sys.stderr)
         return 1
-    write(out, rates)
-    print(f"fx-rates: wrote {len(rates)} rates against {BASE} to {out}")
+    write(out, base, rates)
+    print(f"fx-rates: wrote {len(rates)} rates against {base} to {out}")
     return 0
 
 
