@@ -16,7 +16,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Cheapest dates in a range | `skiplagged` `sk_flex_departure_calendar` | Then confirm the best dates on all three flight sources. |
 | Where can I fly from X on a budget | `skiplagged` `sk_destinations_anywhere` | |
 | Airport codes | `skiplagged` `sk_resolve_iata` | All three flight sources take IATA codes (LIS, MAD). |
-| Hotels for set dates | `skiplagged` `sk_hotels_search` (then `sk_hotel_details` for one hotel) **and** `bluepillow` `search_stays` (then `check_property_availability` for one) | Pass `sort` on purpose: `"price"` or `"ranking"` on Skiplagged, `price_asc` or `score_desc` on Blue Pillow. See "Blue Pillow" too. See "Lodging". |
+| Hotels for set dates | `skiplagged` `sk_hotels_search` (then `sk_hotel_details` for one hotel) **and** `bluepillow` `search_stays` (then `check_property_availability` for one) | Pass `sort` on purpose: `"price"` or `"ranking"` on Skiplagged, `price_asc` or `score_desc` on Blue Pillow. See "Lodging" and "Blue Pillow". |
 | Homes and apartments for set dates | `airbnb` `airbnb_search`, then `airbnb_listing_details` | Different inventory from hotels. See "Lodging". |
 | Where to stay, when the kind is open | All of the above | Compare them for the same dates and guests. |
 | Travel time between two places, by car, on foot or by bike | `osm` `route` (`route_matrix` for several pairs) | No live traffic and no public transport. See "Maps and ground transport". |
@@ -68,10 +68,9 @@ switched off. The owner's key is a demo key, which Google allows for evaluation 
 only, and Google's terms forbid storing what it answers, so `osm`, whose answers may be
 written into a trip file, stays the maps source. See "Google Maps".
 
-A sixth follows the criteria the owner set (2026-12-16) and is the owner's to reverse: hotels
-have a second source, `bluepillow`, which ranked third of four on lodging, level on lowest
-prices with `trivago` (switched off). It was enabled because it met the owner's three
-conditions: prices from the booking sites themselves (Booking.com, Agoda, Expedia, Trip.com),
+A sixth is the orchestrator's choice (2026-12-16), which the owner can reverse: hotels have a
+second source, `bluepillow`, which ranked third of four on lodging, level on lowest prices with
+`trivago` (switched off). It was enabled because it met three conditions: prices from the booking sites themselves (Booking.com, Agoda, Expedia, Trip.com),
 not Skiplagged's; links that opened the offer at the price returned; and totals with taxes. So
 lodging now has three enabled sources.
 
