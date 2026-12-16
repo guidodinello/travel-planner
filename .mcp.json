@@ -183,6 +183,21 @@
       },
       "timeout": 120000
     },
+    "italy-strikes": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "python",
+        "${CLAUDE_PROJECT_DIR:-.}/scripts/italy_strikes.py"
+      ],
+      "env": {
+        "FASTMCP_CHECK_FOR_UPDATES": "off",
+        "FASTMCP_ENV_FILE": "/dev/null"
+      }
+    },
     "italian-trains": {
       "command": "node",
       "args": [

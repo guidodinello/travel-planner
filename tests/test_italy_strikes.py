@@ -1,0 +1,291 @@
+"""What the strike calendar reader returns. Every file is stubbed: no test reaches a network.
+
+The rows are invented: companies, unions and dates do not come from the calendars.
+"""
+
+import csv
+import io
+import json
+from datetime import UTC, datetime
+
+import pytest
+from italy_places import places
+from italy_strikes import (
+    ATTRIBUTION,
+    CACHE_S,
+    RAW,
+    RUNS,
+    Reader,
+    SourceError,
+    ask_of,
+    find_strikes,
+)
+
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+MIT_COLUMNS = [
+    "stato", "inizio", "fine", "sindacati", "settore", "categoria", "modalita", "rilevanza",
+    "note", "data_proclamazione", "regione", "provincia", "data_ricezione", "inizio_iso",
+    "fine_iso",
+]  # fmt: skip
+CGSSE_COLUMNS = [
+    "data", "settore", "azienda", "sindacato", "ambito_geografico", "modalita", "dettagli_link",
+    "revocato", "data_iso", "data_sort", "data_al_iso", "data_dal_iso",
+]  # fmt: skip
+
+
+def mit(**changes: str) -> dict[str, str]:
+    row = dict.fromkeys(MIT_COLUMNS, "")
+    row |= {
+        "stato": "In Programma",
+        "settore": "Ferroviario",
+        "categoria": "PERSONALE SOC. FERROVIE INVENTATE",
+        "modalita": "8 ORE: DALLE 9.00 ALLE 17.00",
+        "rilevanza": "Regionale",
+        "note": "null",
+        "regione": "Toscana",
+        "provincia": "Tutte",
+        "inizio_iso": "2027-03-10",
+        "fine_iso": "2027-03-10",
+    }
+    return row | changes
+
+
+def cgsse(**changes: str) -> dict[str, str]:
+    row = dict.fromkeys(CGSSE_COLUMNS, "")
+    row |= {
+        "settore": "Trasporto pubblico locale",
+        "azienda": "AUTOBUS INVENTATI",
+        "ambito_geografico": "FIRENZE",
+        "modalita": "intera giornata",
+        "dettagli_link": "https://www.cgsse.it/calendario-scioperi/dettaglio-sciopero/1",
+        "revocato": "false",
+        "data_iso": "2027-03-11",
+        "data_dal_iso": "2027-03-11",
+        "data_al_iso": "2027-03-11",
+    }
+    return row | changes
+
+
+def csv_body(columns: list[str], rows: list[dict[str, str]]) -> bytes:
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=columns)
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue().encode()
+
+
+def runs(*conclusions: str, updated: str = "2026-12-16T04:00:00Z") -> bytes:
+    return json.dumps(
+        {
+            "workflow_runs": [
+                {"status": "completed", "conclusion": c, "updated_at": updated} for c in conclusions
+            ]
+        }
+    ).encode()
+
+
+class Files:
+    """The network: each URL answers from a dict, and every URL asked is kept."""
+
+    def __init__(self, answers: dict[str, bytes | Exception]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+        self.now = 0.0
+
+    def get(self, url: str, timeout: float) -> bytes:
+        self.asked.append(url)
+        answer = self.answers[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def reader(self) -> Reader:
+        return Reader(get=self.get, clock=lambda: self.now)
+
+
+def files(
+    mit_rows: list[dict[str, str]],
+    cgsse_rows: list[dict[str, str]],
+    mit_runs: bytes | None = None,
+    cgsse_runs: bytes | None = None,
+) -> Files:
+    return Files(
+        {
+            f"{RAW}/mit/mit_data.csv": csv_body(MIT_COLUMNS, mit_rows),
+            f"{RAW}/cgsse/cgsse_data.csv": csv_body(CGSSE_COLUMNS, cgsse_rows),
+            f"{RUNS}/mit_scioperi.yml/runs?per_page=20": mit_runs or runs("success"),
+            f"{RUNS}/cgsse.yml/runs?per_page=20": cgsse_runs or runs("success"),
+        }
+    )
+
+
+def ask(region: str | None = None, sectors: list[str] | None = None) -> dict:
+    return {"start": "2027-03-01", "end": "2027-03-31", "region": region, "sectors": sectors}
+
+
+def found(source: Files, **asked: object) -> dict:
+    return find_strikes(source.reader(), ask_of(**(ask() | asked)), NOW)
+
+
+def test_reads_only_the_two_files_and_the_two_run_lists() -> None:
+    source = files([mit()], [cgsse()])
+    found(source)
+    assert sorted(source.asked) == sorted(source.answers)
+
+
+def test_lists_strikes_of_both_calendars_in_date_order_with_attribution() -> None:
+    answer = found(files([mit()], [cgsse()]))
+    assert [(s["calendar"], s["start"]) for s in answer["strikes"]] == [
+        ("MIT", "2027-03-10"),
+        ("CGSSE", "2027-03-11"),
+    ]
+    assert answer["attribution"] == ATTRIBUTION
+    assert "CC-BY-4.0" in ATTRIBUTION
+
+
+def test_keeps_strikes_that_overlap_the_range_and_drops_the_rest() -> None:
+    rows = [
+        mit(inizio_iso="2027-02-25", fine_iso="2027-03-02", categoria="ACROSS START"),
+        mit(inizio_iso="2027-02-01", fine_iso="2027-02-02", categoria="BEFORE"),
+        mit(inizio_iso="2027-04-01", fine_iso="2027-04-01", categoria="AFTER"),
+    ]
+    answer = found(files(rows, []))
+    assert [s["who"] for s in answer["strikes"]] == ["ACROSS START"]
+
+
+def test_region_keeps_its_own_and_national_strikes() -> None:
+    rows = [
+        mit(regione="Toscana", categoria="TUSCAN"),
+        mit(regione="Lazio", categoria="ROMAN"),
+        mit(regione="Italia", categoria="NATIONAL"),
+    ]
+    answer = found(files(rows, []), region="Toscana")
+    assert sorted(s["who"] for s in answer["strikes"]) == ["NATIONAL", "TUSCAN"]
+    assert answer["region"] == "Toscana"
+
+
+def test_region_matches_cgsse_places_given_as_city_province_region_or_nation() -> None:
+    rows = [
+        cgsse(ambito_geografico="FIRENZE", azienda="CITY"),
+        cgsse(ambito_geografico="MILANO, PISA", azienda="ONE OF TWO"),
+        cgsse(ambito_geografico="TOSCANA", azienda="REGION"),
+        cgsse(ambito_geografico="NAZIONALE", azienda="NATION"),
+        cgsse(ambito_geografico="ROMA", azienda="ELSEWHERE"),
+    ]
+    answer = found(files([], rows), region="toscana")
+    assert sorted(s["who"] for s in answer["strikes"]) == ["CITY", "NATION", "ONE OF TWO", "REGION"]
+    assert all(s["place_matched"] for s in answer["strikes"])
+
+
+def test_an_unknown_place_is_kept_and_flagged_not_dropped() -> None:
+    answer = found(files([], [cgsse(ambito_geografico="LUOGO INVENTATO")]), region="Toscana")
+    [strike] = answer["strikes"]
+    assert strike["place_matched"] is False
+
+
+def test_sectors_filter_and_general_strikes_always_pass() -> None:
+    rows = [
+        cgsse(settore="Trasporto aereo", azienda="AIR"),
+        cgsse(settore="Trasporto ferroviario", azienda="RAIL"),
+        cgsse(settore="Scuola", azienda="SCHOOL"),
+        cgsse(settore="Generale nazionale", azienda="GENERAL"),
+        cgsse(settore="Trasporto merci su rotaia, Trasporto ferroviario", azienda="MIXED"),
+    ]
+    answer = found(files([], rows), sectors=["rail"])
+    by_who = {s["who"]: s["sectors"] for s in answer["strikes"]}
+    assert by_who == {"RAIL": ["rail"], "GENERAL": ["general strike"], "MIXED": ["rail"]}
+
+
+def test_revoked_strikes_are_listed_and_marked() -> None:
+    rows = [mit(stato="Revocato (include le azioni di revoca, sospensione e differimento)")]
+    answer = found(files(rows, [cgsse(revocato="true")]))
+    assert [s["revoked"] for s in answer["strikes"]] == [True, True]
+    assert answer["revoked"] == 2
+
+
+def test_unreadable_rows_are_counted_not_hidden() -> None:
+    answer = found(files([mit(inizio_iso="", fine_iso="")], [cgsse(revocato="maybe")]))
+    assert answer["calendars"]["MIT"]["rows_unreadable"] == 1
+    assert answer["calendars"]["CGSSE"]["rows_unreadable"] == 1
+
+
+def test_a_failed_download_is_an_error_never_an_empty_list() -> None:
+    source = files([mit()], [cgsse()])
+    source.answers[f"{RAW}/cgsse/cgsse_data.csv"] = SourceError("HTTP 503")
+    with pytest.raises(SourceError, match="503"):
+        found(source)
+
+
+def test_a_changed_file_format_is_an_error() -> None:
+    source = files([mit()], [cgsse()])
+    source.answers[f"{RAW}/mit/mit_data.csv"] = b"other,columns\n1,2\n"
+    with pytest.raises(SourceError, match="format may have changed"):
+        found(source)
+
+
+def test_says_how_far_each_copy_reaches_and_that_far_dates_are_not_covered() -> None:
+    answer = found(files([], []))
+    assert answer["count"] == 0
+    assert answer["calendars"]["MIT"]["covers_until"] == "2026-12-31"
+    assert answer["calendars"]["CGSSE"]["covers_until"] == "2027-01-15"
+    coverage = " ".join(answer["coverage"])
+    assert "MIT: onData's copy reaches 2026-12-31 only" in coverage
+    assert "CGSSE: onData's copy reaches 2027-01-15 only" in coverage
+    assert "none announced yet" in coverage
+
+
+def test_a_failed_latest_copy_falls_back_to_the_last_success_and_says_so() -> None:
+    source = files([], [], mit_runs=runs("failure", "success"))
+    answer = found(source)
+    assert answer["calendars"]["MIT"]["latest_copy_failed"] is True
+    assert any("MIT: onData's latest copy failed" in note for note in answer["coverage"])
+
+
+def test_an_old_copy_is_flagged_as_possibly_stale() -> None:
+    source = files([], [], cgsse_runs=runs("success", updated="2026-12-01T04:00:00Z"))
+    assert found(source)["calendars"]["CGSSE"]["possibly_stale"] is True
+
+
+def test_files_are_read_once_an_hour() -> None:
+    source = files([mit()], [cgsse()])
+    reader = source.reader()
+    find_strikes(reader, ask_of(**ask()), NOW)
+    find_strikes(reader, ask_of(**ask()), NOW)
+    assert len(source.asked) == 4
+    source.now += CACHE_S + 1
+    find_strikes(reader, ask_of(**ask()), NOW)
+    assert len(source.asked) == 8
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"start": "10/03/2027"}, "YYYY-MM-DD"),
+        ({"end": "2027-02-01"}, "before start"),
+        ({"region": "Tuscany"}, "unknown region"),
+        ({"sectors": ["taxi"]}, "sectors are among"),
+    ],
+)
+def test_bad_questions_are_refused(changes: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        ask_of(**(ask() | changes))
+
+
+@pytest.mark.parametrize(
+    ("place", "regions"),
+    [
+        ("Emilia-Romagna", ["EMILIA ROMAGNA"]),
+        ("EMILIA ROMAGNA", ["EMILIA ROMAGNA"]),
+        ("Trentino-Alto Adige", ["TRENTINO ALTO ADIGE"]),
+        ("BOLZANO", ["TRENTINO ALTO ADIGE"]),
+        ("Forlì-Cesena", ["EMILIA ROMAGNA"]),
+        ("COLLEGNO", ["PIEMONTE"]),
+        ("Nowhere At All", []),
+    ],
+)
+def test_place_table_finds_the_region(place: str, regions: list[str]) -> None:
+    assert places().regions_of(place) == regions
+
+
+def test_place_table_has_every_region() -> None:
+    assert len(places().regions) == 20
