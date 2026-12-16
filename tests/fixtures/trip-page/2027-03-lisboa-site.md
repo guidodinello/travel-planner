@@ -138,7 +138,7 @@ https://wanderlog.com/view/inventado/lisboa
 ## Page
 
 Total: 3600 USD en total, DNI 30123 456
-Private words: Benfica, Tiburón
+Private words: Benfica, Tiburón, Marta, Julián, Emilia
 
 ### Stops
 
