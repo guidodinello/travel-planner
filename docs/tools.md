@@ -484,6 +484,15 @@ Notes from the last check:
   correctly but had no guides. Every stop in the route outlines was confirmed by a `tavily`
   URL, a Cape Town guide or an earlier `osm` route; none came from memory alone.
 
+## Data packages
+
+Data files, not servers: no tool calls, no network, so the security gate does not apply
+(orchestrator's decision, 2026-12-15).
+
+| Package | Pin | Licence | Source | Used by |
+|---|---|---|---|---|
+| `world-atlas` | npm 2.0.2 in `package-lock.json`, no dependencies, no install script | Package ISC, © Michael Bostock; data Natural Earth 4.1.0, public domain ([terms](https://www.naturalearthdata.com/about/terms-of-use/), read 2026-12-15) | [repo](https://github.com/topojson/world-atlas) | `scripts/trip_site.py`: `countries-10m.json` for the regional map, `land-110m.json` for the globe. The JSON credits both. |
+
 ## Offer links
 
 Where each price source puts the link to an offer, and what the link opens. The rule for

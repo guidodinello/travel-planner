@@ -1,0 +1,1390 @@
+#!/usr/bin/env -S uv run --frozen python
+"""Trip site data: turn one trip file into the JSON document the trip site is drawn from.
+
+    scripts/trip_site.py trips/2027-03-lisboa.md            writes trips/2027-03-lisboa.json
+    scripts/trip_site.py <trip.md> --out /some/dir/x.json    writes there instead
+    scripts/trip_site.py <trip.md> --atlas <dir>             reads the map data from <dir>
+
+The site is published where anyone with the link can open it, so the JSON is public. It is
+made from the trip file and nothing else, the same bytes every time: no clock, no network.
+Standard library only.
+
+Steps:
+
+1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section and the
+           `Page` and `Page note` columns of "Flights", "Lodging" and each "Transport" leg.
+2. screen  every string with trip_page.py's privacy rules (`text_reason`, `link_reason`). A hit
+           is left out and listed in the run report: the control fails closed. Coordinates are
+           parsed strictly and rounded to 2 decimals; only projected positions are written.
+           Text holding a traveller's name or a private word is kept and flagged in the report.
+3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
+           data in the npm package world-atlas (countries-10m.json, land-110m.json).
+4. write   the JSON, only where git ignores it (trips/) or outside the repo.
+
+Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
+refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
+type, not where the text came from: `Safe` is made by `Screener`, or here from text that went
+through it (a slug of a screened name, a part of a screened price line) or from a constant.
+The tests re-check every string of the output against the rules.
+
+The JSON document (`version` 1). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+(map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
+absent are null.
+
+    {
+      "version": 1,
+      "attribution": str,               # the map data's credit, the same for every trip
+      "title": str,                     # the trip file's "# " heading, before the comma
+      "updated": date,                  # "Last updated:"
+      "dates": {"text": str, "start": date, "end": date},   # Basics "Dates"
+      "total": str,                     # Page "Total:", written by hand
+      "stops": [{
+        "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
+                        # (accents folded, lowercase, [a-z0-9-]), never the same twice. An id is
+                        # stable while its stop's name is unique: adding, dropping or reordering
+                        # other stops does not change it. A repeated name (or slug) gets -2, -3
+                        # by table order, so reordering the repeats swaps their ids.
+        "name": str, "arrive": date, "nights": int, "by": "flight|train|bus|car|ferry",
+        "x": float, "y": float,
+        "label": "right|left|top|bottom"   # the side of the pin the name goes on
+      }],
+      "days": [{
+        "number": int, "date": date, "label": str,   # label: the heading text if no date
+        "stop": str,                                  # a stop id, by date; null before the first
+        "items": [{
+          "start": "HH:MM", "end": "HH:MM",
+          "kind": "flight|lodging|car|train|bus|ferry|activity|other",
+          "title": str,
+          "price": {"amount": str, "source": str, "searched": date} | {"text": str},
+          "link": str, "link_label": str,   # link_label: the text of a markdown link
+          "notes": [str]
+        }]
+      }],
+      "decided": [str],                 # Page "### Decided" bullets
+      "questions": [str],               # unchecked "Open questions"
+      "options": [{                     # rows with a `Page` cell, in file order
+        "section": "flights|lodging|transport",
+        "group": str,                   # the row's ### heading (a Transport leg)
+        "title": str,                   # the `Page` cell
+        "note": str,                    # the `Page note` cell
+        "price": str, "source": str, "searched": date,   # all three, or none
+        "link": str, "link_label": str
+      }],
+      "map": {
+        "width": 1000, "height": float,
+        "land_stops": [path],           # countries holding a stop, fill-rule evenodd
+        "land_other": [path],           # all other land in view, fill-rule evenodd
+        "legs": [{"from": stop id, "to": stop id, "by": str, "path": path}],
+        "waypoints": [{"name": str, "kind": "airport|via", "x": float, "y": float}],
+        "label_metrics": {"char_width", "height", "pin_radius", "gap"}
+      },
+      "globe": null | {
+        "size": 600, "radius": 255,     # centre at (size/2, size/2)
+        "land": [path], "graticule": path,
+        "flights": [{"name": str, "path": path}],
+        "airports": [{"name": str, "x": float, "y": float, "visible": bool}]
+      }
+    }
+
+Land paths are clipped to the map's box, so their edges along the box are not coastline: fill
+them, do not stroke them. A label's box is estimated as len(name) x char_width by height, next
+to a pin of pin_radius plus gap: draw the label at that size for the sides to hold.
+"""
+
+import argparse
+import json
+import math
+import re
+import sys
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from datetime import date
+from enum import StrEnum
+from pathlib import Path
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
+
+from trip_page import (
+    COL_LINK,
+    COL_PAGE,
+    COL_PAGE_NOTE,
+    COL_PRICE,
+    COL_SEARCHED,
+    COL_SOURCE,
+    ISO_DATE,
+    LINK_PARAMETER_WORDS,
+    MD_LINK,
+    PRICE_LINE,
+    URL,
+    Kind,
+    Line,
+    Option,
+    Report,
+    clean,
+    link_label,
+    output_refusal,
+    parse,
+    parse_subsections,
+    parse_table,
+    screen,
+    screen_link,
+    screen_text,
+    sections,
+)
+
+REPO = Path(__file__).resolve().parent.parent
+ATLAS = REPO / "node_modules" / "world-atlas"
+COUNTRIES_FILE = "countries-10m.json"
+LAND_FILE = "land-110m.json"
+INSTALL = "npm ci --ignore-scripts"
+# Natural Earth is in the public domain and asks for no credit; world-atlas (ISC) asks for its
+# copyright notice in copies. A fixed text, written here, so it holds nothing from a trip file.
+ATTRIBUTION = (
+    "Mapas hechos con Natural Earth (naturalearthdata.com), "
+    "vía world-atlas, © Michael Bostock, licencia ISC."
+)
+
+SECTION_PAGE = "Page"
+SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED = "Stops", "Waypoints", "Decided"
+
+TOTAL = re.compile(r"^Total:\s*(.*)$")
+PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
+BULLET = re.compile(r"^- (.*)$")
+COORDINATES = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
+BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
+FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+NIGHTS = re.compile(r"^\d{1,3}$")
+COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
+
+TRANSPORT = (Kind.FLIGHT, Kind.TRAIN, Kind.BUS, Kind.CAR, Kind.FERRY)
+
+
+class Side(StrEnum):
+    RIGHT = "right"
+    LEFT = "left"
+    TOP = "top"
+    BOTTOM = "bottom"
+
+
+class Section(StrEnum):
+    FLIGHTS = "flights"
+    LODGING = "lodging"
+    TRANSPORT = "transport"
+
+
+OPTION_SECTIONS = {
+    "Flights": Section.FLIGHTS,
+    "Lodging": Section.LODGING,
+    "Transport": Section.TRANSPORT,
+}
+
+
+class WaypointKind(StrEnum):
+    AIRPORT = "airport"
+    VIA = "via"
+
+
+class PageMissing(Exception):
+    """The trip file has no `## Page` section, or no stop in it."""
+
+
+class AtlasMissing(Exception):
+    """The map data is not installed."""
+
+
+# --------------------------------------------------------------------------------------
+# What may be written
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Safe:
+    """Text that passed the privacy rules.
+
+    Made by `Screener`, or in this module from text that went through it, or from a constant.
+    Nothing enforces that: build one from anything else and `encode` writes it all the same.
+    """
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Geo:
+    """SVG path data computed from the map data and the rounded coordinates."""
+
+    path: str
+
+
+def encode(value: object) -> object:
+    """The value as JSON data. A plain string is refused: it did not go through the screen."""
+    if value is None or isinstance(value, bool | int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("a number in the trip site is not finite")
+        return round(value, 1)
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, Safe):
+        return value.text
+    if isinstance(value, Geo):
+        return value.path
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: encode(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [encode(item) for item in value]
+    raise TypeError(f"trip_site: {type(value).__name__} cannot be written; screen it first")
+
+
+def without_addresses(text: str) -> str:
+    """Free text without web addresses: a markdown link keeps its text, a bare one goes."""
+    text = MD_LINK.sub(lambda match: match.group(1), text)
+    return re.sub(r"\s{2,}", " ", URL.sub("", text)).strip()
+
+
+def public_link_reason(url: str) -> str | None:
+    """Why a link that the offline page keeps must not go to the public site, or None.
+
+    Long ids in the path stay: an offer link needs them.
+    """
+    try:
+        parts = urlsplit(url)
+        has_userinfo = parts.username is not None or parts.password is not None
+    except ValueError:
+        return "the link could not be read"
+    if has_userinfo:
+        return "the link carries a user name or password"
+    names = [name.lower() for name, _ in parse_qsl(parts.fragment, keep_blank_values=True)]
+    if any(word in name for name in names for word in LINK_PARAMETER_WORDS):
+        return "the link's fragment carries a booking or personal parameter"
+    return None
+
+
+def fold(text: str) -> str:
+    """Lowercase without accents, for matching names and making ids."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+@dataclass(slots=True)
+class Screener:
+    """The privacy rules for the site: trip_page's screen, plus the names to flag."""
+
+    report: Report
+    flagged: tuple[str, ...] = ()
+    _patterns: list[tuple[str, re.Pattern[str]]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        for word in self.flagged:
+            key = fold(word.strip())
+            if key:
+                self._patterns.append((word.strip(), re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")))
+
+    def _check_names(self, text: str, line: int, what: str) -> None:
+        folded = fold(text)
+        for word, pattern in self._patterns:
+            if pattern.search(folded):
+                self.report.warn(
+                    line, f"{what} holds '{word}' (a traveller's name or private word)"
+                )
+
+    def text(self, value: Line, what: str, dropped: str) -> Safe | None:
+        """The text if it passes; `dropped` says in the report what was left out if not."""
+        if not value.text.strip():
+            return None
+        kept = screen_text(value, dropped, self.report)
+        if kept is None:
+            return None
+        text = without_addresses(kept.text)
+        if text != kept.text:
+            self.report.omit(
+                kept.number,
+                f"address removed from {what}, the rest stays",
+                "links belong in a link field (Link column or link: sub-line)",
+            )
+        if not text:
+            return None
+        self._check_names(text, kept.number, what)
+        return Safe(text)
+
+    def link(self, value: Line, dropped: str) -> tuple[Safe | None, Safe | None]:
+        """The address and the markdown label of a link field, each screened."""
+        if not value.text.strip():
+            return None, None
+        url = screen_link(value, dropped, self.report)
+        if url is None:
+            return None, None
+        reason = public_link_reason(url.text)
+        if reason:
+            self.report.omit(value.number, dropped, reason)
+            return None, None
+        self._check_names(unquote_plus(url.text), value.number, "a link's address")
+        label = link_label(value.text)
+        safe_label = None
+        if label:
+            safe_label = self.text(
+                Line(label, value.number), "a link's label", "link label dropped, the link stays"
+            )
+        return Safe(url.text), safe_label
+
+
+# --------------------------------------------------------------------------------------
+# The Page section
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Stop:
+    id: str  # a slug of the screened name, so it holds nothing the name does not
+    name: Safe
+    folded: str
+    arrive: date
+    nights: int | None
+    by: Kind | None
+    lat: float
+    lon: float
+    label: Side | None
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class Waypoint:
+    name: Safe
+    kind: WaypointKind
+    lat: float
+    lon: float
+    flight: Safe | None  # an airport: the flight it belongs to
+    leg: tuple[str, str] | None  # a via: the ids of the stops it lies between
+
+
+def parse_coordinates(text: str) -> tuple[float, float] | None:
+    match = COORDINATES.match(text)
+    if not match:
+        return None
+    lat, lon = float(match.group(1)), float(match.group(2))
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return round(lat, COORDINATE_DECIMALS), round(lon, COORDINATE_DECIMALS)
+
+
+def parse_iso(text: str) -> date | None:
+    if not FULL_DATE.match(text.strip()):
+        return None
+    try:
+        return date.fromisoformat(text.strip())
+    except ValueError:
+        return None
+
+
+def slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", fold(name)).strip("-") or "stop"
+
+
+def stop_ids(names: list[str]) -> list[str]:
+    """One id per name, never the same twice: its slug, or for a slug already taken the slug
+    with the lowest free suffix from -2 up, in table order."""
+    taken: set[str] = set()
+    ids = []
+    for name in names:
+        base = candidate = slug(name)
+        suffix = 1
+        while candidate in taken:
+            suffix += 1
+            candidate = f"{base}-{suffix}"
+        taken.add(candidate)
+        ids.append(candidate)
+    return ids
+
+
+def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
+    report = screener.report
+    kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
+    names = [
+        screener.text(
+            Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
+        )
+        for row in rows
+    ]
+    # Every row takes its id before any is dropped, so a dropped row moves no other id. A
+    # dropped name's id is never written; a kept one is a slug of the screened name.
+    ids = stop_ids(
+        [
+            name.text if name else row.cells.get("Stop", "")
+            for name, row in zip(names, rows, strict=True)
+        ]
+    )
+    for stop_id, row, name in zip(ids, rows, names, strict=True):
+        cells = row.cells
+        if name is None:
+            if not cells.get("Stop", "").strip():
+                report.note(row.line, "stop dropped: it has no name")
+            continue
+        arrive = parse_iso(cells.get("Arrive", ""))
+        if arrive is None:
+            report.note(row.line, "stop dropped: Arrive is not a yyyy-mm-dd date")
+            continue
+        point = parse_coordinates(cells.get("Coordinates", ""))
+        if point is None:
+            report.note(row.line, "stop dropped: Coordinates is not 'lat, lon' in degrees")
+            continue
+        by_text = cells.get("By", "").strip().lower()
+        by = None
+        if by_text:
+            if by_text not in {kind.value for kind in TRANSPORT}:
+                report.note(row.line, f"stop dropped: unknown By '{by_text}'")
+                continue
+            by = Kind(by_text)
+        nights_text = cells.get("Nights", "").strip()
+        nights = int(nights_text) if NIGHTS.match(nights_text) else None
+        if nights_text and nights is None:
+            report.note(row.line, "Nights is not a whole number, left out")
+        kept.append((stop_id, row, name, arrive, nights, by, point))
+
+    stops = []
+    for stop_id, row, name, arrive, nights, by, (lat, lon) in kept:
+        label_text = row.cells.get("Label", "").strip().lower()
+        label = None
+        if label_text:
+            if label_text in {side.value for side in Side}:
+                label = Side(label_text)
+            else:
+                report.note(row.line, f"unknown Label '{label_text}', the side is chosen for it")
+        stops.append(
+            Stop(stop_id, name, fold(name.text), arrive, nights, by, lat, lon, label, row.line)
+        )
+    return stops
+
+
+def find_leg(stops: list[Stop], first: str, second: str) -> tuple[str, str] | None:
+    """The ids of two consecutive stops with these names."""
+    for before, after in zip(stops, stops[1:], strict=False):
+        if before.folded == fold(first.strip()) and after.folded == fold(second.strip()):
+            return before.id, after.id
+    return None
+
+
+def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -> list[Waypoint]:
+    report = screener.report
+    waypoints = []
+    for row in rows:
+        cells = row.cells
+        name = screener.text(
+            Line(cells.get("Place", ""), row.line), "a waypoint", "waypoint dropped (its place)"
+        )
+        if name is None:
+            continue
+        point = parse_coordinates(cells.get("Coordinates", ""))
+        if point is None:
+            report.note(row.line, "waypoint dropped: Coordinates is not 'lat, lon' in degrees")
+            continue
+        kind_text = cells.get("Kind", "").strip().lower()
+        if kind_text not in {kind.value for kind in WaypointKind}:
+            report.note(row.line, f"waypoint dropped: unknown Kind '{kind_text}'")
+            continue
+        kind = WaypointKind(kind_text)
+        between = cells.get("Between", "")
+        flight = leg = None
+        if kind is WaypointKind.AIRPORT:
+            flight = screener.text(
+                Line(between, row.line), "a flight's name", "waypoint dropped (its flight name)"
+            )
+            if flight is None:
+                report.note(row.line, "waypoint dropped: an airport needs a flight name")
+                continue
+        else:
+            match = BETWEEN.match(between)
+            leg = find_leg(stops, *match.groups()) if match else None
+            if leg is None:
+                report.note(
+                    row.line, "waypoint dropped: Between does not name two consecutive stops"
+                )
+                continue
+        waypoints.append(Waypoint(name, kind, point[0], point[1], flight, leg))
+    return waypoints
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    total: Line
+    private_words: tuple[str, ...]
+    stops: list[Option]
+    waypoints: list[Option]
+    decided: list[Line]
+
+
+def read_page(parts: dict[str, list[Line]]) -> Page:
+    body = parts.get(SECTION_PAGE)
+    if body is None:
+        raise PageMissing(
+            "the trip file has no '## Page' section. Add one, with a '### Stops' table "
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), as trips/_template.md shows"
+        )
+    total = Line("", 0)
+    private: tuple[str, ...] = ()
+    for line in body:
+        if line.text.startswith("###"):
+            break
+        if match := TOTAL.match(line.text):
+            total = Line(clean(match.group(1)), line.number)
+        elif match := PRIVATE_WORDS.match(line.text):
+            private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
+    subs = {heading.text: lines for heading, lines in parse_subsections(body)}
+    stops = parse_table(subs.get(SUB_STOPS, []))
+    if not stops:
+        raise PageMissing(
+            "the '## Page' section has no stop. Fill its '### Stops' table "
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop"
+        )
+    decided = []
+    for line in subs.get(SUB_DECIDED, []):
+        if (match := BULLET.match(line.text)) and clean(match.group(1)):
+            decided.append(Line(match.group(1).strip(), line.number))
+    return Page(total, private, stops, parse_table(subs.get(SUB_WAYPOINTS, [])), decided)
+
+
+# Words in Travellers that are not names: counts, and the particles of a full name.
+NOT_NAMES = frozenset(
+    {
+        "adulto", "adultos", "adulta", "adultas", "nino", "ninos", "nina", "ninas", "bebe",
+        "bebes", "persona", "personas", "adult", "adults", "child", "children", "kid", "kids",
+        "baby", "babies", "and", "del", "las", "los", "das", "dos", "van", "von", "der",
+    }
+)  # fmt: skip
+WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+
+
+def traveller_names(travellers: str) -> tuple[str, ...]:
+    """Every word of the names in Basics' Travellers (after the ';' if there is one), so a
+    first name alone is matched too. Ages, counts and short particles are not names."""
+    names = travellers.split(";", 1)[1] if ";" in travellers else travellers
+    words = (word for word in WORD.findall(names) if len(word) > 2)
+    return tuple(dict.fromkeys(w for w in words if fold(w) not in NOT_NAMES))
+
+
+# --------------------------------------------------------------------------------------
+# Options, days and the rest of the text
+# --------------------------------------------------------------------------------------
+
+
+def option_json(
+    row: Option, section: Section, group: Safe | None, screener: Screener
+) -> dict | None:
+    cells = row.cells
+    if not cells.get(COL_PAGE, "").strip():
+        return None
+    title = screener.text(
+        Line(cells[COL_PAGE], row.line), "an option's title", "option dropped (its 'Page' cell)"
+    )
+    if title is None:
+        return None
+    note = screener.text(
+        Line(cells.get(COL_PAGE_NOTE, ""), row.line),
+        "an option's note",
+        "'Page note' dropped, the option stays",
+    )
+    price = source = searched = None
+    if cells.get(COL_PRICE, "").strip():
+        searched = parse_iso(cells.get(COL_SEARCHED, ""))
+        if not cells.get(COL_SOURCE, "").strip() or searched is None:
+            screener.report.note(
+                row.line, "price left out: it needs a Source and a yyyy-mm-dd Searched date"
+            )
+            searched = None
+        else:
+            price = screener.text(
+                Line(cells[COL_PRICE], row.line), "a price", "option dropped (its price)"
+            )
+            source = screener.text(
+                Line(cells[COL_SOURCE], row.line), "a source", "option dropped (its source)"
+            )
+            if price is None or source is None:
+                return None
+    link, label = screener.link(
+        Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
+    )
+    return {
+        "section": section,
+        "group": group,
+        "title": title,
+        "note": note,
+        "price": price,
+        "source": source,
+        "searched": searched,
+        "link": link,
+        "link_label": label,
+    }
+
+
+def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]:
+    found = []
+    for name, section in OPTION_SECTIONS.items():
+        body = parts.get(name, [])
+        first_heading = next(
+            (i for i, line in enumerate(body) if line.text.startswith("###")), None
+        )
+        groups: list[tuple[Safe | None, list[Line]]] = [(None, body[:first_heading])]
+        for heading, lines in parse_subsections(body):
+            group = screener.text(
+                Line(clean(heading.text), heading.number),
+                "a heading",
+                "heading dropped, its rows stay",
+            )
+            groups.append((group, lines))
+        for group, lines in groups:
+            for row in parse_table(lines):
+                option = option_json(row, section, group, screener)
+                if option:
+                    found.append(option)
+    return found
+
+
+def price_json(value: Line, screener: Screener) -> dict | None:
+    safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
+    if safe is None:
+        return None
+    match = PRICE_LINE.match(safe.text)
+    searched = parse_iso(match.group("date")) if match else None
+    if match and searched is None:
+        screener.report.note(value.number, "the price line's date does not exist, shown as written")
+    if not match or searched is None:
+        return {"text": safe}
+    return {
+        "amount": Safe(match.group("amount").strip()),
+        "source": Safe(match.group("source").strip()),
+        "searched": searched,
+    }
+
+
+def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
+    """The stop a day belongs to: the last one that arrived on or before it (of two arriving
+    the same day, the later in the table)."""
+    if day is None:
+        return None
+    arrived = [
+        (stop.arrive, index, stop.id) for index, stop in enumerate(stops) if stop.arrive <= day
+    ]
+    return Safe(max(arrived)[2]) if arrived else None
+
+
+def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[dict], dict]:
+    """The screened days, and the trip's screened header fields."""
+    report = screener.report
+    parsed = parse(text, report)
+    # The comparisons are the offline page's; the site reads its options with `options_json`.
+    trip = screen(replace(parsed, comparisons=()), report).trip
+    raw_links = {item.line: item.link for day in parsed.days for item in day.items}
+
+    def again(value: Line, what: str) -> Safe | None:
+        return screener.text(value, what, f"{what} dropped")
+
+    days = []
+    for day in trip.days:
+        items = []
+        for item in day.items:
+            title = again(Line(item.title, item.line), "a day item")
+            if title is None:
+                continue
+            link = label = None
+            raw = raw_links.get(item.line)
+            if item.link and raw:
+                link, label = screener.link(raw, "'link' sub-line dropped, its item stays")
+            items.append(
+                {
+                    "start": again(Line(item.start, item.line), "a time"),
+                    "end": again(Line(item.end, item.line), "a time"),
+                    "kind": item.kind,
+                    "title": title,
+                    "price": price_json(item.price, screener) if item.price else None,
+                    "link": link,
+                    "link_label": label,
+                    "notes": [n for n in (again(note, "a note") for note in item.notes) if n],
+                }
+            )
+        if items:
+            days.append(
+                {
+                    "number": int(day.number),
+                    "date": day.when,
+                    "label": again(Line(day.label, day.line), "a day heading"),
+                    "stop": stop_for(day.when, stops),
+                    "items": items,
+                }
+            )
+    found = [parse_iso(d) for d in ISO_DATE.findall(trip.dates.text)]
+    if None in found:
+        report.note(
+            trip.dates.number, "Dates holds a date that does not exist, start and end left out"
+        )
+        found = []
+    header = {
+        "title": again(trip.title, "the title"),
+        "updated": parse_iso(trip.updated.text),
+        "dates": {
+            "text": again(trip.dates, "the dates"),
+            "start": found[0] if found else None,
+            "end": found[-1] if len(found) > 1 else None,
+        },
+        "questions": [q for q in (again(q, "an open question") for q in trip.questions) if q],
+    }
+    return days, header
+
+
+# --------------------------------------------------------------------------------------
+# Map data
+# --------------------------------------------------------------------------------------
+
+Point = tuple[float, float]  # (lon, lat)
+Ring = list[Point]
+
+
+@dataclass(frozen=True, slots=True)
+class Shape:
+    """One polygon of the map data: its outer ring first, then its holes."""
+
+    key: str
+    rings: tuple[Ring, ...]
+    box: tuple[float, float, float, float]  # lon min, lat min, lon max, lat max
+
+
+def continuous(ring: Ring) -> Ring:
+    """The ring without jumps across the 180 degree meridian.
+
+    A ring that crosses it in the data steps from +180 to -180 between two points; each such
+    step is undone by moving the rest of the ring a whole turn, so the ring stays in one piece.
+    A ring that goes round a pole (Antarctica) then ends a turn away from where it started: it
+    is closed along that pole.
+    """
+    if not ring:
+        return ring
+    out: Ring = [ring[0]]
+    shift = 0.0
+    for (lon0, _), (lon1, lat1) in zip(ring, ring[1:], strict=False):
+        step = lon1 - lon0
+        if step > 180:
+            shift -= 360.0
+        elif step < -180:
+            shift += 360.0
+        out.append((lon1 + shift, lat1))
+    turned = out[-1][0] - out[0][0]
+    if abs(turned) > 180:
+        pole = math.copysign(90.0, sum(lat for _, lat in out))
+        out += [(out[-1][0], pole), (out[0][0], pole)]
+    return out
+
+
+def load_shapes(path: Path, collection: str) -> list[Shape]:
+    """The polygons of one TopoJSON geometry collection, with their holes."""
+    topology = json.loads(path.read_text(encoding="utf-8"))
+    (sx, sy), (tx, ty) = topology["transform"]["scale"], topology["transform"]["translate"]
+    arcs = []
+    for arc in topology["arcs"]:
+        x = y = 0
+        points = []
+        for dx, dy in arc:
+            x += dx
+            y += dy
+            points.append((x * sx + tx, y * sy + ty))
+        arcs.append(points)
+
+    def ring(indexes: list[int]) -> Ring:
+        out: Ring = []
+        for index in indexes:
+            arc = arcs[index] if index >= 0 else arcs[~index][::-1]
+            out += arc if not out else arc[1:]
+        return continuous(out)
+
+    shapes = []
+    for number, geometry in enumerate(topology["objects"][collection]["geometries"]):
+        key = str(geometry.get("id") or geometry.get("properties", {}).get("name") or number)
+        if geometry["type"] == "Polygon":
+            polygons = [geometry["arcs"]]
+        elif geometry["type"] == "MultiPolygon":
+            polygons = geometry["arcs"]
+        else:
+            continue
+        for polygon in polygons:
+            rings = tuple(ring(r) for r in polygon)
+            xs = [p[0] for r in rings for p in r]
+            ys = [p[1] for r in rings for p in r]
+            shapes.append(Shape(key, rings, (min(xs), min(ys), max(xs), max(ys))))
+    return shapes
+
+
+def atlas_files(atlas: Path) -> tuple[Path, Path]:
+    countries, land = atlas / COUNTRIES_FILE, atlas / LAND_FILE
+    if not countries.is_file() or not land.is_file():
+        raise AtlasMissing(
+            f"the map data is not installed ({countries} or {land} is missing). Run: {INSTALL}"
+        )
+    return countries, land
+
+
+# --------------------------------------------------------------------------------------
+# Geometry
+# --------------------------------------------------------------------------------------
+
+W = 1000.0
+PAD = 0.15
+MIN_SPAN = 1.0  # degrees: one stop, or stops very close together, still get an area
+MIN_K = 0.2
+ASPECT = (0.5, 1.6)  # height / width
+NEARBY_COUNTRY = 0.5  # degrees: a stop at sea takes the nearest country this close
+LABEL_CHAR_W, LABEL_H, PIN_R, LABEL_GAP = 9.0, 18.0, 7.0, 4.0
+SIDES = (Side.RIGHT, Side.LEFT, Side.TOP, Side.BOTTOM)
+GLOBE, GLOBE_R = 600.0, 255.0
+
+
+def wrap(lon: float, centre: float) -> float:
+    """The longitude moved by whole turns to within 180 degrees of `centre`."""
+    return centre + ((lon - centre + 180.0) % 360.0 - 180.0)
+
+
+def central_longitude(lons: list[float]) -> float:
+    """The middle of the arc the points cover: opposite the largest gap between them."""
+    ordered = sorted(lon % 360.0 for lon in lons)
+    gaps = [
+        ((ordered[(i + 1) % len(ordered)] - ordered[i]) % 360.0 or 360.0, i)
+        for i in range(len(ordered))
+    ]
+    _, widest = max(gaps, key=lambda gap: (gap[0], -gap[1]))
+    start = ordered[(widest + 1) % len(ordered)]
+    extent = (ordered[widest] - start) % 360.0
+    return ((start + extent / 2 + 180.0) % 360.0) - 180.0
+
+
+def in_ring(point: Point, ring: Ring) -> bool:
+    x, y = point
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1], strict=True):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def in_shape(point: Point, shape: Shape) -> bool:
+    """Even-odd over every ring, so a point in a hole is outside."""
+    x0, y0, x1, y1 = shape.box
+    for offset in (-360.0, 0.0, 360.0):
+        moved = (point[0] + offset, point[1])
+        in_box = x0 <= moved[0] <= x1 and y0 <= moved[1] <= y1
+        if in_box and sum(in_ring(moved, ring) for ring in shape.rings) % 2 == 1:
+            return True
+    return False
+
+
+def country_of(point: Point, shapes: list[Shape]) -> tuple[str | None, bool]:
+    """The key of the country holding the point, and whether it was found by distance."""
+    for shape in sorted(shapes, key=lambda s: s.key):
+        if in_shape(point, shape):
+            return shape.key, False
+    best: tuple[float, str] | None = None
+    for shape in shapes:
+        _, y0, _, y1 = shape.box
+        if point[1] < y0 - NEARBY_COUNTRY or point[1] > y1 + NEARBY_COUNTRY:
+            continue
+        for ring in shape.rings:
+            for lon, lat in ring:
+                distance = math.hypot(wrap(lon, point[0]) - point[0], lat - point[1])
+                if distance <= NEARBY_COUNTRY and (best is None or (distance, shape.key) < best):
+                    best = (distance, shape.key)
+    return (best[1], True) if best else (None, False)
+
+
+def clip(ring: Ring, box: tuple[float, float, float, float]) -> Ring:
+    """Sutherland-Hodgman: the ring cut to the box."""
+    points = ring
+    for axis, value, sign in ((0, box[0], 1), (0, box[2], -1), (1, box[1], 1), (1, box[3], -1)):
+        out: Ring = []
+        for i in range(len(points)):
+            a, c = points[i - 1], points[i]
+            a_in, c_in = (a[axis] - value) * sign >= 0, (c[axis] - value) * sign >= 0
+            if a_in != c_in:
+                t = (value - a[axis]) / (c[axis] - a[axis])
+                out.append((a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])))
+            if c_in:
+                out.append(c)
+        points = out
+        if not points:
+            break
+    return points
+
+
+def thin(points: list[Point], distance: float) -> list[Point]:
+    out = [points[0]]
+    for point in points[1:]:
+        if math.dist(point, out[-1]) >= distance:
+            out.append(point)
+    return out
+
+
+def path(rings: Iterable[list[Point]], decimals: int = 1, close: bool = True) -> str:
+    parts = []
+    for ring in rings:
+        body = "L".join(f"{x:.{decimals}f} {y:.{decimals}f}" for x, y in ring)
+        parts.append(f"M{body}{'Z' if close else ''}")
+    return "".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """The regional map: an equirectangular projection scaled by the middle latitude."""
+
+    centre: float
+    box: tuple[float, float, float, float]  # unwrapped lon min, lat min, lon max, lat max
+    k: float
+    scale: float
+    height: float
+
+    def project(self, lon: float, lat: float) -> Point:
+        x = (wrap(lon, self.centre) - self.box[0]) * self.k * self.scale
+        return (x, (self.box[3] - lat) * self.scale)
+
+
+def fit(stops: list[Point], extra: list[Point]) -> View:
+    """The view that holds the stops and `extra`, padded, with a sane shape."""
+    centre = central_longitude([p[0] for p in stops + extra])
+    points = [(wrap(lon, centre), lat) for lon, lat in stops + extra]
+    lon0, lon1 = min(p[0] for p in points), max(p[0] for p in points)
+    lat0, lat1 = min(p[1] for p in points), max(p[1] for p in points)
+
+    def widen(low: float, high: float, span: float) -> tuple[float, float]:
+        middle, half = (low + high) / 2, max(high - low, span) / 2
+        return middle - half, middle + half
+
+    lon0, lon1 = widen(lon0, lon1, MIN_SPAN)
+    lat0, lat1 = widen(lat0, lat1, MIN_SPAN)
+    lon0, lon1 = widen(lon0, lon1, (lon1 - lon0) * (1 + 2 * PAD))
+    lat0, lat1 = widen(lat0, lat1, (lat1 - lat0) * (1 + 2 * PAD))
+    k = max(math.cos(math.radians((lat0 + lat1) / 2)), MIN_K)
+    ratio = (lat1 - lat0) / ((lon1 - lon0) * k)
+    if ratio > ASPECT[1]:
+        lon0, lon1 = widen(lon0, lon1, (lat1 - lat0) / (ASPECT[1] * k))
+    elif ratio < ASPECT[0]:
+        lat0, lat1 = widen(lat0, lat1, ASPECT[0] * (lon1 - lon0) * k)
+    lat0, lat1 = max(lat0, -89.0), min(lat1, 89.0)
+    scale = W / ((lon1 - lon0) * k)
+    return View(centre, (lon0, lat0, lon1, lat1), k, scale, (lat1 - lat0) * scale)
+
+
+def nearby(point: Point, stops: list[Point], centre: float) -> bool:
+    """Whether a waypoint lies within one span of the stops' box (at least 1 degree)."""
+    lons = [wrap(p[0], centre) for p in stops]
+    lats = [p[1] for p in stops]
+    span = max(max(lons) - min(lons), max(lats) - min(lats), MIN_SPAN)
+    lon = wrap(point[0], centre)
+    return (
+        min(lons) - span <= lon <= max(lons) + span
+        and min(lats) - span <= point[1] <= max(lats) + span
+    )
+
+
+def land_paths(view: View, shapes: list[Shape], keep: set[str]) -> tuple[list[Geo], list[Geo]]:
+    """The land in view as paths: the countries in `keep`, and the rest."""
+    lon0, lat0, lon1, lat1 = view.box
+    margin = 0.02 * max(lon1 - lon0, lat1 - lat0)
+    box = (lon0 - margin, lat0 - margin, lon1 + margin, lat1 + margin)
+    held: list[tuple[str, int, str]] = []
+    other: list[tuple[str, int, str]] = []
+    for number, shape in enumerate(shapes):
+        is_kept = shape.key in keep
+        rings = []
+        for offset in (-360.0, 0.0, 360.0):
+            sx0, sy0, sx1, sy1 = shape.box
+            if sx1 + offset < box[0] or sx0 + offset > box[2] or sy1 < box[1] or sy0 > box[3]:
+                continue
+            for ring in shape.rings:
+                cut = clip([(x + offset, y) for x, y in ring], box)
+                if len(cut) < 3:
+                    continue
+                projected = [
+                    ((x - lon0) * view.k * view.scale, (lat1 - y) * view.scale) for x, y in cut
+                ]
+                thinned = thin(projected, 1.6)
+                if len(thinned) > 5:
+                    rings.append(thinned)
+                elif is_kept:  # a small island holding a stop is never dropped
+                    rings.append(projected)
+        if rings:
+            (held if is_kept else other).append((shape.key, number, path(rings)))
+    return (
+        [Geo(p) for _, _, p in sorted(held)],
+        [Geo(p) for _, _, p in sorted(other)],
+    )
+
+
+def leg_path(points: list[Point], by: Kind | None) -> str:
+    if by is Kind.FLIGHT and len(points) == 2:
+        (x0, y0), (x1, y1) = points
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        cx, cy = mx - (y1 - y0) * 0.15, my + (x1 - x0) * 0.15
+        return f"M{x0:.1f} {y0:.1f}Q{cx:.1f} {cy:.1f} {x1:.1f} {y1:.1f}"
+    return path([points], close=False)
+
+
+Box = tuple[float, float, float, float]
+
+
+def label_box(x: float, y: float, name: str, side: Side) -> Box:
+    width, reach = len(name) * LABEL_CHAR_W, PIN_R + LABEL_GAP
+    if side is Side.RIGHT:
+        return (x + reach, y - LABEL_H / 2, x + reach + width, y + LABEL_H / 2)
+    if side is Side.LEFT:
+        return (x - reach - width, y - LABEL_H / 2, x - reach, y + LABEL_H / 2)
+    if side is Side.TOP:
+        return (x - width / 2, y - reach - LABEL_H, x + width / 2, y - reach)
+    return (x - width / 2, y + reach, x + width / 2, y + reach + LABEL_H)
+
+
+def overlap(a: Box, b: Box) -> float:
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    return width * height if width > 0 and height > 0 else 0.0
+
+
+def label_sides(
+    pins: list[tuple[float, float, str, Side | None]],
+    obstacles: list[Point],
+    size: tuple[float, float],
+) -> list[Side]:
+    """A side for each pin's name, avoiding the other pins, the placed names and the edge."""
+    frame = (0.0, 0.0, size[0], size[1])
+    dots = [(x - PIN_R, y - PIN_R, x + PIN_R, y + PIN_R) for x, y, *_ in pins] + [
+        (x - PIN_R, y - PIN_R, x + PIN_R, y + PIN_R) for x, y in obstacles
+    ]
+    placed: dict[int, Box] = {}
+    chosen: dict[int, Side] = {}
+    for index, (x, y, name, fixed) in enumerate(pins):
+        if fixed:
+            chosen[index] = fixed
+            placed[index] = label_box(x, y, name, fixed)
+
+    def crowding(index: int) -> float:
+        x, y = pins[index][:2]
+        return sum(1 / (1 + math.hypot(x - ox, y - oy)) for ox, oy, *_ in pins)
+
+    for index in sorted(
+        (i for i in range(len(pins)) if i not in chosen), key=lambda i: (-crowding(i), i)
+    ):
+        x, y, name, _ = pins[index]
+
+        def cost(side: Side, x: float = x, y: float = y, name: str = name) -> float:
+            box = label_box(x, y, name, side)
+            area = (box[2] - box[0]) * (box[3] - box[1])
+            outside = area - overlap(box, frame)
+            return (
+                sum(overlap(box, dot) for dot in dots)
+                + 2 * sum(overlap(box, other) for other in placed.values())
+                + 3 * outside
+            )
+
+        side = min(SIDES, key=lambda s: (cost(s), SIDES.index(s)))
+        chosen[index] = side
+        placed[index] = label_box(x, y, name, side)
+    return [chosen[i] for i in range(len(pins))]
+
+
+# ----- the globe ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Globe:
+    lat0: float
+    lon0: float
+
+    def project(self, lon: float, lat: float, lift: float = 1.0) -> tuple[float, float, float]:
+        """x, y and the cosine of the angle from the centre; behind (<= 0) is put on the rim."""
+        lo, la = math.radians(lon), math.radians(lat)
+        c = math.sin(self.lat0) * math.sin(la) + math.cos(self.lat0) * math.cos(la) * math.cos(
+            lo - self.lon0
+        )
+        x = math.cos(la) * math.sin(lo - self.lon0)
+        y = math.cos(self.lat0) * math.sin(la) - math.sin(self.lat0) * math.cos(la) * math.cos(
+            lo - self.lon0
+        )
+        if c < 0:
+            norm = math.hypot(x, y) or 1.0
+            x, y = x / norm, y / norm
+        half = GLOBE / 2
+        return (half + GLOBE_R * lift * x, half - GLOBE_R * lift * y, c)
+
+
+def unit(lon: float, lat: float) -> tuple[float, float, float]:
+    lo, la = math.radians(lon), math.radians(lat)
+    return (math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la))
+
+
+def globe_centre(points: list[Point]) -> Globe:
+    vectors = [unit(*p) for p in points]
+    x, y, z = (sum(v[i] for v in vectors) for i in range(3))
+    norm = math.sqrt(x * x + y * y + z * z)
+    if norm < 1e-9:
+        x, y, z = vectors[0]
+        norm = 1.0
+    return Globe(math.asin(z / norm), math.atan2(y, x))
+
+
+def globe_land(globe: Globe, shapes: list[Shape]) -> list[Geo]:
+    found = []
+    for shape in shapes:
+        rings = []
+        for ring in shape.rings:
+            dense: list[Point] = []
+            for a, b in zip(ring, ring[1:], strict=False):
+                steps = 1 if abs(a[0] - b[0]) > 180 else max(1, int(math.dist(a, b) / 4))
+                dense += [
+                    (a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps)
+                    for t in range(steps)
+                ]
+            if not dense:
+                continue
+            projected = [globe.project(*p) for p in dense]
+            if max(p[2] for p in projected) <= 0:
+                continue
+            thinned = thin([p[:2] for p in projected], 1.2)
+            if len(thinned) > 3:
+                rings.append(thinned)
+        if rings:
+            found.append(Geo(path(rings)))
+    return found
+
+
+def graticule(globe: Globe) -> Geo:
+    lines = [[(lon, lat) for lon in range(-180, 181, 4)] for lat in range(-60, 61, 30)]
+    lines += [[(lon, lat) for lat in range(-88, 89, 4)] for lon in range(-180, 180, 30)]
+    out = []
+    for line in lines:
+        drawing = False
+        for lon, lat in line:
+            x, y, c = globe.project(lon, lat)
+            if c <= 0:
+                drawing = False
+                continue
+            out.append(f"{'L' if drawing else 'M'}{x:.0f} {y:.0f}")
+            drawing = True
+    return Geo("".join(out))
+
+
+def great_circle(globe: Globe, a: Point, b: Point) -> list[Point] | None:
+    """The arc from a to b, lifted off the globe in the middle. None for one point or antipodes."""
+    p, q = unit(*a), unit(*b)
+    w = math.acos(max(-1.0, min(1.0, sum(i * j for i, j in zip(p, q, strict=True)))))
+    if w < 1e-6 or math.pi - w < 1e-6:
+        return None
+    out = []
+    for i in range(41):
+        t = i / 40
+        f, g = math.sin((1 - t) * w) / math.sin(w), math.sin(t * w) / math.sin(w)
+        x, y, z = (f * m + g * n for m, n in zip(p, q, strict=True))
+        lon, lat = math.degrees(math.atan2(y, x)), math.degrees(math.asin(max(-1, min(1, z))))
+        out.append(globe.project(lon, lat, 1 + 0.16 * math.sin(math.pi * t) * min(1, w))[:2])
+    return out
+
+
+def globe_json(airports: list[Waypoint], land: list[Shape], report: Report) -> dict | None:
+    flights: dict[str, list[Waypoint]] = {}
+    for airport in airports:
+        if airport.flight is not None:
+            flights.setdefault(airport.flight.text, []).append(airport)
+    flights = {name: stops for name, stops in flights.items() if len(stops) >= 2}
+    if not flights:
+        return None
+    used = [a for stops in flights.values() for a in stops]
+    globe = globe_centre([(a.lon, a.lat) for a in used])
+    arcs = []
+    for stops in flights.values():
+        pieces = []
+        for a, b in zip(stops, stops[1:], strict=False):
+            arc = great_circle(globe, (a.lon, a.lat), (b.lon, b.lat))
+            if arc is None:
+                report.note(
+                    0, f"no arc from {a.name.text} to {b.name.text}: same or opposite point"
+                )
+                continue
+            pieces.append(arc)
+        if pieces:
+            arcs.append({"name": stops[0].flight, "path": Geo(path(pieces, close=False))})
+    seen: dict[str, dict] = {}
+    for airport in used:
+        x, y, c = globe.project(airport.lon, airport.lat)
+        seen.setdefault(
+            airport.name.text,
+            {"name": airport.name, "x": x, "y": y, "visible": c > 0},
+        )
+    return {
+        "size": GLOBE,
+        "radius": GLOBE_R,
+        "land": globe_land(globe, land),
+        "graticule": graticule(globe),
+        "flights": arcs,
+        "airports": list(seen.values()),
+    }
+
+
+def map_json(
+    stops: list[Stop], waypoints: list[Waypoint], countries: list[Shape], report: Report
+) -> tuple[dict, list[Side], dict[str, Point]]:
+    """The regional map, the label side of each stop and each stop's position."""
+    points = [(s.lon, s.lat) for s in stops]
+    centre = central_longitude([p[0] for p in points])
+    shown = [
+        w for w in waypoints if w.kind is WaypointKind.VIA or nearby((w.lon, w.lat), points, centre)
+    ]
+    view = fit(points, [(w.lon, w.lat) for w in shown])
+
+    keep = set()
+    for stop in stops:
+        key, by_distance = country_of((stop.lon, stop.lat), countries)
+        if key is None:
+            report.note(stop.line, "no country found for this stop: check its coordinates")
+        else:
+            keep.add(key)
+            if by_distance:
+                report.note(stop.line, "the stop is not inside any country: the nearest is used")
+    land_stops, land_other = land_paths(view, countries, keep)
+
+    positions = {stop.id: view.project(stop.lon, stop.lat) for stop in stops}
+    legs = []
+    for before, after in zip(stops, stops[1:], strict=False):
+        via = [view.project(w.lon, w.lat) for w in waypoints if w.leg == (before.id, after.id)]
+        line = [positions[before.id], *via, positions[after.id]]
+        legs.append(
+            {
+                "from": Safe(before.id),
+                "to": Safe(after.id),
+                "by": after.by,
+                "path": Geo(leg_path(line, after.by)),
+            }
+        )
+    dots = [view.project(w.lon, w.lat) for w in shown]
+    sides = label_sides(
+        [(*positions[s.id], s.name.text, s.label) for s in stops], dots, (W, view.height)
+    )
+    return (
+        {
+            "width": W,
+            "height": view.height,
+            "land_stops": land_stops,
+            "land_other": land_other,
+            "legs": legs,
+            "waypoints": [
+                {"name": w.name, "kind": w.kind, "x": x, "y": y}
+                for w, (x, y) in zip(shown, dots, strict=True)
+            ],
+            "label_metrics": {
+                "char_width": LABEL_CHAR_W,
+                "height": LABEL_H,
+                "pin_radius": PIN_R,
+                "gap": LABEL_GAP,
+            },
+        },
+        sides,
+        positions,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# The document
+# --------------------------------------------------------------------------------------
+
+
+def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
+    """The JSON for a trip file's text, and the run report."""
+    countries_file, land_file = atlas_files(atlas)
+    report = Report()
+    lines = text.splitlines()
+    parts = sections(lines)
+    page = read_page(parts)
+    travellers = next(
+        (line for line in parts.get("Basics", []) if line.text.startswith("- **Travellers:**")),
+        None,
+    )
+    travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
+    names = traveller_names(travellers_text)
+    if travellers and travellers_text and not names:
+        report.warn(
+            travellers.number,
+            "no traveller's name found in Travellers, so no text is checked for one",
+        )
+    screener = Screener(report, names + page.private_words)
+
+    stops = parse_stops(page.stops, screener)
+    if not stops:
+        raise PageMissing("no stop in '### Stops' passed the checks: see the report")
+    waypoints = parse_waypoints(page.waypoints, stops, screener)
+    days, header = days_json(text, stops, screener)
+    decided = [
+        d
+        for d in (screener.text(line, "a decision", "decision dropped") for line in page.decided)
+        if d
+    ]
+    total = screener.text(page.total, "the total", "'Total' dropped")
+    options = options_json(parts, screener)
+
+    countries = load_shapes(countries_file, "countries")
+    regional, sides, positions = map_json(stops, waypoints, countries, report)
+    airports = [w for w in waypoints if w.kind is WaypointKind.AIRPORT]
+    globe = globe_json(airports, load_shapes(land_file, "land"), report) if airports else None
+    stop_json = []
+    for stop, side in zip(stops, sides, strict=True):
+        x, y = positions[stop.id]
+        stop_json.append(
+            {
+                "id": Safe(stop.id),
+                "name": stop.name,
+                "arrive": stop.arrive,
+                "nights": stop.nights,
+                "by": stop.by,
+                "x": x,
+                "y": y,
+                "label": side,
+            }
+        )
+    document = {
+        "version": 1,
+        "attribution": Safe(ATTRIBUTION),
+        "title": header["title"],
+        "updated": header["updated"],
+        "dates": header["dates"],
+        "total": total,
+        "stops": stop_json,
+        "days": days,
+        "decided": decided,
+        "questions": header["questions"],
+        "options": options,
+        "map": regional,
+        "globe": globe,
+    }
+    data = encode(document)
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n", report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Write a trip file's trip site data as JSON.")
+    parser.add_argument("trip", type=Path, help="the trip file, trips/<yyyy-mm>-<destination>.md")
+    parser.add_argument("--out", type=Path, help="write here instead of next to the trip file")
+    parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
+    args = parser.parse_args(argv)
+
+    if not args.trip.is_file():
+        print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
+        return 2
+    out = args.out or args.trip.with_suffix(".json")
+    refusal = output_refusal(out)
+    if refusal:
+        print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
+        return 2
+    try:
+        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas)
+    except (PageMissing, AtlasMissing) as error:
+        print(f"trip-site: {error}", file=sys.stderr)
+        return 2
+    out.write_text(document, encoding="utf-8")
+    print(f"trip-site: wrote {out}")
+    print(report.text())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
