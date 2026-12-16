@@ -56,6 +56,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
 | `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
 | `reddit-archive` | What travellers say on Reddit, read from an archive, not live Reddit | This repo's `scripts/reddit_archive.py` (FastMCP, already in `uv.lock`), in front of the Arctic Shift API at `https://arctic-shift.photon-reddit.com/api`, its only host | [Arctic Shift API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md) ("No uptime or performance guarantees"), [its `_meta` fields](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). | 2026-12-16 | `get_thread` verified; `search_threads` failing, see the notes | third-party hosted (Arctic Shift, a volunteer archive); the wrapper is this repo's code | no | on | not measured |
+| `transitous` | Public transport journeys on a date: lines, stops, changes, local times; no prices | This repo's `scripts/transitous.py` (FastMCP, already in `uv.lock`), in front of the Transitous MOTIS 2 API at `https://api.transitous.org/api` (server `v2.11.4`, read from `/api/v1/map/initial`), its only host | [usage policy](https://transitous.org/api/), [MOTIS 2.11.4 OpenAPI](https://raw.githubusercontent.com/motis-project/motis/refs/tags/v2.11.4/openapi.yaml), [sources and licences](https://transitous.org/sources/), [Italian feeds](https://github.com/public-transport/transitous/blob/main/feeds/it.json) | 2026-12-16 | verified | pass (this repo's code, run in the sandbox); third-party hosted (Transitous, a volunteer service) | no | on | not measured |
 | `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
 | `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
@@ -247,6 +248,49 @@ Notes from the last check:
     keyword search answered that way on every try that day, also from a probe outside the
     server; whether it ever answers is not yet shown. A thread URL the owner pastes, read with
     `get_thread`, is the working path until it does.
+- **`transitous`:** added 2026-12-16 to answer public transport with lines, stops, changes
+  and times that may be written into a trip file; until then only `google-maps` answered it,
+  switched off and not storable.
+  - Own server, not one of the three existing ones (`udondan/transitous`, Rust;
+    `esikora/motis-mcp`, JavaScript; `Movm/transitous-mcp`, TypeScript): on 2026-12-16 none
+    was published to npm, PyPI or another registry this repo pins through, all were days old
+    with no users, so none could be pinned through a lockfile.
+  - Two tools. `find_place` is one `/api/v1/geocode` request: up to 10 matches with kind,
+    country, areas (region, province, town), time zone and the `place` value to pass on.
+    `plan_journey` is one `/api/v6/plan` request with `detailedLegs=false`: the local time is
+    sent with the place's own offset (so the summer time change on 2027-03-28 is handled), and
+    every time comes back converted from UTC to the place's local time. An answer whose place
+    is in another time zone than the one given is an error. No retry, no paging.
+  - Usage policy, read 2026-12-16: open-source licence (this repo is MIT since this change),
+    not commercial, light on resources (more than 720 `/plan` requests a day needs agreeing
+    with them), a User-Agent with app, version and contact, and a visible link to
+    https://transitous.org/sources/ plus OpenStreetMap's attribution. The User-Agent is
+    `travel-planner-transit/0.1.0 (+https://github.com/guidodinello/travel-planner)`, the
+    contact set in `.mcp.json` (`TRANSITOUS_CONTACT`, the owner's approval of 2026-12-16); with
+    no contact the server sends nothing. Every answer carries both attributions and "no
+    prices". The staging API and the internal hosts the policy names are never used. The
+    policy also asks callers to consider its donation page; that is the owner's call.
+  - **Coverage depends on each operator's published dates.** The API reports only the window
+    of everything loaded (on 2026-12-16 a date in June 2028 answered 400, "outside of loaded
+    timetable window [2026-11-15 00:00, 2027-12-16 00:00["), not each operator's. Napoli
+    Centrale to the archaeological museum returned ANM metro line 1 and bus C56 on
+    2026-12-21, and on 2027-03-10 only Trenitalia's line 2 (MET). ANM's processed feed covers
+    2026-12-07 to 2026-12-31 only, and Bari's AMTAB the same, to 2026-12-31 (both published
+    by BusOne). Rome Termini to the Colosseum: ATAC metro B and bus 75 on 2026-12-21, no
+    journey at all on 2027-03-10. EAV (Circumvesuviana) has dates to 2030-12-31 and answered
+    Napoli P. Garibaldi to Sorrento on 2027-03-10 (departures 09:33, 10:03, 10:33, 11:03, 72
+    minutes on the train). Bari to
+    Altamura on 2027-03-10 returned nothing: FAL, which runs it, is not among Transitous'
+    feeds. So an empty answer, or a missing operator, is said as "may not be in the data or
+    its timetable may not reach that date", never "no service".
+  - Wrong places seen in `find_place`, 2026-12-16: "Napoli Centrale" also matched a place in
+    Stockholm, "Colosseo" a stop in Rimini, "Altamura" a stop in Rome, "Sorrento" a town in
+    Louisiana. Each match carries its country and areas.
+  - Not compared with an operator's own timetable: on 2026-12-16 `www.eavsrl.it` did not
+    answer from this machine (connection timed out), AMTAB's timetable page on
+    `ro.autobus.it` answered 403, ATAC's sent automated readers to a bot challenge, which is
+    not passed, and `firefox` did not start (its process closed at once, twice). Open.
+  - robots.txt: `api.transitous.org` is an API the policy invites applications to use.
 - **`kombo` and Trenitalia, one observation, 2026-12-12:** Rome to Naples, one time window on
   one day: `kombo` returned 2 trains, both Italo, where `apify-trains` listed 94 for the
   whole day, most of them Trenitalia. So `kombo` can leave Trenitalia out on an Italian
@@ -365,9 +409,10 @@ Notes from the last check:
   Google's terms forbid storing what it answers, so nothing from it could go into a trip
   file, where `osm`'s travel times can. And on the five questions both can answer the
   measurement does not separate them: both were inside every range. What Google adds is
-  public transport, measured on one question. Routing in `CLAUDE.md` is therefore: public
+  public transport, measured on one question. Routing in `CLAUDE.md` was therefore: public
   transport inside a city goes to `google-maps` in a session that has it, everything else
-  stays on `osm`. To switch it on: a key from a billed project in `GOOGLE_MAPS_API_KEY`
+  stays on `osm`. Since 2026-12-16 `transitous` answers public transport too, with lines and
+  times that may be stored; it was not measured against `google-maps`. To switch it on: a key from a billed project in `GOOGLE_MAPS_API_KEY`
   (Google's page states a free monthly allowance), then delete its name from
   `disabledMcpjsonServers`.
 - **Google's terms on storing, read 2026-12-10.** Platform terms 3.2.3: "Customer will not
@@ -669,8 +714,8 @@ name, and no prices: [directory](https://www.mcpbundles.com/skills/london-airpor
 rides.rs (Novi Sad to Belgrade airport only, failing its directory health check:
 [Glama](https://glama.ai/mcp/connectors/rs.rides/airport-transfers));
 `open-transfer-times` (rates flight layovers, not the way into town:
-[repo](https://github.com/joelynli0110/open-transfer-times)). Transitous, already under
-"Failing or dropped", has airport timetable feeds such as Bologna airport's (`it_Emilia-Romagna-TPER-BLQ-Airport`) and Rome's
+[repo](https://github.com/joelynli0110/open-transfer-times)). Transitous, in use as
+`transitous` since 2026-12-16, has airport timetable feeds such as Bologna airport's (`it_Emilia-Romagna-TPER-BLQ-Airport`) and Rome's
 (`it_Lazio-Rome`, `it_Lazio-Cotral-Ferrovie`), with times and no prices, under a
 non-commercial policy ([sources](https://transitous.org/sources/), [API terms](https://transitous.org/api/)).
 GetTransfer's API page on Travelpayouts answered 403; Welcome Pickups and Suntransfers
@@ -714,6 +759,7 @@ what was judged is what runs.
 | `openstreetmap` (`openstreetmap-mcp` 0.3.0) | pass, with one setting | `nominatim.openstreetmap.org` | Run with `OSM_ENABLE_GEOCODING=true` and one place search: Nominatim only. Its login flow, which would open a local port and write a token file under `~/.config`, was read in the source and not run. |
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
 | `reddit-archive` (`scripts/reddit_archive.py`, this repo's code) | reviewed, not run in the sandbox | `arctic-shift.photon-reddit.com` (read in the code) | Built in this repo, so there is no package to review: the file is reviewed in its pull request, as the `add-tool` skill says for a source built in-house. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Every URL is built from one constant; the tests check the exact addresses asked. It reads no file and no environment variable, starts no program and writes nothing. `scripts/gate_run.py` was not run on 2026-12-16: the archive was answering "slow down", and a sandbox run would have spent requests on it. |
+| `transitous` (`scripts/transitous.py`, this repo's code, 2026-12-16) | pass | `api.transitous.org` | Built in this repo, so there is no package to review: the file is reviewed in its pull request. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Run in the sandbox with `scripts/gate_run.py --allow-host api.transitous.org` and one `find_place`: without network no host and no DNS lookup; with network one host, `api.transitous.org`, nothing started but its own Python, no file asked for outside the staged directory except the loader's and Python's own missing-file probes. It reads one environment variable, `TRANSITOUS_CONTACT`, and no file; it writes nothing. |
 | `italian-trains` (`italian-travel-search` 0.3.8) | pass, asked for Trenitalia only | `www.lefrecce.it` | Clean as shipped with one Trenitalia search: one host, nothing started, no file outside its directory. Its Italo path (`biglietti.italotreno.com`, `api-biglietti.italotreno.com`: an anonymous login, a booking created and deleted) and its bus tools (FlixBus, Itabus, MarinoBus and two regional operators) were read in the source, not run. |
 | `firefox` (`@mozilla/firefox-mcp` 0.11.1 and 0.11.2, 2026-12-14) | pass, with three settings and a local geckodriver | `example.com` (the page asked for); Firefox's own `firefox.settings.services.mozilla.com`, `firefox-settings-attachments.cdn.mozilla.net`, `content-signature-2.cdn.mozilla.net`, `archive.mozilla.org` | As shipped it failed. On Linux x64 it always lets Selenium Manager (a compiled helper in its dependency `selenium-webdriver` 4.36.0) find geckodriver, and that helper sent usage statistics to `plausible.io` and downloaded geckodriver from GitHub with no check. `SE_AVOID_STATS=true` stops the statistics and `SE_OFFLINE=true` the downloads; with them, and Mozilla's geckodriver 0.37.1 on `PATH` (checked against the release's sha256 digest), the server reached nothing outside the machine. The hosts left are Firefox's own, attributed in the trace to Firefox's resolver thread, not to the server. In the empty home directory it touched only its own output folders, the Selenium cache and the folders Firefox and its toolkit read (fonts, Mozilla settings, Downloads). The `.env` loading in its code does not run in this build (its bundled `require` throws and the error is swallowed); `NODE_ENV=production` keeps it off if a later build fixes that. 0.11.2, run the same way with the same settings, reached the same hosts. |
 
@@ -785,7 +831,7 @@ requests from this address were rate limited; `airbnb` passed, and one Lisbon se
 | Perceptlayer (Trainline data) | tool list only | [repo](https://github.com/pratik-dani/trainline-api) | 2026-12-10 | `https://api.perceptlayer.com/mcp` is a paid gateway to scraped data from hundreds of sites, with a key; Trainline protects its site with a bot challenge, which this project does not get around through someone else either. Not wired. |
 | `trvl-mcp` | 1.32.0, by reading | [npm](https://www.npmjs.com/package/trvl-mcp) | 2026-12-10 | Its car search needs a Skyscanner partner key; its README says it reads browser cookies and sends a daily telemetry ping. Not run. |
 | Trenitalia and Renfe servers installed from source | not wired | [api-mcp-trenitalia](https://github.com/jesuscurreripa/api-mcp-trenitalia), [renfe_mcp_server](https://github.com/belgrano9/renfe_mcp_server) | 2026-12-10 | Not published to npm or PyPI, so they cannot be pinned through a lockfile here. `italian-trains` reads the same Trenitalia service. |
-| Timetable-only rail servers | not wired | [Transitous](https://transitous.org), [rail-mcp](https://github.com/dalarso/rail-mcp) | 2026-12-10 | No prices for Italy or Spain. Transitous also limits its API to open-source, non-commercial projects. |
+| Timetable-only rail servers | not wired | [rail-mcp](https://github.com/dalarso/rail-mcp) | 2026-12-10 | No prices for Italy or Spain. Transitous, also listed here on 2026-12-10 for the same reason, is in use since 2026-12-16 as `transitous` for public transport times, not for train prices. |
 | Deutsche Bahn based servers | not wired | [european-trains-mcp](https://github.com/oliver-virt/european-trains-mcp) | 2026-12-10 | Prices on DB-operated services only; `bahn.de`'s web API answered 403 from this machine. |
 | OUIGO's own server | tool list only | `https://mcp.ouigo.com` | 2026-12-10 | France and Belgium only: no Spanish station in its list. |
 | Trainline, Omio, SNCF Connect, Rail Europe, Rome2Rio | none | | 2026-12-10 | Each has a ChatGPT app or a partner integration and publishes no MCP address; Rome2Rio's answered 403. |
