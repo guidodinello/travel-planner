@@ -215,3 +215,36 @@ Private words: Benfica, Tiburón, Marta, Julián, Emilia
 
 - Link: https://claude.ai/public/artifacts/inventado-lisboa
 - Id: 0000-inventado
+
+## Tips
+
+Invented: tips for the trip site's Tips tab. This paragraph is for the owner and is not read.
+
+### Sintra
+
+- **Sacar antes la entrada del palacio.** Se agota los fines de semana. (Oficial: [horarios](https://example.org/sintra/horarios), [reglas](https://example.org/sintra/reglas))
+- **El bus 434 va lleno al mediodía.** Conviene salir temprano, mirá el [mapa de paradas](https://example.org/sintra/paradas). (Viajeros, mayo de 2024: [foro](https://example.org/foro/434))
+- **Llevar calzado cómodo.** Hay muchas cuestas.
+- **Un consejo con enlace sin cifrar.** (Viajeros, sin fecha a la vista: [foro](http://example.org/foro/viejo))
+
+### Oporto
+
+- **Probar la francesinha.** (Viajeros, sin fecha a la vista: [foro](https://example.org/foro/oporto))
+
+### Lisboa
+
+- **El tranvía 28 cobra a bordo más caro.** La tarjeta recargable sale menos. (Oficial: [tarifas](https://example.org/lisboa/tarifas)) (Viajeros, marzo de 2025: [foro](https://example.org/foro/28))
+- **Dejar la seña de la reserva QWKRTP en el hotel.** (Oficial: [hotel](https://example.org/hotel))
+- Sin negrita al principio. (Oficial: [x](https://example.org/x))
+- **Pedir la mesa al lado de Marta.** (Viajeros, abril de 2025: [foro](https://example.org/foro/mesa))
+Una línea suelta que no es un consejo.
+
+### <Parada>
+
+- **<Consejo>** <texto> (Oficial: [<etiqueta>](<enlace>))
+
+### Tróia
+
+- **El ferry de la mañana se llena en verano.** (Guía, junio de 2025: [guía](https://example.org/guia/ferry))
+- **Llevar efectivo para el bar del barco.** (Guía: [blog](https://example.org/blog/bar))
+- **Una fuente que no se lee.** (Blog: [blog](https://example.org/blog/otro))

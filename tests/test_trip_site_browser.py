@@ -146,6 +146,13 @@ def server(tmp_path_factory):
             NOTES,
             VOTES_COPY,
         ),
+        # The widest header: seven tabs (tips and votes too) and the currency switch.
+        "lisboa-usd": (
+            (FIXTURES / "2027-03-lisboa-site.md").read_text(encoding="utf-8"),
+            NOTES,
+            VOTES_COPY,
+            RATES,
+        ),
         "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"),),
         "costa": (
             (FIXTURES / "2027-05-costa-site.md").read_text(encoding="utf-8"),
@@ -228,9 +235,13 @@ def go(
     url = f"{server}/{page}.html{query}#{hash_}"
     if getattr(b, "phone", False):
         b.open(f"{server}/phone.html?u={urllib.parse.quote(url, safe='')}")
+        # The frame starts on about:blank, whose readyState is already "complete": wait for
+        # the page itself, known by its query.
         b.until(
             lambda: b.js(
-                "return document.getElementById('f').contentDocument?.readyState==='complete'"
+                "const w=document.getElementById('f').contentWindow;"
+                "return w.location.search===arguments[0]&&w.document.readyState==='complete'",
+                query,
             )
         )
         b.enter_frame("#f")
@@ -245,9 +256,17 @@ def go(
 # ---------------------------------------------------------------------------------------
 
 
+def test_open_returns_only_once_the_new_page_is_there(browser, server):
+    # The same fragment on both addresses is where geckodriver's own wait gives up
+    # (tests/webdriver.py, `open`); every answer must come from the page just opened.
+    for load in range(8):
+        browser.open(f"{server}/dos.html?again={load}#mapa")
+        assert browser.js("return location.search") == f"?again={load}"
+
+
 def test_each_tab_shows_its_view_and_hides_the_others(browser, server):
     go(browser, server, "lisboa")
-    assert tabs(browser) == ["mapa", "dias", "precios", "pendientes", "votar", "notas"]
+    assert tabs(browser) == ["mapa", "dias", "precios", "pendientes", "votar", "tips", "notas"]
     for name in tabs(browser):
         browser.click(f'nav a[href="#{name}"]')
         browser.until(lambda name=name: visible(browser, f"#v-{name}"))
@@ -362,7 +381,7 @@ def test_a_map_of_two_stops_shows_both_names_on_a_phone(phone, server):
     assert phone.js(SHOWN_NAMES) == ["Pueblo A", "Pueblo B"]
 
 
-@pytest.mark.parametrize("page", ["lisboa", "pacifico", "doce", "costa"])
+@pytest.mark.parametrize("page", ["lisboa", "lisboa-usd", "pacifico", "doce", "costa"])
 def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, server, page):
     for name in (
         "mapa",
@@ -371,6 +390,7 @@ def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, serv
         "pendientes",
         "votar",
         "votar-alojamiento-lisboa",
+        "tips",
         "notas",
     ):
         go(phone, server, page, hash_=name)
@@ -387,7 +407,7 @@ def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, serv
             ".map(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth"
             "&&r.height>=44})"
         )
-        assert switch == ([True, True] if page == "costa" else []), name
+        assert switch == ([True, True] if page in ("costa", "lisboa-usd") else []), name
 
 
 def test_planted_markup_stays_text(browser, server):
@@ -913,3 +933,82 @@ def test_a_trip_with_no_rates_has_no_switch_and_shows_prices_as_written(browser,
     assert not visible(browser, "#money") and not visible(browser, "#fxsrc")
     assert browser.js("return document.documentElement.dataset.money") is None
     assert browser.js("return document.querySelectorAll('main :is(.fxu,.fxo)').length") == 0
+
+
+# ---------------------------------------------------------------------------------------
+# Tips
+# ---------------------------------------------------------------------------------------
+
+
+def test_tips_are_grouped_by_stop_in_the_routes_order_with_its_numbers(browser, server):
+    go(browser, server, "lisboa", hash_="tips")
+
+    groups = browser.js(
+        "return [...document.querySelectorAll('#tiplist>.stop>div:first-child')]"
+        ".map(d=>[d.querySelector('.num')?.textContent??null,d.querySelector('h3').textContent])"
+    )
+    # Lisboa is stops 1 and 3; the heading that names no stop comes last, with no number.
+    assert groups == [["1·3", "Lisboa"], ["2", "Sintra"], ["4", "Tróia"], [None, "Oporto"]]
+    assert browser.js("return scrollY") == 0
+
+
+def test_each_tip_says_in_words_whether_its_source_is_official_and_links_it(browser, server):
+    go(browser, server, "lisboa", hash_="tips")
+
+    sources = browser.js(
+        "return [...document.querySelectorAll('#tiplist .src')].map(p=>"
+        "[p.querySelector('span').textContent,[...p.querySelectorAll('a')].map(a=>a.textContent)])"
+    )
+    assert sources[:2] == [
+        ["Fuente oficial:", ["tarifas"]],
+        ["De viajeros, sin verificar (marzo de 2025):", ["foro"]],
+    ]
+    assert ["De viajeros, sin verificar (sin fecha a la vista):", ["foro"]] in sources
+    assert ["De una guía, sin verificar (junio de 2025):", ["guía"]] in sources
+    assert ["De una guía, sin verificar:", ["blog"]] in sources
+    links = browser.js(
+        "return [...document.querySelectorAll('#v-tips a[href^=http]')]"
+        ".map(a=>[a.protocol,a.rel,a.target,a.getBoundingClientRect().height])"
+    )
+    assert links and all(link[:3] == ["https:", "noopener", "_blank"] for link in links)
+    # A source link is a target a finger can hit; a link in the text stays in its sentence.
+    pills = browser.js(
+        "return [...document.querySelectorAll('#tiplist .src a')]"
+        ".map(a=>a.getBoundingClientRect().height)"
+    )
+    assert pills and min(pills) >= 44
+    inline = browser.js(
+        "return [...document.querySelectorAll('#tiplist .tip>p:first-child a')]"
+        ".map(a=>[a.textContent,a.href])"
+    )
+    assert inline == [["mapa de paradas", "https://example.org/sintra/paradas"]]
+
+
+def test_a_tip_with_no_https_source_or_a_held_back_line_is_not_on_the_page(browser, server):
+    go(browser, server, "lisboa", hash_="tips")
+
+    text = browser.js("return document.getElementById('v-tips').textContent")
+    for gone in (
+        "calzado cómodo",
+        "enlace sin cifrar",
+        "QWKRTP",
+        "Sin negrita",
+        "línea suelta",
+        "fuente que no se lee",
+    ):
+        assert gone not in text
+
+
+def test_the_tips_tab_links_to_notas(browser, server):
+    go(browser, server, "lisboa", hash_="tips")
+
+    browser.click('#v-tips a[href="#notas"]')
+    assert browser.until(lambda: visible(browser, "#v-notas"))
+
+
+def test_a_trip_with_no_tips_has_no_tips_tab(browser, server):
+    go(browser, server, "pacifico")
+
+    assert "tips" not in tabs(browser)
+    browser.open(f"{server}/pacifico.html#tips")
+    assert browser.until(lambda: visible(browser, "#v-mapa"))

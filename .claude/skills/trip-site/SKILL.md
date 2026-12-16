@@ -7,7 +7,7 @@ description: "Trigger: trip site, publish the trip, a link for the family, the p
 
 Turn a trip file into one page that anyone with the link can open on a phone: a map of the
 route, the flights on a globe, the day by day, the prices, what is decided and what is not,
-votes on what is still open, and notes the family leaves. `scripts/trip_site.py` writes `trips/<trip>.site.html` (and the JSON it
+votes on what is still open, tips for each stop, and notes the family leaves. `scripts/trip_site.py` writes `trips/<trip>.site.html` (and the JSON it
 is drawn from, `trips/<trip>.site.json`); this skill publishes that page as a claude.ai artifact.
 
 **The page is public.** Anyone with the link can read it. The page the script writes is
@@ -39,6 +39,7 @@ details, a booking reference or a street address is left out and reported.
 | Prices in USD | Each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
 | Falta decidir | `## Page` "Decided"; "To decide", or without it the unchecked "Open questions" |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
+| Tips | `## Tips`: one group per stop in the route's order, each tip with its sources (`Oficial`, `Viajeros` or `Guía`) as links; a tip with no such source with an https link is left out |
 | Notas | The live notes of signed-in readers, and the copy in `trips/<trip>.notes.json` |
 
 Never on the page: Travellers, Budget, "Booked by the owner", "Constraints", "Research notes",
@@ -68,6 +69,9 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      once the page is published. `Status: draft` keeps a vote off the page; `decided` with
      `Chosen:` closes it. If an option's price changed enough to matter after people voted,
      either give its row a new `Page id` (its votes start from zero) or tell the family.
+
+   - `## Tips`, when the plan-trip skill gathered them, in the format of `trips/_template.md`.
+     The tab shows only when a tip passes the checks.
 
    Show the owner the diff. Do not invent a coordinate, a price or a link.
 
@@ -199,6 +203,9 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      choice. The footer says the rate is Frankfurter's of the date shown: a reference rate, not
      what a bank or a card charges. A price the report lists as not converted shows as written
      in both.
+   - Tips: advice for each stop, each with the page it came from. The page says in words which
+     source is official and which is unverified: travellers' word, with the post's date, or a
+     guide's, with its date when it shows one. It says that the official link decides. A family member's own tip goes to Notas.
    - Say nothing that suggests a booking: the page shows search results, with their dates.
 
 ## Rules

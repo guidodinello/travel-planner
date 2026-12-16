@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Viaje</title>
 <!-- The artifact host's search description. The same for every trip: it names nothing of this one. -->
-<meta name="claude:search" content="Página interactiva de un viaje en familia. Tiene un mapa con las paradas numeradas y la ruta, el plan día por día, los precios encontrados con su fuente y su fecha, lo decidido y lo que falta decidir, votaciones para elegir entre opciones, y un lugar para dejar notas, en la página o por WhatsApp. Itinerario de viaje, mapa del viaje, travel itinerary, trip planner.">
+<meta name="claude:search" content="Página interactiva de un viaje en familia. Tiene un mapa con las paradas numeradas y la ruta, el plan día por día, los precios encontrados con su fuente y su fecha, lo decidido y lo que falta decidir, votaciones para elegir entre opciones, consejos para cada parada con su fuente, y un lugar para dejar notas, en la página o por WhatsApp. Itinerario de viaje, mapa del viaje, travel itinerary, trip planner.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The page template of scripts/trip_site.py. The script puts the trip's JSON into the data
 slot below and changes nothing else. Every value is drawn from that JSON with textContent or
@@ -96,17 +96,24 @@ label.ch{display:flex;gap:10px;align-items:center;font-weight:500;font-size:16px
 /* USD or the price as written: both are drawn once, and the switch only changes this attribute. */
 :root[data-money=orig] .fxu,:root:not([data-money=orig]) .fxo{display:none!important}
 .day small.fxu{font-weight:700;color:var(--ink)}
+.tip{padding:13px 0;border-bottom:1px solid var(--line)}.tip p{overflow-wrap:anywhere}.tip>p:first-child b{margin-right:6px}
+.src{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}.src span{font-size:14px;font-weight:700}
+.src .via{color:var(--soft)}.src .via::before{content:"⚠ ";color:var(--hotx)}.src .off::before{content:"✓ ";color:light-dark(#08667a,#8fe3ea)}
+.src a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:22px;border:2px solid var(--line);font-weight:700;text-decoration:none}.src a::after{content:" ↗"/"";white-space:pre}
 footer{background:var(--sea2);color:#fff;padding-block:22px;font-size:14px}footer p+p{margin-top:6px}
 @media(max-width:640px){form{grid-template-columns:minmax(0,1fr)}nav{gap:0;justify-content:space-between}nav a{padding:11px 7px;font-size:14px}
  .row{grid-template-columns:minmax(0,1fr);grid-template-areas:"t" "p" "d"}.row>.pr{text-align:left;max-width:none}.row>.pr b{font-size:17px}.wp{display:none}.stop>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}.stop .num{font-size:34px}.stop>div:first-child p{flex-basis:100%}.card .w,.stop{grid-template-columns:minmax(0,1fr)}.bar #play{margin-left:0}.day{grid-template-columns:58px minmax(0,1fr)}.pin span{font-size:13px}.pin b{min-width:24px;height:24px;font-size:13px}.pin[aria-pressed=true] b{min-width:30px;height:30px}.t span{bottom:35px}.b span{top:35px}.l span{right:37px}.r span{left:37px}}
 nav .sh{display:none}
-@media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}
- /* With the Votar tab six names do not fit: two take a short name. */
- nav.six a span:first-child:not(:only-child){display:none}nav.six .sh{display:inline}}
+/* When the tabs' full names do not fit the row, two take a short name: the script measures. */
+nav.short a span:first-child:not(:only-child){display:none}nav.short .sh{display:inline}
+/* If even the short names do not fit, the row fades at its right edge while tabs lie past it. */
+nav.more{mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent)}
+@media(max-width:640px){nav.short a{padding:11px 4px;font-size:13px}}
+@media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}}
 </style></head><body>
 <header><div class="w"><h1 id="title"></h1><p id="dates"></p>
 <div id="money" role="group" aria-label="Precios en dólares o en la moneda original" hidden><span aria-hidden="true">Precios:</span><button type="button" data-money="usd" aria-pressed="true">USD</button><button type="button" data-money="orig" aria-pressed="false">Original</button></div>
-<nav aria-label="Secciones"><a href="#mapa">Mapa</a><a href="#dias"><span>Día por día</span><span class="sh">Días</span></a><a href="#precios">Precios</a><a href="#pendientes"><span>Falta decidir</span><span class="sh">Decidir</span></a><a href="#votar">Votar</a><a href="#notas">Notas</a></nav></div></header>
+<nav aria-label="Secciones"><a href="#mapa">Mapa</a><a href="#dias"><span>Día por día</span><span class="sh">Días</span></a><a href="#precios">Precios</a><a href="#pendientes"><span>Falta decidir</span><span class="sh">Decidir</span></a><a href="#votar">Votar</a><a href="#tips">Tips</a><a href="#notas">Notas</a></nav></div></header>
 <main>
 <section id="v-mapa"><div class="sea">
 <div class="w bar"><button type="button" id="b-ita" aria-pressed="true">La ruta</button><button type="button" id="b-glo" aria-pressed="false">Los vuelos</button><button type="button" id="play">Recorrer el viaje</button></div>
@@ -130,6 +137,7 @@ nav .sh{display:none}
 <h3>Resultados</h3><p class="soft" id="vsrc"></p><div class="res" id="vres"></div><div id="vcom"></div>
 <p style="margin-top:20px"><a class="go" id="vnext" hidden>Siguiente votación</a></p></div>
 </div></section>
+<section id="v-tips" class="view" hidden><div class="w"><h2>Tips</h2><p>Consejos para cada parada, cada uno con la página de donde salió. Las reglas y los precios cambian: vale lo que diga el enlace oficial.</p><p>¿Tenés un consejo propio? <a href="#notas">Dejalo en Notas</a>.</p><div id="tiplist"></div></div></section>
 <section id="v-notas" class="view" hidden><div class="w"><h2>Notas de la familia</h2><p>Lo que cada uno quiere ver, proponer o recordar. Cualquiera que tenga el enlace puede leer las notas publicadas.</p>
 <form id="nf"><label>Lugar<select id="n-stop"></select></label><label>Tipo<select id="n-kind"><option>Quiero ver</option><option>Propuesta</option><option>Nota</option></select></label>
 <label class="full">Tu nota<textarea id="n-text" maxlength="500" placeholder="Por ejemplo: me gustaría visitar el castillo"></textarea></label>
@@ -176,10 +184,12 @@ $('attribution').textContent=D.attribution||'';
 
 // ---- which views have data ----
 const stops=D.stops||[],days=D.days||[],options=D.options||[],decided=D.decided||[],questions=D.questions||[];
-const VOTES=D.votes||[];
-const VIEWS={mapa:stops.length>0,dias:days.length>0,precios:!!D.total||options.length>0,pendientes:decided.length+questions.length>0,votar:VOTES.length>0,notas:true};
+const VOTES=D.votes||[],TIPS=D.tips||[];
+const VIEWS={mapa:stops.length>0,dias:days.length>0,precios:!!D.total||options.length>0,pendientes:decided.length+questions.length>0,votar:VOTES.length>0,tips:TIPS.length>0,notas:true};
 document.querySelectorAll('nav a').forEach(a=>{if(!VIEWS[a.hash.slice(1)])a.remove()});
-document.querySelector('nav').classList.toggle('six',VIEWS.votar);
+const nav=document.querySelector('nav'),navMore=()=>nav.classList.toggle('more',nav.scrollLeft+nav.clientWidth<nav.scrollWidth-1);
+const fitNav=()=>{nav.classList.remove('short');nav.classList.toggle('short',nav.scrollWidth>nav.clientWidth+1);navMore()};
+fitNav();addEventListener('resize',fitNav);nav.addEventListener('scroll',navMore,{passive:true});if(document.fonts)document.fonts.ready.then(fitNav);
 const views=Object.keys(VIEWS).filter(v=>VIEWS[v]);
 
 // ---- the route map ----
@@ -315,6 +325,21 @@ if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_usd,o=u
    const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);more.append(s)}
    bigPrice(pr,o.price,o.usd,'','x');
    row.append(el('p','t',o.title),pr,more);$('prices').append(row)}}}
+
+// ---- tips: grouped by stop in the route's order, each with its sources as links ----
+// Which advice is official and which is travellers' word is said in text, not by colour alone.
+{const out=$('tiplist');
+ for(const g of TIPS){const s=stops.findIndex(x=>x.id===g.stop),wrap=el('div','stop'),side=el('div'),body=el('div');
+  if(s>=0){const same=stops.map((x,i)=>x.name===stops[s].name?i+1:0).filter(Boolean);side.append(el('div','num',same.join('·')),el('h3','',stops[s].name))}
+  else side.append(el('h3','',g.name));
+  for(const t of g.tips){const d=el('div','tip'),p=el('p');p.append(el('b','',t.lead));
+   for(const x of t.text||[])p.append(link(x.link,x.text)||document.createTextNode(x.text));d.append(p);
+   for(const src of t.sources){const q=el('p','src'),off=src.kind==='official';
+    const said=off?'Fuente oficial:':src.kind==='guide'?`De una guía, sin verificar${src.when?` (${src.when})`:''}:`:`De viajeros, sin verificar (${src.when||'sin fecha'}):`;
+    q.append(el('span',off?'off':'via',said));
+    for(const l of src.links){const a=link(l.link,l.link_label,'enlace');if(a)q.append(a)}d.append(q)}
+   body.append(d)}
+  wrap.append(side,body);out.append(wrap)}}
 
 // ---- decided and to decide ----
 const cards=(box,list)=>{for(const c of list){const d=el('div');if(c.title)d.append(el('h3','',c.title));d.append(el('p','',c.text));box.append(d)}};

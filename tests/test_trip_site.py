@@ -583,7 +583,7 @@ def test_the_command_writes_the_json_and_the_page_and_prints_the_report(atlas, t
     printed = capsys.readouterr().out
     assert status == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 4
+    assert data["version"] == 5
     assert slot(page.read_text(encoding="utf-8")) == data
     assert f"trip-site: wrote {out}" in printed
     assert f"trip-site: wrote {page}" in printed
@@ -1706,3 +1706,277 @@ def test_the_same_trip_and_rates_give_the_same_bytes(atlas):
     text = COSTA_SITE.read_text(encoding="utf-8")
 
     assert build(text, atlas, rates=rates_file())[0] == build(text, atlas, rates=rates_file())[0]
+
+
+# ---------------------------------------------------------------------------------------
+# Tips
+# ---------------------------------------------------------------------------------------
+
+TWO_STOPS = (
+    "| Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 | |\n"
+    "| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | |\n"
+)
+OFFICIAL = "(Oficial: [horarios](https://example.org/horarios))"
+
+
+def with_tips(body: str, stops: str = TWO_STOPS) -> str:
+    """A small trip with a `## Tips` section of `body`."""
+    return trip(stops) + f"\n## Tips\n\nPara el dueño: no se lee.\n\n{body}\n"
+
+
+def tips_of(body: str, atlas: Path, stops: str = TWO_STOPS) -> tuple[list[dict], str]:
+    data, report = run(with_tips(body, stops), atlas)
+    return data["tips"], report
+
+
+def test_tips_go_by_the_route_and_a_heading_that_names_no_stop_comes_last(lisboa):
+    _, data, report = lisboa
+
+    assert [(g["stop"], g["name"]) for g in data["tips"]] == [
+        ("lisboa", "Lisboa"),
+        ("sintra", "Sintra"),
+        ("troia", "Tróia"),
+        (None, "Oporto"),
+    ]
+    assert "line 230: tips under 'Oporto' name no stop: shown last, under their own name" in report
+
+
+def test_a_trip_without_tips_or_with_the_templates_placeholder_has_none(atlas):
+    placeholder = "### <Parada>\n\n- **<Consejo>** <texto> (Oficial: [<etiqueta>](<enlace>))\n"
+
+    assert run(trip(TWO_STOPS), atlas)[0]["tips"] == []
+    tips, report = tips_of(placeholder, atlas)
+    assert tips == []
+    assert "tip" not in report
+
+
+def test_a_tip_has_its_lead_its_text_and_its_source_as_kind_date_and_links(atlas):
+    tips, _ = tips_of(
+        "### Sintra\n\n- **Sacar antes la entrada.** Se agota. "
+        "(Viajeros, mayo de 2024: [foro](https://example.org/foro))\n",
+        atlas,
+    )
+
+    assert tips == [
+        {
+            "stop": "sintra",
+            "name": "Sintra",
+            "tips": [
+                {
+                    "lead": "Sacar antes la entrada.",
+                    "text": [{"text": "Se agota.", "link": None}],
+                    "sources": [
+                        {
+                            "kind": "travellers",
+                            "when": "mayo de 2024",
+                            "links": [{"link": "https://example.org/foro", "link_label": "foro"}],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+
+
+def test_a_tip_keeps_several_sources_and_several_links_in_order(atlas):
+    tips, _ = tips_of(
+        "### Lisboa\n\n- **Tranvía.** "
+        "(Oficial: [tarifas](https://example.org/t), [reglas](https://example.org/r)) "
+        "(Viajeros, sin fecha a la vista: [foro](https://example.org/f))\n",
+        atlas,
+    )
+
+    sources = tips[0]["tips"][0]["sources"]
+    assert [(s["kind"], s["when"]) for s in sources] == [
+        ("official", None),
+        ("travellers", "sin fecha a la vista"),
+    ]
+    assert [link["link_label"] for s in sources for link in s["links"]] == [
+        "tarifas",
+        "reglas",
+        "foro",
+    ]
+    assert tips[0]["tips"][0]["text"] == []
+
+
+def test_a_tip_with_no_source_is_left_out_and_reported(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Llevar calzado cómodo.** Hay cuestas.\n- **Con fuente.** {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert [t["lead"] for t in tips[0]["tips"]] == ["Con fuente."]
+    assert re.search(r"line \d+: tip left out: it has no source at the end of the line", report)
+
+
+def test_a_link_inside_the_text_stays_a_link_between_its_words(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Bus.** Mirá el [mapa](https://example.org/mapa) antes. {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert tips[0]["tips"][0]["text"] == [
+        {"text": "Mirá el ", "link": None},
+        {"text": "mapa", "link": "https://example.org/mapa"},
+        {"text": " antes.", "link": None},
+    ]
+    assert "address removed" not in report
+
+
+def test_a_plain_http_link_inside_the_text_keeps_only_its_words(atlas):
+    tips, _ = tips_of(
+        f"### Lisboa\n\n- **Bus.** Ver el [mapa](http://example.org/mapa). {OFFICIAL}\n", atlas
+    )
+
+    assert {"text": "mapa", "link": None} in tips[0]["tips"][0]["text"]
+
+
+def test_a_malformed_tip_and_a_loose_line_are_left_out_and_reported(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- Sin negrita al principio. {OFFICIAL}\nUna línea suelta. {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert tips == []
+    assert "tip left out: it does not start with a **bold** lead" in report
+    assert "a line under a tips heading that is not read" in report
+
+
+def test_a_source_that_is_not_oficial_or_viajeros_is_left_out(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Tranvía.** (Blog: [b](https://example.org/b)) {OFFICIAL}\n", atlas
+    )
+
+    assert [s["kind"] for s in tips[0]["tips"][0]["sources"]] == ["official"]
+    assert "a tip's source left out: it is not 'Oficial', 'Viajeros' or 'Guía'" in report
+
+
+def test_a_tip_whose_only_source_has_an_unknown_label_says_so(atlas):
+    tips, report = tips_of(
+        "### Lisboa\n\n- **Tranvía.** (Blog: [b](https://example.org/b))\n", atlas
+    )
+
+    assert tips == []
+    assert (
+        "tip left out: no source it can show: a label that is not 'Oficial', 'Viajeros' or "
+        "'Guía' (no link, no tip)"
+    ) in report
+    assert "https link" not in report
+
+
+@pytest.mark.parametrize(
+    ("written", "when"),
+    [("Guía, junio de 2025", "junio de 2025"), ("Guía", None), ("guia", None)],
+)
+def test_a_guide_is_a_source_of_its_own_with_an_optional_date(atlas, written, when):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Ferry.** ({written}: [guía](https://example.org/g))\n", atlas
+    )
+
+    assert tips[0]["tips"][0]["sources"] == [
+        {
+            "kind": "guide",
+            "when": when,
+            "links": [{"link": "https://example.org/g", "link_label": "guía"}],
+        }
+    ]
+    assert "without the post's date" not in report
+
+
+@pytest.mark.parametrize(
+    ("link", "reported"),
+    [
+        ("http://example.org/viejo", "no source it can show: no https link that passed"),
+        ("https://example.org/r?booking=1", "tip dropped: the link carries a booking"),
+        ("ftp://example.org/r", "tip dropped: the link is not a plain http(s) address"),
+        ("https://ana@example.org/r", "a tip's link: the link carries a user name or password"),
+    ],
+)
+def test_a_tip_whose_only_link_is_bad_is_left_out_and_reported(atlas, link, reported):
+    tips, report = tips_of(f"### Lisboa\n\n- **Tranvía.** (Oficial: [x]({link}))\n", atlas)
+
+    assert tips == []
+    assert reported in report
+    assert link not in json.dumps(tips)
+
+
+def test_a_bad_link_next_to_a_good_one_drops_only_itself(atlas):
+    tips, _ = tips_of(
+        "### Lisboa\n\n- **Tranvía.** "
+        "(Oficial: [viejo](http://example.org/v), [nuevo](https://example.org/n))\n",
+        atlas,
+    )
+
+    links = tips[0]["tips"][0]["sources"][0]["links"]
+    assert links == [{"link": "https://example.org/n", "link_label": "nuevo"}]
+
+
+def test_a_held_back_line_never_reaches_the_json_and_is_reported_with_its_line(lisboa):
+    document, data, report = lisboa
+
+    assert "QWKRTP" not in document
+    assert "line 237: tip dropped: has a code shaped like a booking reference" in report
+    assert "line 239: a tip's lead holds 'Marta'" in report
+    assert "Pedir la mesa al lado de Marta." in [
+        tip["lead"] for group in data["tips"] for tip in group["tips"]
+    ]
+
+
+def test_a_held_back_heading_drops_its_tips(atlas):
+    tips, report = tips_of(f"### Casa en Calle Falsa 1234\n\n- **Tranvía.** {OFFICIAL}\n", atlas)
+
+    assert tips == []
+    assert "tips under this heading dropped: looks like a street address" in report
+
+
+def test_a_heading_with_a_repeated_stop_name_takes_the_first_stop(atlas):
+    stops = TWO_STOPS + "| Lisboa | 2027-03-15 | 1 | train | 38.71, -9.14 | |\n"
+    tips, _ = tips_of(f"### lisboa\n\n- **Tranvía.** {OFFICIAL}\n", atlas, stops)
+
+    assert [g["stop"] for g in tips] == ["lisboa"]
+
+
+def test_two_headings_for_the_same_stop_make_one_group(atlas):
+    tips, _ = tips_of(
+        f"### Sintra\n\n- **Uno.** {OFFICIAL}\n\n### Lisboa\n\n- **Dos.** {OFFICIAL}\n\n"
+        f"### Sintra\n\n- **Tres.** {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert [(g["stop"], [t["lead"] for t in g["tips"]]) for g in tips] == [
+        ("lisboa", ["Dos."]),
+        ("sintra", ["Uno.", "Tres."]),
+    ]
+
+
+def test_a_travellers_source_without_a_date_is_kept_and_reported(atlas):
+    tips, report = tips_of(
+        "### Lisboa\n\n- **Tranvía.** (Viajeros: [foro](https://example.org/f))\n", atlas
+    )
+
+    assert tips[0]["tips"][0]["sources"][0]["when"] is None
+    assert "a travellers' source without the post's date" in report
+
+
+@pytest.mark.parametrize("link", ["https://example.org/x", "http://example.org/x"])
+@pytest.mark.parametrize("planted", JOINED)
+def test_a_link_label_inside_a_tip_is_screened_as_it_would_be_shown(atlas, planted, link):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Pago.** Con [{planted}]({link}). {OFFICIAL}\n", atlas
+    )
+
+    shown = json.dumps(tips)
+    assert planted.replace("*", "") not in shown
+    assert planted not in shown
+    assert "dropped" in report
+
+
+def test_the_label_of_a_dropped_link_inside_a_tip_is_flagged_like_text(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Mesa.** Ver [la de Ana](https://ana@example.org/m). {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert {"text": "la de Ana", "link": None} in tips[0]["tips"][0]["text"]
+    assert "a tip's text holds 'Ana'" in report
+    assert "ana@" not in json.dumps(tips)
