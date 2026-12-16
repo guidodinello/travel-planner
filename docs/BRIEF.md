@@ -43,6 +43,10 @@ real, current results. Planning prose is cheap; a working flight search is not.
 - Trip files hold personal data (dates, companions, budgets). The repo is public, so trip files
   are gitignored (everything under `trips/` except the template) and never pushed. Keep passport
   or document numbers out of the repo and out of trip files entirely.
+- A trip site (the page with a map and family notes) may be published as a claude.ai artifact
+  that anyone with the link can open: only through the `trip-site` skill, only after the owner
+  approves every line its report flags, and only when the owner says so. The trip file and the
+  files generated from it stay under `trips/`.
 - Read each third-party MCP server's source before wiring it in: it runs on the owner's laptop
   with network access, and one of them receives a session cookie. Pin versions.
 - This laptop sits behind a VPN that breaks IPv6, which makes Node/pnpm hang. If an `npx`

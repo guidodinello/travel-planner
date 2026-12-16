@@ -117,7 +117,9 @@ Everything here, and every `Page` and `Page note` cell, goes through the same pr
 the offline page; a traveller's name or a private word is flagged in the run report, not dropped.
 
 - `Total:` one line of text for the price header, written by hand.
-- `Private words:` names or words to flag, separated by commas. Never shown.
+- `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the
+  reliable list. Only when it is empty does the script guess names from the capitalised words of
+  `Travellers`, which misses a name written in lowercase and flags words that are not names.
 - Stops: in the trip's order. `Arrive` is `yyyy-mm-dd`; each day of "Day by day" goes to the last
   stop that arrived on or before it. `Nights` is optional. `By` is how you get there: `flight`,
   `train`, `bus`, `car` or `ferry`. `Coordinates` is `lat, lon` in decimal degrees, rounded to 2
@@ -128,7 +130,11 @@ the offline page; a traveller's name or a private word is flagged in the run rep
 - Waypoints: unnumbered dots. `Kind` is `airport` or `via`. For an `airport`, `Between` names a
   flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight on the
   globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes there.
-- Decided: one bullet per decision already made, in Spanish.
+- Decided: one bullet per decision already made, in Spanish. A leading bold part
+  (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
+- To decide: optional, the questions for the family, bullets like Decided. When this subsection
+  has a bullet, the site shows these and not "Open questions", which can stay notes for the
+  owner. Left as the placeholder, the site shows the unchecked "Open questions".
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
   (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.
@@ -152,6 +158,10 @@ Private words: <names or words, comma-separated>
 
 - <decision already made, in Spanish>
 
+### To decide
+
+- <question for the family, in Spanish>
+
 ## Booked by the owner
 
 Filled in by the owner after booking by hand. Confirmation codes only if the owner wants them here.
@@ -161,3 +171,10 @@ Filled in by the owner after booking by hand. Confirmation codes only if the own
 ## Wanderlog
 
 <link, once the owner has asked for a sync>
+
+## Trip site
+
+Filled in by the `trip-site` skill after the owner approves publishing. Never shown on any page.
+
+- Link: <the artifact's claude.ai link>
+- Id: <the artifact's id>

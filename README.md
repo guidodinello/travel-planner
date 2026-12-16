@@ -15,6 +15,8 @@ It searches, plans and manages. It never books or pays.
 Trip files hold personal data (dates, companions, budgets). `.gitignore` ignores everything
 under `trips/` except `trips/_template.md`, so trip files stay on your machine and are never
 pushed. Back them up yourself. Secrets are ignored the same way (see [Secrets](#secrets)).
+The one thing that leaves your machine is a [trip site](#trip-site), and only when you approve
+it.
 
 ## Sources
 
@@ -240,6 +242,31 @@ your own:
 ```bash
 scripts/trip_page.py tests/fixtures/trip-page/2027-03-lisboa.md --out /tmp/lisboa.html
 ```
+
+## Trip site
+
+`scripts/trip_site.py trips/<trip>.md` writes `trips/<trip>.site.html`: a page with a map of the
+route, the flights on a globe, the day by day, the prices, what is decided and what is not, and
+notes the family leaves (`--json` writes only `trips/<trip>.site.json`, the data it is drawn
+from). It reads the trip file's `## Page` section (`trips/_template.md` describes it) and, if it
+exists, `trips/<trip>.notes.json`, the copy of the family's notes. The same privacy rules as the
+trip page leave things out, and its report flags travellers' names and private words that would
+show.
+
+It is meant to be published as a claude.ai artifact that anyone with the link can open. In a
+session, ask for the trip site: the `trip-site` skill fills `## Page`, runs the script, goes
+through the report with you, shows you the page, and publishes it only when you say so. Readers
+signed in with write access can save notes on the page; everyone else sends them by WhatsApp. To
+see one without a trip of your own:
+
+```bash
+scripts/trip_site.py tests/fixtures/trip-page/2027-03-lisboa-site.md \
+  --out /tmp/lisboa.json --html-out /tmp/lisboa.html
+```
+
+The page is one HTML file, `scripts/trip_site.html`, with the trip's JSON put into it. It loads
+nothing from the network but the Google Fonts stylesheet. It has no Content-Security-Policy:
+one could not be tested against what the artifact host adds to the page.
 
 ## Wanderlog sync
 
