@@ -24,8 +24,8 @@ or an attribute setter. It is never edited by hand.
 Steps:
 
 1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section (its
-           `### Vote <id>` subsections too) and the `Page`, `Page note` and `Page id` columns of
-           "Flights", "Lodging" and each "Transport" leg.
+           `### Vote <id>` subsections too), the `Page`, `Page note` and `Page id` columns of
+           "Flights", "Lodging" and each "Transport" leg, and the `## Tips` section.
 2. screen  every string with trip_page.py's privacy rules (`text_reason`, `link_reason`). A hit
            is left out and listed in the run report: the control fails closed. Coordinates are
            parsed strictly and rounded to 2 decimals; only projected positions are written.
@@ -40,12 +40,12 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 4). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 5). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 4,
+      "version": 5,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
@@ -129,7 +129,23 @@ absent are null.
       "rates": null | {                 # the rates copy, when a price was converted with it
         "source": str,                  # "Frankfurter"
         "currencies": [{"code": str, "date": date}]   # the ones used, each with its rate's date
-      }
+      },
+      "tips": [{                        # `## Tips`, one group per `###`: the route's stops in
+                                        # order, then the headings that name no stop, in file order
+        "stop": str,                    # the stop id the heading names (the first stop of that
+                                        # name); null when it names none
+        "name": str,                    # the heading
+        "tips": [{
+          "lead": str,                  # the bullet's bold part
+          "text": [{"text": str, "link": str}],   # the rest, in pieces; link: an https address
+                                                  # written inside it, else null
+          "sources": [{                 # at least one, each with at least one https link
+            "kind": "official|travellers",
+            "when": str,                # the post's date as written ("mayo de 2024"), or null
+            "links": [{"link": str, "link_label": str}]
+          }]
+        }]
+      }]
     }
 
 A `usd` value is a price converted at the rates copy's rate, as the page shows it: "≈ 354 USD",
@@ -158,6 +174,13 @@ The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"
 currency one USD bought, and the date of that rate, which can differ between currencies. A
 currency with a bad entry is left out and reported. With no rates file, no usable rate, or no
 price to convert, `rates` is null, every `usd` is null and the page has no USD switch.
+
+A tip is one bullet, `- **Lead.** Text. (Oficial: [label](https://...), [label](https://...))`:
+a bold lead, optional text, then one or more sources at the end of the line, each in brackets,
+`(Oficial: ...)` or `(Viajeros, <date or "sin fecha a la vista">: ...)`, each with markdown links.
+The whole line goes through the screen first, then each piece. A tip with no source that has an
+https link is left out and reported: no link, no tip (the owner's rule). A heading that names
+no stop is reported.
 
 Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
 Basics "Travellers".
@@ -214,7 +237,7 @@ from trip_page import (
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
 SLOT = "__TRIP__"
-VERSION = 4
+VERSION = 5
 SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
 VOTES_SUFFIX, RATES_SUFFIX = ".votes.json", ".rates.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
@@ -232,6 +255,7 @@ SECTION_PAGE = "Page"
 SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE = "Stops", "Waypoints", "Decided", "To decide"
 SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
 SECTION_TRIP_SITE = "Trip site"
+SECTION_TIPS = "Tips"
 
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
@@ -282,6 +306,11 @@ class NoteKind(StrEnum):
 class NoteSource(StrEnum):
     DB = "db"  # saved on the page by a reader signed in; live notes replace these copies
     WA = "wa"  # sent by WhatsApp and added by the owner; always shown
+
+
+class SourceKind(StrEnum):
+    OFFICIAL = "official"  # the official site of the place, the operator or the authority
+    TRAVELLERS = "travellers"  # a travellers' forum: unverified, with the post's date
 
 
 class ChoiceStatus(StrEnum):
@@ -1370,6 +1399,154 @@ def votes_copy_json(text: str, votes: list[dict], screener: Screener) -> date | 
     return as_of
 
 
+# --------------------------------------------------------------------------------------
+# Tips: short advice per stop, each with the page it came from
+# --------------------------------------------------------------------------------------
+
+TIP = re.compile(r"^\*\*(?P<lead>[^*]+?)\*\*\s*(?P<rest>.*)$")
+_LINK = r"\[[^\]]*\]\([^)\s]+\)"
+# One source at the end of a tip: `(Oficial: [a](...), [b](...))` or
+# `(Viajeros, mayo de 2024: [c](...))`.
+TIP_SOURCE = re.compile(
+    rf"\((?P<kind>[^(),:\[\]]+?)\s*(?:,\s*(?P<when>[^():\[\]]+?))?\s*:\s*"
+    rf"(?P<links>{_LINK}(?:\s*,\s*{_LINK})*)\s*\)\s*$"
+)
+SOURCE_KINDS = {"oficial": SourceKind.OFFICIAL, "viajeros": SourceKind.TRAVELLERS}
+NO_LABEL = "enlace"
+
+
+def https_link(text: str, line: int, dropped: str, screener: Screener) -> dict | None:
+    """A markdown link as {"link", "link_label"}, if it passes the screen and is https: the page
+    shows no other link."""
+    url, label = screener.link(Line(text, line), dropped)
+    if url is None or urlsplit(url.text).scheme.lower() != "https":
+        return None
+    return {"link": url, "link_label": label}
+
+
+def tip_text(text: str, line: int, screener: Screener) -> list[dict]:
+    """The text after a tip's lead, in pieces: plain text, and the links written inside it."""
+    pieces: list[dict] = []
+    at = 0
+    for match in [*MD_LINK.finditer(text), None]:
+        words = text[at : match.start() if match else len(text)]
+        safe = screener.text(
+            Line(words.strip(), line), "a tip's text", "tip's text dropped, the tip stays"
+        )
+        if safe is not None:
+            # Each piece is trimmed by the screen: the spaces between pieces are put back.
+            before = " " if words[:1].isspace() and pieces else ""
+            after = " " if words[-1:].isspace() and match else ""
+            pieces.append({"text": Safe(before + safe.text + after), "link": None})
+        if match is None:
+            break
+        found = https_link(match.group(0), line, "link in a tip's text dropped", screener)
+        label = found and found["link_label"]
+        pieces.append(
+            {
+                "text": label or Safe(match.group(1).strip() or NO_LABEL),
+                "link": found and found["link"],
+            }
+        )
+        at = match.end()
+    return pieces
+
+
+def tip_json(line: Line, screener: Screener) -> dict | None:
+    """One tip, or None and a report line saying why it is left out."""
+    report = screener.report
+    if reason := text_reason(line.text):
+        report.omit(line.number, "tip dropped", reason)
+        return None
+    match = TIP.match(line.text)
+    if not match:
+        report.note(line.number, "tip left out: it does not start with a **bold** lead")
+        return None
+    rest = match.group("rest").strip()
+    found = []
+    while source := TIP_SOURCE.search(rest):
+        found.insert(0, source)
+        rest = rest[: source.start()].rstrip()
+    lead = screener.text(Line(match.group("lead"), line.number), "a tip's lead", "tip dropped")
+    if lead is None:
+        return None
+    sources = []
+    for source in found:
+        kind = SOURCE_KINDS.get(fold(source.group("kind").strip()))
+        if kind is None:
+            report.note(line.number, "a tip's source left out: it is not 'Oficial' or 'Viajeros'")
+            continue
+        when = None
+        if source.group("when"):
+            when = screener.text(
+                Line(source.group("when"), line.number),
+                "a source's date",
+                "source's date dropped",
+            )
+        elif kind is SourceKind.TRAVELLERS:
+            report.note(line.number, "a travellers' source without the post's date")
+        links = [
+            link
+            for written in MD_LINK.finditer(source.group("links"))
+            if (link := https_link(written.group(0), line.number, "a tip's link", screener))
+        ]
+        if links:
+            sources.append({"kind": kind, "when": when, "links": links})
+    if not sources:
+        report.note(
+            line.number, "tip left out: it has no source with an https link (no link, no tip)"
+        )
+        return None
+    return {"lead": lead, "text": tip_text(rest, line.number, screener), "sources": sources}
+
+
+def tips_json(parts: dict[str, list[Line]], stops: list[Stop], screener: Screener) -> list[dict]:
+    """The `## Tips` groups: the route's stops in order, then the headings that name no stop."""
+    report = screener.report
+    groups: dict[str, dict] = {}
+    for heading, lines in parse_subsections(parts.get(SECTION_TIPS, [])):
+        written = clean(heading.text)
+        if not written:  # the template's placeholder
+            continue
+        name = screener.text(
+            Line(written, heading.number), "a tips heading", "tips under this heading dropped"
+        )
+        if name is None:
+            continue
+        tips = []
+        for line in lines:
+            if not line.text.strip():
+                continue
+            bullet = BULLET.match(line.text)
+            if not bullet:
+                report.note(line.number, "a line under a tips heading that is not read")
+            elif clean(bullet.group(1)) and (
+                tip := tip_json(Line(bullet.group(1), line.number), screener)
+            ):
+                tips.append(tip)
+        if not tips:
+            continue
+        index = next((i for i, stop in enumerate(stops) if stop.folded == fold(written)), None)
+        if index is None:
+            report.note(
+                heading.number,
+                f"tips under '{name.text}' name no stop: shown last, under their own name",
+            )
+        key = f"stop:{index}" if index is not None else f"name:{fold(name.text)}"
+        group = groups.setdefault(
+            key,
+            {
+                "order": (0, index) if index is not None else (1, len(groups)),
+                "stop": Safe(stops[index].id) if index is not None else None,
+                "name": name,
+                "tips": [],
+            },
+        )
+        group["tips"] += tips
+    ordered = sorted(groups.values(), key=lambda group: group["order"])
+    return [{key: value for key, value in g.items() if key != "order"} for g in ordered]
+
+
 SITE_LINK = re.compile(r"^- Link:\s*(.*)$")
 SITE_HOST = "https://claude.ai/"
 
@@ -2032,6 +2209,7 @@ def build(
         else:
             report.notes.append("votes file not read: the trip file has no vote on the page")
     link = site_link(parts, screener) if decisions else None
+    tips = tips_json(parts, stops, screener)
     rates_json = usd.json() if usd else None
     if rates_json:
         used = ", ".join(f"{c['code'].text} of {c['date']}" for c in rates_json["currencies"])
@@ -2078,6 +2256,7 @@ def build(
         "votes_as_of": votes_as_of,
         "site_link": link,
         "rates": rates_json,
+        "tips": tips,
     }
     data = encode(document)
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n", report

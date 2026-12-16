@@ -109,6 +109,25 @@ it; the others end at the next stay unless it says otherwise.
 
 - [ ] <question, and who answers it>
 
+## Tips
+
+Short advice for each stop, gathered by the plan-trip skill once the route and lodging are set.
+The trip site shows it in its "Tips" tab; the offline page does not. Written in Spanish. This
+paragraph is not shown.
+
+- One `### <stop>` per stop, named as in `## Page` "Stops"; the site puts them in the route's
+  order. A heading that names no stop is shown last, under its own name, and the report says so.
+- One tip per bullet: a bold lead, optional text, then its sources at the end of the line, each
+  in brackets: `(Oficial: [label](https://...))` or `(Viajeros, <month and year of the post, or
+  "sin fecha a la vista">: [label](https://...))`. Links in one source are separated by commas;
+  several sources follow each other. A link may also sit in the text.
+- A tip with no source that has an https link is left out of the site and reported: no link,
+  no tip. Everything goes through the same privacy rules as the rest of the site.
+
+### <Parada>
+
+- **<Consejo corto>** <texto> (Oficial: [<etiqueta>](<enlace>))
+
 ## Page
 
 Optional: what `scripts/trip_site.py` needs for the trip site, a public page with a map. Without
