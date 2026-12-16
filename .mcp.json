@@ -190,6 +190,22 @@
       },
       "timeout": 120000
     },
+    "transitous": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "python",
+        "${CLAUDE_PROJECT_DIR:-.}/scripts/transitous.py"
+      ],
+      "env": {
+        "FASTMCP_CHECK_FOR_UPDATES": "off",
+        "FASTMCP_ENV_FILE": "/dev/null",
+        "TRANSITOUS_CONTACT": "https://github.com/guidodinello/travel-planner"
+      }
+    },
     "italian-trains": {
       "command": "node",
       "args": [
@@ -206,6 +222,10 @@
     "mozio": {
       "type": "http",
       "url": "https://mcp.mozio.com/mcp"
+    },
+    "viator": {
+      "type": "http",
+      "url": "https://exp-app-mcp.prod.ep.viator.com/mcp"
     }
   }
 }

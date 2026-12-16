@@ -27,7 +27,8 @@
       "mcp__bluepillow__get_anonymous_key",
       "mcp__visamundi__save_application",
       "mcp__visamundi__get_payment_link",
-      "mcp__firefox__upload_file_by_uid"
+      "mcp__firefox__upload_file_by_uid",
+      "mcp__viator__hold_booking"
     ]
   }
 }

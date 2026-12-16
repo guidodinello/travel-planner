@@ -549,6 +549,31 @@
       "cut_at_limit"
     ]
   },
+  "transitous": {
+    "tool": "plan_journey",
+    "arguments": {
+      "from_place": "41.9010,12.5013",
+      "to_place": "41.8902,12.4922",
+      "date": "{today+2|%Y-%m-%d}",
+      "time": "10:00",
+      "timezone": "Europe/Rome"
+    },
+    "expect": [
+      {
+        "path": "journeys",
+        "min_length": 1
+      },
+      {
+        "path": "operators_seen",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "count",
+      "operators_seen",
+      "journeys.0.departs"
+    ]
+  },
   "italian-trains": {
     "tool": "search_train_journeys",
     "arguments": {
@@ -634,6 +659,33 @@
     "show": [
       "AllTransfers.0.total_price.total_price.display",
       "AllTransfers.0.steps.0.details.time"
+    ]
+  },
+  "viator": {
+    "tool": "search_experiences",
+    "arguments": {
+      "searchTerm": "walking tours in Porto, Portugal",
+      "startDate": "{today+60|%Y-%m-%d}",
+      "endDate": "{today+62|%Y-%m-%d}",
+      "currency": "EUR",
+      "limit": 3
+    },
+    "expect": [
+      {
+        "path": "experiences",
+        "min_length": 1
+      },
+      {
+        "path": "experiences.0.fromPrice",
+        "greater_than": 0
+      },
+      {
+        "text_matches": "\"clickOffToLander\": ?\"https://www\\.viator\\.com/tours/"
+      }
+    ],
+    "show": [
+      "experiences.0.title",
+      "experiences.0.fromPrice"
     ]
   }
 }
