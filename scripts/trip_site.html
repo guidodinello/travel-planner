@@ -93,9 +93,9 @@ label.ch{display:flex;gap:10px;align-items:center;font-weight:500;font-size:16px
 @media(min-width:641px){#dates{margin-left:auto}}
 #money{display:flex;align-items:center;gap:4px;font-weight:700;font-size:14px}#money span{margin-right:4px}
 #money button{padding:0 14px;border-radius:22px;background:var(--sea2);color:#fff;font-weight:700}#money button[aria-pressed=true]{background:#fff;color:#0c3440}
-/* USD or the price as written: both are drawn once, and the switch only changes this attribute. */
-:root[data-money=orig] .fxu,:root:not([data-money=orig]) .fxo{display:none!important}
-.day small.fxu{font-weight:700;color:var(--ink)}
+/* Converted or as written: both are drawn once, and the switch only changes this attribute. */
+:root[data-money=orig] .fxc,:root:not([data-money=orig]) .fxo{display:none!important}
+.day small.fxc{font-weight:700;color:var(--ink)}
 .tip{padding:13px 0;border-bottom:1px solid var(--line)}.tip p{overflow-wrap:anywhere}.tip>p:first-child b{margin-right:6px}
 .src{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}.src span{font-size:14px;font-weight:700}
 .src .via{color:var(--soft)}.src .via::before{content:"⚠ ";color:var(--hotx)}.src .off::before{content:"✓ ";color:light-dark(#08667a,#8fe3ea)}
@@ -112,7 +112,7 @@ nav.more{mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent)
 @media(max-width:400px){nav{margin-inline:-10px;width:calc(100% + 20px)}nav a{padding:11px 4px;font-size:13px}}
 </style></head><body>
 <header><div class="w"><h1 id="title"></h1><p id="dates"></p>
-<div id="money" role="group" aria-label="Precios en dólares o en la moneda original" hidden><span aria-hidden="true">Precios:</span><button type="button" data-money="usd" aria-pressed="true">USD</button><button type="button" data-money="orig" aria-pressed="false">Original</button></div>
+<div id="money" role="group" aria-label="Precios convertidos o en la moneda original" hidden><span aria-hidden="true">Precios:</span><button type="button" data-money="conv" aria-pressed="true"></button><button type="button" data-money="orig" aria-pressed="false">Original</button></div>
 <nav aria-label="Secciones"><a href="#mapa">Mapa</a><a href="#dias"><span>Día por día</span><span class="sh">Días</span></a><a href="#precios">Precios</a><a href="#pendientes"><span>Falta decidir</span><span class="sh">Decidir</span></a><a href="#votar">Votar</a><a href="#tips">Tips</a><a href="#notas">Notas</a></nav></div></header>
 <main>
 <section id="v-mapa"><div class="sea">
@@ -145,7 +145,7 @@ nav.more{mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent)
 <p class="full" id="n-msg" role="status">Con WhatsApp no hace falta tener cuenta: elegí el grupo de la familia y la nota se suma a la página en la próxima actualización.</p></form>
 <div id="notes"></div></div></section>
 </main>
-<footer><div class="w"><p>Precios de búsquedas, con su fuente y su fecha: cambian, y esta página no reserva ni paga nada. Las líneas del mapa muestran el orden del viaje, no el camino exacto.</p><p class="fxu" id="fxsrc" hidden></p><p id="attribution"></p></div></footer>
+<footer><div class="w"><p>Precios de búsquedas, con su fuente y su fecha: cambian, y esta página no reserva ni paga nada. Las líneas del mapa muestran el orden del viaje, no el camino exacto.</p><p class="fxc" id="fxsrc" hidden></p><p id="attribution"></p></div></footer>
 <script type="application/json" id="trip">__TRIP__</script>
 <script>{
 const D=JSON.parse(document.getElementById('trip').textContent);
@@ -173,8 +173,9 @@ const nights=n=>n==null?'':`${n} noche${n===1?'':'s'}`;
 const BY={flight:'en avión',train:'en tren',bus:'en ómnibus',car:'en auto',ferry:'en ferry'};
 const SECTION={flights:'Vuelos',lodging:'Alojamiento',transport:'Traslados'};
 const priceText=p=>!p?'':p.text?p.text:`${p.amount} · ${p.source}, buscado el ${longDate(p.searched)}`;
-// A price's USD conversion, when there is one, goes before its line and shows only in USD.
-const usdLine=(p,tag,cls)=>p&&p.usd?el(tag,'fxu'+(cls?' '+cls:''),p.usd):null;
+// A price's conversion to the trip's currency, when there is one, goes before its line and
+// shows only while the switch is on that currency.
+const convLine=(p,tag,cls)=>p&&p.converted?el(tag,'fxc'+(cls?' '+cls:''),p.converted):null;
 const listOf=a=>a.length>1?a.slice(0,-1).join(', ')+' y '+a[a.length-1]:a.join('');
 
 // ---- header and footer ----
@@ -260,7 +261,7 @@ const show=i=>{cur=i;const s=stops[i];
 
 // ---- the globe ----
 const flightItems=days.flatMap(d=>d.items.filter(x=>x.kind==='flight').map(x=>[d,x]));
-const flightCard=()=>{const ul=el('ul');for(const[d,x]of flightItems){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):'Día '+d.number)+': '),document.createTextNode(x.title));if(x.price){const u=usdLine(x.price,'small');if(u){u.textContent=` ${x.price.usd} ·`;li.append(u)}li.append(el('small','',' '+priceText(x.price)))}ul.append(li)}
+const flightCard=()=>{const ul=el('ul');for(const[d,x]of flightItems){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):'Día '+d.number)+': '),document.createTextNode(x.title));if(x.price){const u=convLine(x.price,'small');if(u){u.textContent=` ${x.price.converted} ·`;li.append(u)}li.append(el('small','',' '+priceText(x.price)))}ul.append(li)}
  card([el('h2','','Los vuelos')],flightItems.length?[ul]:[])};
 let flights=[];
 // Airports' names on the globe: the first spot (beside, then below or above) that covers no other
@@ -299,7 +300,7 @@ $('info').onclick=e=>{const b=e.target.closest('[data-s]');if(b){const d=+b.data
 const itemBlock=x=>{const box=el('div'),t=el('p');const when=[x.start,x.end].filter(Boolean).join('–');
  if(when)t.append(el('b','',when+' '));t.append(document.createTextNode(x.title));box.append(t);
  for(const n of x.notes||[])box.append(el('small','',n));
- if(x.price){const u=usdLine(x.price,'small');if(u)box.append(u);box.append(el('small','',priceText(x.price)))}
+ if(x.price){const u=convLine(x.price,'small');if(u)box.append(u);box.append(el('small','',priceText(x.price)))}
  const a=link(x.link,x.link_label,'Ver el enlace');if(a){const s=el('small');s.append(a);box.append(s)}return box};
 {let group=null;const out=$('days');
  for(const d of days){if(!group||group.stop!==d.stop){const s=stops.findIndex(x=>x.id===d.stop),wrap=el('div','stop'),side=el('div');
@@ -310,20 +311,20 @@ const itemBlock=x=>{const box=el('div'),t=el('p');const when=[x.start,x.end].fil
 // ---- prices ----
 // A leading amount and its currency: "664 USD", "US$ 1.200 USD"; the rest is what it covers.
 const AMOUNT=/^(\D{0,12}?\d[\d.,]*\s*[A-Z]{3})[\s,;:]*(.*)$/;
-// The big figure and what it covers. In USD, a converted price shows its conversion big and its
-// whole line, as written, right below; the split of the line as written shows in Original only.
-const bigPrice=(box,price,usd,big,none)=>{const m=price&&AMOUNT.exec(price),o=usd?'fxo':'';
- if(usd)box.append(el('b','fxu '+big,usd),el('small','fxu',price));
+// The big figure and what it covers. Converted, a price shows its conversion big and its whole
+// line, as written, right below; the split of the line as written shows in Original only.
+const bigPrice=(box,price,conv,big,none)=>{const m=price&&AMOUNT.exec(price),o=conv?'fxo':'';
+ if(conv)box.append(el('b','fxc '+big,conv),el('small','fxc',price));
  if(m){box.append(el('b',(o+' '+big).trim(),m[1]));if(m[2])box.append(el('small',o,m[2]))}else box.append(el('small',(o+' '+none).trim(),price||'sin precio'))};
-if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_usd,o=u?'fxo':'';
- if(u)box.append(el('b','fxu',u),el('p','fxu',D.total));
+if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_converted,o=u?'fxo':'';
+ if(u)box.append(el('b','fxc',u),el('p','fxc',D.total));
  box.append(el('b',o,m?m[1]:D.total),el('p',o,m&&m[2]?m[2]:'Total estimado.'));$('total').append(box)}
 {const groups=new Map();for(const o of options){const k=o.group||SECTION[o.section]||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}
  for(const[k,list]of groups){if(k)$('prices').append(el('h3','',k));
   for(const o of list){const row=el('div','row'),more=el('div','d'),pr=el('div','pr');
    if(o.note)more.append(el('small','',o.note));if(o.price)more.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
    const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);more.append(s)}
-   bigPrice(pr,o.price,o.usd,'','x');
+   bigPrice(pr,o.price,o.converted,'','x');
    row.append(el('p','t',o.title),pr,more);$('prices').append(row)}}}
 
 // ---- tips: grouped by stop in the route's order, each with its sources as links ----
@@ -413,7 +414,7 @@ const drawIndex=()=>{const box=$('votes');box.replaceChildren();$('vasof').textC
   a.append(el('h3','',v.question),el('p','',`${v.options.length} opciones · ${t.total} voto${t.total===1?'':'s'}`),el('p','b',v.status==='decided'?'Decidido: '+optTitle(v.chosen):ahead(t)));
   if(canWrite&&v.status==='open'&&!myVote(v))a.append(el('span','tag','Todavía no votaste'));box.append(a)}};
 const optCard=(v,o)=>{const r=optById.get(o.id)||{},c=el('div','opt'+(v.chosen===o.id?' win':''));c.append(el('h3','',r.title||''));
- bigPrice(c,r.price,r.usd,'amt','');
+ bigPrice(c,r.price,r.converted,'amt','');
  if(r.price)c.append(el('small','',`${r.source}, buscado el ${longDate(r.searched)}`));if(r.note)c.append(el('small','',r.note));
  for(const[list,cls]of[[o.pros,'pc'],[o.cons,'pc con']])if(list.length){const ul=el('ul',cls);for(const x of list)ul.append(el('li','',x));c.append(ul)}
  const a=link(r.link,r.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);c.append(s)}return c};
@@ -457,17 +458,20 @@ $('vdel').onclick=async()=>{const v=openV;if(v&&await vchange(v,i=>{delete i[v.i
 {const open=VOTES.filter(v=>v.status==='open').length;if(open){const a=$('vote-hint').firstChild;a.textContent=open===1?'Hay 1 votación abierta: votá acá.':`Hay ${open} votaciones abiertas: votá acá.`;$('vote-hint').hidden=false}}
 drawVotes();
 
-// ---- the currency switch: USD by default, the reader's choice kept on their device ----
+// ---- the currency switch: the trip's currency by default, the reader's choice kept on their device ----
 // Storage can be missing or throw inside the artifact's frame: then the choice lasts the visit.
+// Only "orig" is a choice to keep: anything else stored, as the "usd" of pages that converted
+// to dollars only, opens in the trip's currency.
 {const R=D.rates,KEY='viaje-moneda',sw=$('money');
  if(R&&R.currencies&&R.currencies.length){const keep=v=>{try{localStorage.setItem(KEY,v)}catch{}};
   const set=m=>{document.documentElement.dataset.money=m;for(const b of sw.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.money===m))};
+  sw.querySelector('[data-money=conv]').textContent=R.to.code;sw.setAttribute('aria-label',`Precios en ${R.to.name} o en la moneda original`);
   let was=null;try{was=localStorage.getItem(KEY)}catch{}
-  set(was==='orig'?'orig':'usd');sw.hidden=false;
+  set(was==='orig'?'orig':'conv');sw.hidden=false;
   sw.onclick=e=>{const b=e.target.closest('button');if(b){set(b.dataset.money);keep(b.dataset.money)}};
   const by=new Map();for(const c of R.currencies){if(!by.has(c.date))by.set(c.date,[]);by.get(c.date).push(c.code)}
   const when=[...by].map(([d,codes])=>`del ${longDate(d)}`+(by.size>1?` (${codes.join(', ')})`:''));
-  $('fxsrc').textContent=`Conversión aproximada a dólares: ${R.source}, cambio ${listOf(when)}. Es un cambio de referencia, no el que cobra un banco o una tarjeta.`;$('fxsrc').hidden=false}}
+  $('fxsrc').textContent=`Conversión aproximada a ${R.to.name}: ${R.source}, cambio ${listOf(when)}. Es un cambio de referencia, no el que cobra un banco o una tarjeta.`;$('fxsrc').hidden=false}}
 
 // ---- tabs, by hash ----
 const route=()=>{let want=location.hash.slice(1),sub=null;

@@ -40,19 +40,20 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 5). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 6). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 5,
+      "version": 6,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
       "dates": {"start": date, "end": date},   # the dates of Basics "Dates", nothing else
                                                # of that line: it can hold private remarks
       "total": str,                     # Page "Total:", written by hand
-      "total_usd": str,                 # its leading amount in USD, "≈ 1250 USD"; see below
+      "total_converted": str,           # its leading amount in the trip's currency, "≈ 1250
+                                        # USD"; see below
       "stops": [{
         "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
                         # (accents folded, lowercase, [a-z0-9-]), never the same twice. An id is
@@ -70,8 +71,8 @@ absent are null.
           "start": "HH:MM", "end": "HH:MM",
           "kind": "flight|lodging|car|train|bus|ferry|activity|other",
           "title": str,
-          "price": {"amount": str, "source": str, "searched": date, "usd": str}
-                   | {"text": str, "usd": str},
+          "price": {"amount": str, "source": str, "searched": date, "converted": str}
+                   | {"text": str, "converted": str},
           "link": str, "link_label": str,   # link_label: the text of a markdown link
           "notes": [str]
         }]
@@ -87,7 +88,7 @@ absent are null.
         "title": str,                   # the `Page` cell
         "note": str,                    # the `Page note` cell
         "price": str, "source": str, "searched": date,   # all three, or none
-        "usd": str,                     # the price's leading amount in USD, see below
+        "converted": str,               # the price's leading amount in the trip's currency
         "link": str, "link_label": str
       }],
       "map": {
@@ -128,6 +129,7 @@ absent are null.
                                         # the votes' WhatsApp text; read only when there is a vote
       "rates": null | {                 # the rates copy, when a price was converted with it
         "source": str,                  # "Frankfurter"
+        "to": {"code": str, "name": str},   # the trip's currency: "EUR", "euros"
         "currencies": [{"code": str, "date": date}]   # the ones used, each with its rate's date
       },
       "tips": [{                        # `## Tips`, one group per `###`: the route's stops in
@@ -148,9 +150,14 @@ absent are null.
       }]
     }
 
-A `usd` value is a price converted at the rates copy's rate, as the page shows it: "≈ 354 USD",
-whole dollars, or two decimals below 10 ("≈ 2,58 USD"); a point between thousands from 10.000 on
-("≈ 29.677 USD"). It is null when the price is already in USD, and when it cannot be converted
+The trip's currency is `Currency:` in `## Page`, one of PAGE_CURRENCIES' codes; with no such
+line, or the template's placeholder, it is USD. Any other value stops the run: a typo never
+becomes USD unnoticed.
+
+A `converted` value is a price converted to the trip's currency at the rates copy's rate, as the
+page shows it: "≈ 354 USD", whole units, or two decimals below 10 ("≈ 2,58 USD"); a point between
+thousands from 10.000 on ("≈ 29.677 USD"). It is null when the price is already in the trip's
+currency, and when it cannot be converted
 with certainty: no three-letter currency right after the leading amount, no rate for that
 currency, or a number not clearly written the trip file's way (`.` for thousands, `,` for at
 most two decimals: "14.714" is fourteen thousand, "59.63" and "1,500" are not clear). Each of
@@ -170,10 +177,12 @@ key is never read; a vote for a decision or an option not on the page is left ou
 a comment goes with a "ninguna" vote only and goes through the same screen as a note.
 
 The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"source": str,
-"base": "USD", "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
-currency one USD bought, and the date of that rate, which can differ between currencies. A
-currency with a bad entry is left out and reported. With no rates file, no usable rate, or no
-price to convert, `rates` is null, every `usd` is null and the page has no USD switch.
+"base": str, "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
+currency one unit of the base bought, and the date of that rate, which can differ between
+currencies. A base other than the trip's currency stops the run, since every conversion would be
+wrong. A currency with a bad entry is left out and reported. With no rates file, no usable rate,
+or no price to convert, `rates` is null, every `converted` is null and the page has no currency
+switch.
 
 A tip is one bullet, `- **Lead.** Text. (Oficial: [label](https://...), [label](https://...))`:
 a bold lead, optional text, then one or more sources at the end of the line, each in brackets,
@@ -239,7 +248,7 @@ from trip_page import (
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
 SLOT = "__TRIP__"
-VERSION = 5
+VERSION = 6
 SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
 VOTES_SUFFIX, RATES_SUFFIX = ".votes.json", ".rates.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
@@ -261,6 +270,7 @@ SECTION_TIPS = "Tips"
 
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
+CURRENCY_LINE = re.compile(r"^Currency:\s*(.*)$")
 BULLET = re.compile(r"^- (.*)$")
 COORDINATES = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
 BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
@@ -339,7 +349,11 @@ class VotesUnreadable(Exception):
 
 
 class RatesUnreadable(Exception):
-    """The rates file is not a JSON object of USD rates."""
+    """The rates file is not a JSON object of rates against the trip's currency."""
+
+
+class CurrencyUnknown(Exception):
+    """The trip file's `Currency:` is not one the page knows."""
 
 
 # --------------------------------------------------------------------------------------
@@ -704,6 +718,7 @@ def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -
 class Page:
     total: Line
     private_words: tuple[str, ...]
+    currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
     waypoints: list[Option]
     decided: list[Line]
@@ -728,6 +743,7 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
+    currency = DEFAULT_CURRENCY
     for line in body:
         if line.text.startswith("###"):
             break
@@ -735,6 +751,16 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
             total = Line(clean(match.group(1)), line.number)
         elif match := PRIVATE_WORDS.match(line.text):
             private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
+        elif (match := CURRENCY_LINE.match(line.text)) and (value := clean(match.group(1))):
+            # Left empty or as the template's placeholder, it is the default. Anything else
+            # must be a known code: a typo never falls back to USD unnoticed.
+            if value not in PAGE_CURRENCIES:
+                raise CurrencyUnknown(
+                    f"line {line.number}: Currency: '{value[:20]}' is not a currency the "
+                    f"page knows. Write one of {', '.join(PAGE_CURRENCIES)}, or leave the "
+                    f"line out for {DEFAULT_CURRENCY}"
+                )
+            currency = value
     subs = {heading.text: lines for heading, lines in parse_subsections(body)}
     stops = parse_table(subs.get(SUB_STOPS, []))
     if not stops:
@@ -753,6 +779,7 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
     return Page(
         total,
         private,
+        currency,
         stops,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
@@ -783,10 +810,14 @@ def traveller_names(travellers: str) -> tuple[str, ...]:
 
 
 # --------------------------------------------------------------------------------------
-# Prices in USD: converted here, at the rates copy's rates, so the page only shows them
+# Prices in the trip's currency: converted here, at the rates copy's rates, so the page only
+# shows them
 # --------------------------------------------------------------------------------------
 
-USD = "USD"
+# The currencies a page can convert to, with the name its Spanish text gives them. A trip
+# picks one with `Currency:`; adding one is a line here and nothing on the page.
+PAGE_CURRENCIES = {"USD": "dólares", "EUR": "euros", "UYU": "pesos uruguayos"}
+DEFAULT_CURRENCY = "USD"
 CURRENCY = re.compile(r"^[A-Z]{3}$")
 # A price's leading amount, as the page reads it: at most 12 other characters before the number
 # ("unos 5200 USD"), then the currency's three-letter code, if there is one.
@@ -795,13 +826,13 @@ LEADING_AMOUNT = re.compile(
 )
 # The trip file's way, and nothing else: `.` between thousands, `,` before one or two decimals.
 CLEAR_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$")
-CENTS_BELOW = Decimal(10)  # below 10 USD, two decimals; from 10 USD, whole dollars
+CENTS_BELOW = Decimal(10)  # below 10 units, two decimals; from 10, whole units
 GROUPED_FROM = 10_000  # "14.714", but "2436": four digits take no thousands point
 
 
 @dataclass(frozen=True, slots=True)
 class Rate:
-    per_usd: Decimal  # how many units of the currency one USD bought
+    per_unit: Decimal  # how many units of the currency one unit of the trip's currency bought
     day: date  # the date of that rate
 
 
@@ -815,9 +846,11 @@ def spanish(value: Decimal) -> str:
 
 @dataclass(slots=True)
 class Converter:
-    """A price's leading amount in USD, or None and a report line saying why not."""
+    """A price's leading amount in the trip's currency (`base`), or None and a report line
+    saying why not."""
 
     source: Safe
+    base: str  # a key of PAGE_CURRENCIES
     rates: dict[str, Rate]
     report: Report
     used: set[str] = field(default_factory=set)
@@ -825,7 +858,7 @@ class Converter:
     def convert(self, text: str, line: int) -> Safe | None:
         match = LEADING_AMOUNT.match(text)
         currency = match.group("currency") if match else None
-        if currency == USD:
+        if currency == self.base:
             return None
         if match is None or currency is None:
             reason = "no currency right after its amount" if match else "it starts with no amount"
@@ -836,13 +869,13 @@ class Converter:
         else:
             self.used.add(currency)
             number = Decimal(match.group("number").replace(".", "").replace(",", "."))
-            value = number / self.rates[currency].per_usd
+            value = number / self.rates[currency].per_unit
             step = Decimal("0.01") if value < CENTS_BELOW else Decimal(1)
             rounded = value.quantize(step, ROUND_HALF_UP)
             if rounded >= CENTS_BELOW:
                 rounded = value.quantize(Decimal(1), ROUND_HALF_UP)
-            return Safe(f"≈ {spanish(rounded)} {USD}")
-        self.report.note(line, f"price not converted to USD ({reason}), shown as written")
+            return Safe(f"≈ {spanish(rounded)} {self.base}")
+        self.report.note(line, f"price not converted to {self.base} ({reason}), shown as written")
         return None
 
     def json(self) -> dict | None:
@@ -851,15 +884,18 @@ class Converter:
             return None
         return {
             "source": self.source,
+            "to": {"code": Safe(self.base), "name": Safe(PAGE_CURRENCIES[self.base])},
             "currencies": [
                 {"code": Safe(code), "date": self.rates[code].day} for code in sorted(self.used)
             ],
         }
 
 
-def read_rates(text: str, screener: Screener) -> Converter | None:
-    """The rates file's usable rates, or None when it has none. A bad currency is reported and
-    left out; a file that is not {"source", "base": "USD", "rates": {...}} is unreadable."""
+def read_rates(text: str, screener: Screener, base: str) -> Converter | None:
+    """The rates file's usable rates against `base`, the trip's currency, or None when it has
+    none. A bad currency is reported and left out; a file that is not {"source", "base",
+    "rates": {...}} is unreadable, and so is one against another currency than `base`: its
+    conversions would be wrong."""
     try:
         document = json.loads(text, parse_float=Decimal)
     except json.JSONDecodeError as error:
@@ -868,12 +904,18 @@ def read_rates(text: str, screener: Screener) -> Converter | None:
         ) from None
     if (
         not isinstance(document, dict)
-        or document.get("base") != USD
+        or not isinstance(document.get("base"), str)
+        or not CURRENCY.match(document["base"])
         or not isinstance(document.get("source"), str)
         or not isinstance(document.get("rates"), dict)
     ):
         raise RatesUnreadable(
-            'the rates file is not {"source": ..., "base": "USD", "rates": {...}}'
+            'the rates file is not {"source": ..., "base": <currency code>, "rates": {...}}'
+        )
+    if document["base"] != base:
+        raise RatesUnreadable(
+            f"the rates copy is against {document['base']}, the trip's currency is {base}: "
+            f"write it again with scripts/fx_rates.py <trip.md> --base {base} <codes>"
         )
     report = screener.report
     source = screen_copied(
@@ -886,7 +928,7 @@ def read_rates(text: str, screener: Screener) -> Converter | None:
         rate = entry.get("rate") if isinstance(entry, dict) else None
         day = entry.get("date") if isinstance(entry, dict) else None
         day = parse_iso(day) if isinstance(day, str) else None
-        if not CURRENCY.match(code) or code == USD:
+        if not CURRENCY.match(code) or code == base:
             report.notes.append(
                 f"rates file: '{code[:12]}' left out: not a currency code to convert"
             )
@@ -898,9 +940,9 @@ def read_rates(text: str, screener: Screener) -> Converter | None:
         else:
             rates[code] = Rate(Decimal(rate), day)
     if not rates:
-        report.notes.append("rates file: no usable rate, the page has no USD switch")
+        report.notes.append("rates file: no usable rate, the page has no currency switch")
         return None
-    return Converter(source, rates, report)
+    return Converter(source, base, rates, report)
 
 
 # --------------------------------------------------------------------------------------
@@ -913,7 +955,7 @@ def option_json(
     section: Section,
     group: Safe | None,
     screener: Screener,
-    usd: Converter | None = None,
+    fx: Converter | None = None,
 ) -> dict | None:
     cells = row.cells
     if not cells.get(COL_PAGE, "").strip():
@@ -969,7 +1011,7 @@ def option_json(
         "price": price,
         "source": source,
         "searched": searched,
-        "usd": usd.convert(price.text, row.line) if usd and price else None,
+        "converted": fx.convert(price.text, row.line) if fx and price else None,
         "link": link,
         "link_label": label,
     }
@@ -979,7 +1021,7 @@ LEG_PREFIX = re.compile(r"^Leg\s+\d+\s*,\s*", re.IGNORECASE)
 
 
 def options_json(
-    parts: dict[str, list[Line]], screener: Screener, usd: Converter | None = None
+    parts: dict[str, list[Line]], screener: Screener, fx: Converter | None = None
 ) -> list[dict]:
     found = []
     for name, section in OPTION_SECTIONS.items():
@@ -1003,7 +1045,7 @@ def options_json(
             groups.append((group, lines))
         for group, lines in groups:
             for row in parse_table(lines):
-                option = option_json(row, section, group, screener, usd)
+                option = option_json(row, section, group, screener, fx)
                 if option:
                     found.append((row.line, option))
     # A `Page id` on two rows could send a vote to either: no vote may point at it.
@@ -1046,11 +1088,11 @@ def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | No
     return {"title": None, "text": whole}
 
 
-def price_json(value: Line, screener: Screener, usd: Converter | None = None) -> dict | None:
+def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> dict | None:
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
         return None
-    converted = usd.convert(safe.text, value.number) if usd else None
+    converted = fx.convert(safe.text, value.number) if fx else None
     match = PRICE_LINE.match(safe.text)
     searched = parse_iso(match.group("date")) if match else None
     if match and searched is None:
@@ -1060,12 +1102,12 @@ def price_json(value: Line, screener: Screener, usd: Converter | None = None) ->
             value.number,
             "a price line with no readable source and search date is shown as written",
         )
-        return {"text": safe, "usd": converted}
+        return {"text": safe, "converted": converted}
     return {
         "amount": Safe(match.group("amount").strip()),
         "source": Safe(match.group("source").strip()),
         "searched": searched,
-        "usd": converted,
+        "converted": converted,
     }
 
 
@@ -1081,7 +1123,7 @@ def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
 
 
 def days_json(
-    text: str, stops: list[Stop], screener: Screener, usd: Converter | None = None
+    text: str, stops: list[Stop], screener: Screener, fx: Converter | None = None
 ) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
@@ -1110,7 +1152,7 @@ def days_json(
                     "end": again(Line(item.end, item.line), "a time"),
                     "kind": item.kind,
                     "title": title,
-                    "price": price_json(item.price, screener, usd) if item.price else None,
+                    "price": price_json(item.price, screener, fx) if item.price else None,
                     "link": link,
                     "link_label": label,
                     "notes": [n for n in (again(note, "a note") for note in item.notes) if n],
@@ -2192,8 +2234,8 @@ def build(
     if not stops:
         raise PageMissing("no stop in '### Stops' passed the checks: see the report")
     waypoints = parse_waypoints(page.waypoints, stops, screener)
-    usd = read_rates(rates, screener) if rates is not None else None
-    days, header = days_json(text, stops, screener, usd)
+    fx = read_rates(rates, screener, page.currency) if rates is not None else None
+    days, header = days_json(text, stops, screener, fx)
     decided = [
         card
         for line in page.decided
@@ -2207,8 +2249,8 @@ def build(
     ]
     note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
-    total_usd = usd.convert(total.text, page.total.number) if usd and total else None
-    options = options_json(parts, screener, usd)
+    total_converted = fx.convert(total.text, page.total.number) if fx and total else None
+    options = options_json(parts, screener, fx)
     decisions = votes_json(
         page.votes, {o["id"].text for o in options if o["id"] is not None}, screener
     )
@@ -2226,12 +2268,16 @@ def build(
             report.notes.append("votes file not read: the trip file has no vote on the page")
     link = site_link(parts, screener) if decisions else None
     tips = tips_json(parts, stops, screener)
-    rates_json = usd.json() if usd else None
+    rates_json = fx.json() if fx else None
     if rates_json:
         used = ", ".join(f"{c['code'].text} of {c['date']}" for c in rates_json["currencies"])
-        report.notes.append(f"prices in USD at {rates_json['source'].text} rates: {used}")
-    elif usd:
-        report.notes.append("rates file read, but no price needed it: the page has no USD switch")
+        report.notes.append(
+            f"prices in {page.currency} at {rates_json['source'].text} rates: {used}"
+        )
+    elif fx:
+        report.notes.append(
+            "rates file read, but no price needed it: the page has no currency switch"
+        )
 
     countries = load_shapes(countries_file, "countries")
     regional, sides, positions = map_json(stops, waypoints, countries, report)
@@ -2259,7 +2305,7 @@ def build(
         "updated": header["updated"],
         "dates": header["dates"],
         "total": total,
-        "total_usd": total_usd,
+        "total_converted": total_converted,
         "stops": stop_json,
         "days": days,
         "decided": decided,
@@ -2367,7 +2413,14 @@ def main(argv: list[str] | None = None) -> int:
         document, report = build(
             args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes, rates
         )
-    except (PageMissing, AtlasMissing, NotesUnreadable, VotesUnreadable, RatesUnreadable) as error:
+    except (
+        PageMissing,
+        AtlasMissing,
+        NotesUnreadable,
+        VotesUnreadable,
+        RatesUnreadable,
+        CurrencyUnknown,
+    ) as error:
         print(f"trip-site: {error}", file=sys.stderr)
         return 2
     data_path.write_text(document, encoding="utf-8")

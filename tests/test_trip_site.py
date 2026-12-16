@@ -250,7 +250,7 @@ def test_an_option_shows_its_page_title_note_price_source_date_and_link(lisboa):
         "price": "2.40 EUR",
         "source": "Kombo",
         "searched": "2026-12-14",
-        "usd": None,
+        "converted": None,
         "link": "https://example.com/tren-sintra",
         "link_label": "enlace de afiliado",
     }
@@ -310,7 +310,7 @@ def test_a_price_line_is_split_into_amount_source_and_search_date(lisboa):
         "amount": "812 USD",
         "source": "Skiplagged",
         "searched": "2026-12-09",
-        "usd": None,
+        "converted": None,
     }
 
 
@@ -583,7 +583,7 @@ def test_the_command_writes_the_json_and_the_page_and_prints_the_report(atlas, t
     printed = capsys.readouterr().out
     assert status == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 5
+    assert data["version"] == 6
     assert slot(page.read_text(encoding="utf-8")) == data
     assert f"trip-site: wrote {out}" in printed
     assert f"trip-site: wrote {page}" in printed
@@ -738,7 +738,7 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
     assert data["dates"]["start"] is None and data["dates"]["end"] is None
     assert data["days"][0]["items"][0]["price"] == {
         "text": "600 USD (Kiwi, searched 2026-02-30)",
-        "usd": None,
+        "converted": None,
     }
     assert "line 5: Dates holds a date that does not exist" in report
     assert "the price line's date does not exist, shown as written" in report
@@ -1099,7 +1099,10 @@ def test_a_price_line_without_a_source_and_date_is_flagged(atlas):
     days = "### Day 1, 2027-03-12\n\n- [activity] Museo\n  - price: 12 EUR en la puerta\n"
     data, report = run(trip(LISBOA_STOP, days=days), atlas)
 
-    assert data["days"][0]["items"][0]["price"] == {"text": "12 EUR en la puerta", "usd": None}
+    assert data["days"][0]["items"][0]["price"] == {
+        "text": "12 EUR en la puerta",
+        "converted": None,
+    }
     assert "a price line with no readable source and search date is shown as written" in report
 
 
@@ -1506,6 +1509,7 @@ def rates_file(rates: dict | None = None, **top: object) -> str:
 def converter(report: Report) -> Converter:
     return Converter(
         Safe("Frankfurter"),
+        "USD",
         {code: Rate(Decimal(rate), date.fromisoformat(day)) for code, (rate, day) in RATES.items()},
         report,
     )
@@ -1565,15 +1569,15 @@ def test_the_costa_fixture_in_usd_everywhere_a_price_line_is_drawn(atlas):
     data, report = run_with_rates(COSTA_SITE.read_text(encoding="utf-8"), atlas, rates_file())
 
     assert data["total"] == "52.000 UYU para los dos, sin vuelos"
-    assert data["total_usd"] == "≈ 1250 USD"
-    assert {o["id"]: (o["price"], o["usd"]) for o in data["options"]} == {
+    assert data["total_converted"] == "≈ 1250 USD"
+    assert {o["id"]: (o["price"], o["converted"]) for o in data["options"]} == {
         None: ("1.250 USD", None),
         "posada": ("14.714 UYU por dos noches (7.357 cada una)", "≈ 354 USD"),
         "hostel": ("59.63 EUR por noche", None),
         "omnibus": ("2,40 EUR", "≈ 2,58 USD"),
         "remise": ("3.500 ARS", None),
     }
-    assert [item["price"]["usd"] for day in data["days"] for item in day["items"]] == [
+    assert [item["price"]["converted"] for day in data["days"] for item in day["items"]] == [
         None,
         "≈ 354 USD",
         "≈ 2,58 USD",
@@ -1581,6 +1585,7 @@ def test_the_costa_fixture_in_usd_everywhere_a_price_line_is_drawn(atlas):
     ]
     assert data["rates"] == {
         "source": "Frankfurter",
+        "to": {"code": "USD", "name": "dólares"},
         "currencies": [
             {"code": "EUR", "date": "2026-12-16"},
             {"code": "UYU", "date": "2026-12-15"},
@@ -1603,9 +1608,9 @@ def run_with_rates(text: str, atlas: Path, rates: str) -> tuple[dict, str]:
 def test_without_a_rates_file_no_price_is_converted_and_the_page_has_no_switch(atlas):
     data, report = run(COSTA_SITE.read_text(encoding="utf-8"), atlas)
 
-    assert data["rates"] is None and data["total_usd"] is None
-    assert all(option["usd"] is None for option in data["options"])
-    assert all(item["price"]["usd"] is None for day in data["days"] for item in day["items"])
+    assert data["rates"] is None and data["total_converted"] is None
+    assert all(option["converted"] is None for option in data["options"])
+    assert all(item["price"]["converted"] is None for day in data["days"] for item in day["items"])
     assert "USD" not in report.replace("1.250 USD", "")
 
 
@@ -1613,7 +1618,7 @@ def test_a_currency_missing_from_the_rates_file_is_not_converted(atlas):
     rates = rates_file({"EUR": RATES["EUR"]})
     data, report = run_with_rates(COSTA_SITE.read_text(encoding="utf-8"), atlas, rates)
 
-    assert data["total_usd"] is None
+    assert data["total_converted"] is None
     assert data["rates"]["currencies"] == [{"code": "EUR", "date": "2026-12-16"}]
     assert "price not converted to USD (the rates copy has no rate for UYU)" in report
 
@@ -1647,22 +1652,22 @@ def test_with_no_usable_rate_the_page_has_no_switch(atlas):
     rates = rates_file({"UYU": ("41.6", "ayer")})
     data, report = run_with_rates(COSTA_SITE.read_text(encoding="utf-8"), atlas, rates)
 
-    assert data["rates"] is None and data["total_usd"] is None
-    assert "rates file: no usable rate, the page has no USD switch" in report
+    assert data["rates"] is None and data["total_converted"] is None
+    assert "rates file: no usable rate, the page has no currency switch" in report
 
 
 def test_a_trip_priced_in_usd_only_has_no_switch_even_with_rates(atlas):
     data, report = run_with_rates(PACIFICO_SITE.read_text(encoding="utf-8"), atlas, rates_file())
 
     assert data["rates"] is None
-    assert "rates file read, but no price needed it: the page has no USD switch" in report
+    assert "rates file read, but no price needed it: the page has no currency switch" in report
 
 
 def test_the_rates_source_is_screened_like_other_copied_text(atlas):
     rates = rates_file(source="Llamar a Inés al 099 123 456")
     data, report = run_with_rates(COSTA_SITE.read_text(encoding="utf-8"), atlas, rates)
 
-    assert data["rates"] is None and data["total_usd"] is None
+    assert data["rates"] is None and data["total_converted"] is None
     assert "rates file: rates not used" in report
 
 
@@ -1671,7 +1676,7 @@ def test_the_rates_source_is_screened_like_other_copied_text(atlas):
     [
         (b"{not json", "the rates file is not JSON"),
         (b"[]", "the rates file is not"),
-        (rates_file(base="EUR").encode(), "the rates file is not"),
+        (rates_file(base="EUR").encode(), "the rates copy is against EUR"),
         (b'{"source": "Frankfurter", "base": "USD", "rates": []}', "the rates file is not"),
         (b'{"source": "caf\xe9"}', "not UTF-8 text"),
     ],
@@ -1697,7 +1702,7 @@ def test_the_command_reads_the_rates_copy_next_to_the_trip_file(atlas, tmp_path,
 
     assert main([str(trip_file), "--atlas", str(atlas)]) == 0
     data = json.loads((tmp_path / "x.site.json").read_text(encoding="utf-8"))
-    assert data["total_usd"] == "≈ 1250 USD"
+    assert data["total_converted"] == "≈ 1250 USD"
     assert slot((tmp_path / "x.site.html").read_text(encoding="utf-8"))["rates"] == data["rates"]
     assert "read the rates copy" in capsys.readouterr().out
 
@@ -1980,3 +1985,104 @@ def test_the_label_of_a_dropped_link_inside_a_tip_is_flagged_like_text(atlas):
     assert {"text": "la de Ana", "link": None} in tips[0]["tips"][0]["text"]
     assert "a tip's text holds 'Ana'" in report
     assert "ana@" not in json.dumps(tips)
+
+
+# ---------------------------------------------------------------------------------------
+# The trip's currency: `Currency:` in `## Page`, USD when there is none
+# ---------------------------------------------------------------------------------------
+
+# Frankfurter's real rates of 2026-12-16 against EUR, as `fx_rates.py --base EUR` writes them.
+EUR_RATES = {"USD": ("1.0746", "2026-12-16"), "UYU": ("44.74", "2026-12-16")}
+
+
+def in_currency(text: str, line: str) -> str:
+    """The trip file with `line` put in `## Page`, right before its `Total:`."""
+    return text.replace("\nTotal:", f"\n{line}\nTotal:", 1)
+
+
+def test_a_eur_trip_converts_to_eur_and_leaves_its_euro_prices_as_written(atlas):
+    text = in_currency(COSTA_SITE.read_text(encoding="utf-8"), "Currency: EUR")
+
+    data, report = run_with_rates(text, atlas, rates_file(EUR_RATES, base="EUR"))
+
+    assert data["total_converted"] == "≈ 1162 EUR"  # 52.000 UYU / 44.74
+    assert {o["id"]: (o["price"], o["converted"]) for o in data["options"]} == {
+        None: ("1.250 USD", "≈ 1163 EUR"),  # 1.250 USD / 1.0746
+        "posada": ("14.714 UYU por dos noches (7.357 cada una)", "≈ 329 EUR"),  # / 44.74
+        "hostel": ("59.63 EUR por noche", None),  # already in euros: not converted, not reported
+        "omnibus": ("2,40 EUR", None),
+        "remise": ("3.500 ARS", None),
+    }
+    assert data["rates"] == {
+        "source": "Frankfurter",
+        "to": {"code": "EUR", "name": "euros"},
+        "currencies": [
+            {"code": "USD", "date": "2026-12-16"},
+            {"code": "UYU", "date": "2026-12-16"},
+        ],
+    }
+    assert "prices in EUR at Frankfurter rates: USD of 2026-12-16, UYU of 2026-12-16" in report
+    assert "price not converted to EUR (the rates copy has no rate for ARS)" in report
+    assert "59.63" not in report
+
+
+def test_a_trip_with_no_currency_line_converts_to_usd_as_before(atlas):
+    data, _ = run_with_rates(COSTA_SITE.read_text(encoding="utf-8"), atlas, rates_file())
+
+    assert data["version"] == 6
+    assert data["total_converted"] == "≈ 1250 USD"
+    assert data["rates"]["to"] == {"code": "USD", "name": "dólares"}
+
+
+def test_the_templates_placeholder_currency_means_usd(atlas):
+    text = in_currency(COSTA_SITE.read_text(encoding="utf-8"), "Currency: <EUR, or USD>")
+
+    data, _ = run_with_rates(text, atlas, rates_file())
+
+    assert data["rates"]["to"]["code"] == "USD"
+
+
+@pytest.mark.parametrize(
+    ("trip_line", "rates", "said"),
+    [
+        (
+            "Currency: EUR",
+            rates_file(),
+            "the rates copy is against USD, the trip's currency is EUR",
+        ),
+        ("", rates_file(EUR_RATES, base="EUR"), "against EUR, the trip's currency is USD"),
+    ],
+)
+def test_a_rates_copy_against_another_currency_is_refused(
+    atlas, tmp_path, capsys, trip_line, rates, said
+):
+    trip = tmp_path / "x.md"
+    trip.write_text(
+        in_currency(COSTA_SITE.read_text(encoding="utf-8"), trip_line), encoding="utf-8"
+    )
+    (tmp_path / "x.rates.json").write_text(rates, encoding="utf-8")
+
+    assert main([str(trip), "--atlas", str(atlas)]) == 2
+    err = capsys.readouterr().err
+    assert said in err and "fx_rates.py" in err
+    assert not (tmp_path / "x.site.json").exists() and not (tmp_path / "x.site.html").exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("XYZ", "'XYZ' is not a currency the page knows"),
+        ("eur", "'eur' is not a currency the page knows"),
+        ("euros", "'euros' is not a currency the page knows"),
+        ("EUR, USD", "'EUR, USD' is not a currency the page knows"),
+    ],
+)
+def test_a_currency_line_it_does_not_know_stops_the_render(atlas, tmp_path, capsys, value, said):
+    trip = tmp_path / "x.md"
+    text = in_currency(COSTA_SITE.read_text(encoding="utf-8"), f"Currency: {value}")
+    trip.write_text(text, encoding="utf-8")
+
+    assert main([str(trip), "--atlas", str(atlas)]) == 2
+    err = capsys.readouterr().err
+    assert said in err and "USD, EUR, UYU" in err
+    assert not (tmp_path / "x.site.json").exists()

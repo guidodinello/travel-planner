@@ -36,7 +36,7 @@ details, a booking reference or a street address is left out and reported.
 | Mapa | `## Page` "Stops" and "Waypoints" |
 | Día por día | "Day by day" |
 | Precios | `## Page` `Total:`; the rows of "Flights", "Lodging" and "Transport" with a `Page` cell |
-| Prices in USD | Each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
+| Prices in the trip's currency | `## Page` `Currency:` (USD without it); each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
 | Falta decidir | `## Page` "Decided"; "To decide", or without it the unchecked "Open questions" |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
 | Tips | `## Tips`: one group per stop in the route's order, each tip with its sources (`Oficial`, `Viajeros` or `Guía`) as links; a tip with no such source with an https link is left out |
@@ -117,18 +117,24 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      option is no longer on the page is not counted and is reported; it needs no change.
 
 3. **Refresh the rates copy, then render.**
-   - `scripts/fx_rates.py trips/<trip>.md EUR UYU`, with the currency code of every price on
-     the page other than USD. It asks Frankfurter's v2 API for those codes and nothing else and
-     writes `trips/<trip>.rates.json`: each rate against USD with its own date. If it fails it
-     says why and leaves the old copy as it was: tell the owner, and render with the old copy
-     or, with none, without the USD switch.
+   - `scripts/fx_rates.py trips/<trip>.md --base <Currency> USD UYU`, with `--base` the trip
+     file's `## Page` `Currency:` (left out, or `--base USD`, when the trip has none) and the
+     currency code of every price on the page other than that one. It asks Frankfurter's v2
+     API for those codes and nothing else and writes `trips/<trip>.rates.json`: each rate
+     against the base with its own date. If it fails it says why and leaves the old copy as it
+     was: tell the owner, and render with the old copy or, with none, without the currency
+     switch.
+   - A `Currency:` other than USD, EUR or UYU stops `trip_site.py` with the line: ask the owner
+     which currency was meant. A rates copy against another currency than the trip's also
+     stops it ("the rates copy is against USD, the trip's currency is EUR"): run `fx_rates.py`
+     again with the right `--base`, never edit the copy.
    - `scripts/trip_site.py trips/<trip>.md`. It refuses to write anywhere git does not ignore,
      and reads `trips/<trip>.notes.json`, `trips/<trip>.votes.json` and
      `trips/<trip>.rates.json` if they exist.
    - A price is converted only when it is certain: a three-letter currency right after the
      leading amount, a rate for it, and the number written the trip file's way (`14.714` for
      thousands, `2,40` for decimals). Anything else is shown as written and reported as `price
-     not converted to USD (...)`; `no rate for XYZ` means running `fx_rates.py` again with
+     not converted to <currency> (...)`; `no rate for XYZ` means running `fx_rates.py` again with
      that code. A number such as `59.63` is not guessed: if the owner wants it converted,
      write it the trip file's way in the trip file and render again.
 
@@ -197,10 +203,11 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    - **A vote can be traced by its timing.** On a page with few readers, the owner (and anyone
      who can read the database) sees when a vote document was last written, and can match an
      unnamed WhatsApp vote or a change to a person. Say so if the family asks who sees what.
-   - Prices start in USD, marked "≈", with the price as it was found right below it, source
-     and date included; a price already in USD shows as it is. The "USD · Original" switch in
-     the header shows every price as it was found, and the reader's device remembers the
-     choice. The footer says the rate is Frankfurter's of the date shown: a reference rate, not
+   - Prices start in the trip's currency (`Currency:`, USD without it), marked "≈", with the
+     price as it was found right below it, source and date included; a price already in that
+     currency shows as it is. The "EUR · Original" switch in the header (its first button is
+     the trip's currency) shows every price as it was found, and the reader's device remembers
+     the choice; a reader who chose dollars on an older page lands on the trip's currency. The footer says the rate is Frankfurter's of the date shown: a reference rate, not
      what a bank or a card charges. A price the report lists as not converted shows as written
      in both.
    - Tips: advice for each stop, each with the page it came from. The page says in words which
