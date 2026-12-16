@@ -951,6 +951,9 @@ def read_rates(text: str, screener: Screener, base: str) -> Converter | None:
 # --------------------------------------------------------------------------------------
 
 
+SOURCE_LEFT_OUT = "source left out, the option stays"
+
+
 def option_json(
     row: Option,
     section: Section,
@@ -989,15 +992,21 @@ def option_json(
             if price is None or source is None:
                 return None
     elif cells.get(COL_SOURCE, "").strip():
+        # No price: the source is information only, so a refused one goes and the option stays.
         searched = parse_iso(cells.get(COL_SEARCHED, ""))
         if searched is None:
             screener.report.note(row.line, "source left out: it needs a yyyy-mm-dd Searched date")
         else:
-            source = screener.text(
-                Line(cells[COL_SOURCE], row.line), "a source", "option dropped (its source)"
-            )
+            reported = len(screener.report.omitted)
+            source = screener.text(Line(cells[COL_SOURCE], row.line), "a source", SOURCE_LEFT_OUT)
             if source is None:
-                return None
+                searched = None
+                if not any(
+                    SOURCE_LEFT_OUT in entry for entry in screener.report.omitted[reported:]
+                ):
+                    screener.report.note(
+                        row.line, f"{SOURCE_LEFT_OUT}: nothing readable was left once screened"
+                    )
     link, label = screener.link(
         Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
     )

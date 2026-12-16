@@ -744,6 +744,32 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
     assert "the price line's date does not exist, shown as written" in report
 
 
+@pytest.mark.parametrize(
+    ("written", "reported"),
+    [
+        ("Horario del operador, ref 40123456789", "source left out, the option stays"),
+        ("https://example.com/horario", "source left out, the option stays"),
+        ("**", "source left out, the option stays: nothing readable was left once screened"),
+    ],
+)
+def test_on_a_row_with_no_price_a_refused_source_goes_and_the_option_stays(
+    atlas, written, reported
+):
+    transport = (
+        "## Transport\n\n### Leg 1, Centro a Puerto\n\n"
+        "| Mode | Price | Source | Searched | Link | Page |\n|---|---|---|---|---|---|\n"
+        f"| bus | | {written} | 2026-12-16 | https://example.com/bus | Bus 1 |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace("## Page", transport + "## Page")
+    data, report = run(text, atlas)
+    [option] = data["options"]
+
+    assert (option["title"], option["link"]) == ("Bus 1", "https://example.com/bus")
+    assert option["source"] is option["searched"] is None
+    assert reported in report
+    assert "40123456789" not in json.dumps(data) and "horario" not in json.dumps(data)
+
+
 def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
     transport = (
         "## Transport\n\n### Leg 1, <desde> a <hasta>\n\n"
