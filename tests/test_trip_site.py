@@ -1281,6 +1281,20 @@ def test_a_page_id_on_two_rows_is_dropped_from_both(atlas):
     assert "'Page id' hotel-a is on 2 rows" in report
 
 
+def test_a_page_id_shaped_like_a_booking_code_is_dropped_and_the_option_stays(atlas):
+    data, report = run(voting(vote()).replace("| casa-b |", "| casa-zx81qp |"), atlas)
+
+    assert [o["id"] for o in data["options"]] == ["hotel-a", None]
+    assert "zx81qp" not in json.dumps(data)
+    assert "'Page id' dropped, no vote can point at this option: a part mixes letters" in report
+
+
+def test_short_ids_with_a_digit_are_kept(atlas):
+    data, _ = run(voting(vote(vote_id="leg1-dia-2")), atlas)
+
+    assert data["votes"][0]["id"] == "leg1-dia-2"
+
+
 def test_ninguna_cannot_be_a_page_id(atlas):
     data, report = run(voting(vote()).replace("| casa-b |", "| ninguna |"), atlas)
 
@@ -1318,7 +1332,9 @@ def test_a_planted_value_in_a_vote_never_reaches_the_json_and_is_reported(atlas,
     assert where in report.text()
 
 
-@pytest.mark.parametrize("bad_id", ["reserva-zx81qp-x1234567", "casa-de-ana"])
+@pytest.mark.parametrize(
+    "bad_id", ["reserva-zx81qp-x1234567", "zx81qp", "hotel-qwe789", "casa-de-ana"]
+)
 def test_an_id_is_screened_like_text(atlas, bad_id):
     data, report = run(voting(vote(vote_id=bad_id)), atlas)
 
@@ -1427,6 +1443,7 @@ def test_the_command_reads_the_votes_copy_next_to_the_trip_file(atlas, tmp_path,
     ("link", "kept"),
     [
         ("https://claude.ai/public/artifacts/abc", True),
+        ("https://claude.ai/public/artifacts/8f14e45f-ceea-467a-9575-0a1f2b3c4d5e", True),
         ("https://example.com/claude.ai/abc", False),
         ("http://claude.ai/public/artifacts/abc", False),
         ("<the artifact's claude.ai link>", False),

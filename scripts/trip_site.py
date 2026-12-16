@@ -216,6 +216,7 @@ BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
 FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NIGHTS = re.compile(r"^\d{1,3}$")
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
+ID_CODE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9]{5,}$")
 COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
 
 TRANSPORT = (Kind.FLIGHT, Kind.TRAIN, Kind.BUS, Kind.CAR, Kind.FERRY)
@@ -424,6 +425,13 @@ class Screener:
         text = value.text.strip()
         if not ID.match(text):
             self.report.note(value.number, f"{dropped}: an id is a-z, 0-9 and '-', at most 40")
+            return None
+        # The booking-code rule looks for capitals, which an id never has: a part mixing letters
+        # and digits (zx81qp) is read as a code.
+        if any(ID_CODE.match(part) for part in text.split("-")):
+            self.report.omit(
+                value.number, dropped, "a part mixes letters and digits, like a booking reference"
+            )
             return None
         safe = self.text(Line(text, value.number), what, dropped)
         return safe if safe is not None and safe.text == text else None
