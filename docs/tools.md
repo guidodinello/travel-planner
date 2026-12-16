@@ -375,9 +375,10 @@ Notes from the last check:
     `google-maps` only when `transitous` lacks the operator and the session has it.
   - Smoke case, changed 2026-12-16: Napoli P. Garibaldi to Sorrento by coordinates, as EAV's
     timetable runs to 2030; the earlier Rome case would have failed once ATAC's feed ended. On
-    2027-02-10 it returned 5 journeys on EAV line 1. The same query with Sorrento's
-    coordinates guessed about 150 m off (40.6262,14.3753, 10:00) returned no journey and no
-    place with a time zone.
+    2027-02-10 09:00 (40.8522,14.2729 to 40.624906,14.374836) it returned 5 journeys on EAV
+    line 1. An earlier request for 2027-02-10 10:00 from 40.8526,14.2730 to 40.6262,14.3753,
+    through the server as merged in #49, returned no journey and no place with a time zone;
+    why was not tested.
   - **Coverage depends on each operator's published dates.** The API reports only the window
     of everything loaded (on 2026-12-16 a date in June 2028 answered 400, "outside of loaded
     timetable window [2026-11-15 00:00, 2027-12-16 00:00["), not each operator's. Napoli
