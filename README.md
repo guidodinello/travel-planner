@@ -34,7 +34,8 @@ Which source is enabled in a category is decided by measurement, not by reading:
 
 The [source registry](docs/tools.md) is the one place that says which version is pinned, where
 its docs are, when it was last checked and whether it works. It also lists what was tried and
-dropped (Reddit without an API key) and why, and each source's security gate verdict.
+dropped (Reddit: no API key, and new API access closed on 2026-10-31) and why, and each source's
+security gate verdict. The Reddit investigation is in [docs/reddit.md](docs/reddit.md).
 
 **Not yet verified:** the `new-trip` skill has not run end to end. The registry has the
 details. If the first real run shows a mistake, fix it there and in the configuration.
