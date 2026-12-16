@@ -574,6 +574,39 @@
       "journeys.0.departs"
     ]
   },
+  "italy-strikes": {
+    "tool": "strikes",
+    "arguments": {
+      "start": "{today-60|%Y-%m-%d}",
+      "end": "{today-1|%Y-%m-%d}",
+      "sectors": [
+        "air"
+      ]
+    },
+    "expect": [
+      {
+        "path": "strikes",
+        "min_length": 1
+      },
+      {
+        "path": "calendars.MIT.rows_read",
+        "greater_than": 0
+      },
+      {
+        "path": "calendars.CGSSE.rows_read",
+        "greater_than": 0
+      },
+      {
+        "path": "attribution",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "count",
+      "calendars.MIT.copied_at",
+      "calendars.CGSSE.copied_at"
+    ]
+  },
   "italian-trains": {
     "tool": "search_train_journeys",
     "arguments": {
