@@ -355,19 +355,38 @@ Notes from the last check:
     country, areas (region, province, town), time zone and the `place` value to pass on.
     `plan_journey` is one `/api/v6/plan` request with `detailedLegs=false`: the local time is
     sent with the place's own offset (so the summer time change on 2027-03-28 is handled), and
-    every time comes back converted from UTC to the place's local time. An answer whose place
-    is in another time zone than the one given is an error. No retry, no paging.
+    a time the change skips or repeats (02:30 on that night or on 2027-10-31) is refused.
+    Every time comes back converted from UTC to the local time of the place it belongs to; a
+    time in another zone than the one given names its zone. The zone is checked at the place the
+    time was given for (the start, or the end with `arrive_by`) or, when that place is
+    coordinates, at the nearest stop in the answer: if it is not the one given, the answer is
+    an error. When neither has a zone, the answer says the zone was not checked
+    (`zone_check`), and names the other end's zone if it has one; the other end is never used
+    for the check, as a journey can cross a zone line.
+    Every plan says it holds only the few journeys near the time asked (`shown`), and
+    `find_place` says when it returned as many matches as it asked for (`capped`). No retry,
+    no paging, no redirect: a 3xx is an error and the other host is never asked.
   - Usage policy, read 2026-12-16: open-source licence (this repo is MIT since this change),
     not commercial, light on resources (more than 720 `/plan` requests a day needs agreeing
     with them), a User-Agent with app, version and contact, and a visible link to
     https://transitous.org/sources/ plus OpenStreetMap's attribution. The User-Agent is
     `travel-planner-transit/0.1.0 (+https://github.com/guidodinello/travel-planner)`, the
     contact set in `.mcp.json` (`TRANSITOUS_CONTACT`, the owner's approval of 2026-12-16); with
-    no contact the server sends nothing. Every answer carries both attributions and "no
-    prices". The staging API and the internal hosts the policy names are never used. The
+    no contact the server sends nothing. Every answer carries both attributions, and every
+    plan answer "no prices". The staging API and the internal hosts the policy names are never used. The
     README links the policy's donation page next to the attribution.
   - Default for public transport in a city since 2026-12-16 (orchestrator's decision);
     `google-maps` only when `transitous` lacks the operator and the session has it.
+  - Smoke case, changed 2026-12-16: Napoli P. Garibaldi to Sorrento by coordinates, as EAV's
+    timetable runs to 2030; the earlier Rome case would have failed once ATAC's feed ended. On
+    2027-02-10 09:00 (40.8522,14.2729 to 40.624906,14.374836) it returned 5 journeys on EAV
+    line 1. An earlier request for 2027-02-10 10:00 from 40.8526,14.2730 to 40.6262,14.3753,
+    through the server as merged in #49, returned no journey and no place with a time zone;
+    why was not tested. So if this case fails with "`journeys` has fewer than 1 items", the
+    tool may be fine: Transitous may no longer match a stop near one of the two coordinates,
+    or EAV's timetable may have changed. Check with `find_place` ("Napoli Piazza Garibaldi",
+    "Sorrento", `kind` STOP, `near` each coordinate) that a stop is still there, then plan
+    between the stops it returns before calling the tool broken.
   - **Coverage depends on each operator's published dates.** The API reports only the window
     of everything loaded (on 2026-12-16 a date in June 2028 answered 400, "outside of loaded
     timetable window [2026-11-15 00:00, 2027-12-16 00:00["), not each operator's. Napoli
@@ -906,7 +925,7 @@ what was judged is what runs.
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
 | `reddit-archive` (`scripts/reddit_archive.py`, this repo's code) | reviewed, not run in the sandbox | `arctic-shift.photon-reddit.com` (read in the code) | Built in this repo, so there is no package to review: the file is reviewed in its pull request, as the `add-tool` skill says for a source built in-house. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Every URL is built from one constant; the tests check the exact addresses asked. It reads no file and no environment variable, starts no program and writes nothing. `scripts/gate_run.py` was not run on 2026-12-16: the archive was answering "slow down", and a sandbox run would have spent requests on it. |
 | `italy-strikes` (`scripts/italy_strikes.py`, `scripts/italy_places.py`, this repo's code) | pass (sandbox run 2026-12-16) | `raw.githubusercontent.com`, `api.github.com` | Built in this repo, reviewed in its pull request. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. `scripts/gate_run.py` with both hosts allowed: without network it answered `tools/list` and reached nothing; with network one `strikes` call reached only those two hosts. It reads its own `scripts/data/italy_places.json` and no environment variable, starts no program and writes nothing. |
-| `transitous` (`scripts/transitous.py`, this repo's code, 2026-12-16) | pass | `api.transitous.org` | Built in this repo, so there is no package to review: the file is reviewed in its pull request. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Run in the sandbox with `scripts/gate_run.py --allow-host api.transitous.org` and one `find_place`: without network no host and no DNS lookup; with network one host, `api.transitous.org`, nothing started but its own Python, no file asked for outside the staged directory except the loader's and Python's own missing-file probes. It reads one environment variable, `TRANSITOUS_CONTACT`, and no file; it writes nothing. |
+| `transitous` (`scripts/transitous.py`, this repo's code, 2026-12-16) | pass | `api.transitous.org` | Built in this repo, so there is no package to review: the file is reviewed in its pull request. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Run in the sandbox with `scripts/gate_run.py --allow-host api.transitous.org` and one `find_place`: without network no host and no DNS lookup; with network one host, `api.transitous.org`, nothing started but its own Python, no file asked for outside the staged directory except the loader's and Python's own missing-file probes. It reads one environment variable, `TRANSITOUS_CONTACT`, and no file; it writes nothing. `plan_journey`, not run in the gate, also reads the system's time-zone files (or the `tzdata` package), and says so when they are missing. |
 | `italy-fuel` (`scripts/italy_fuel.py`, this repo's code) | pass (sandbox run 2026-12-16) | `www.mimit.gov.it` | Built in this repo, reviewed in its pull request. Only dependency FastMCP, started with the same two settings as `fli`. `scripts/gate_run.py` with that host allowed: without network it answered `tools/list` and reached nothing; with network one `fuel_prices` call (a cold download) reached only that host. It writes only its day's files under the repo's `.cache/italy-fuel/`, reads `scripts/data/italy_places.json`, and reads no environment variable. |
 | `italian-trains` (`italian-travel-search` 0.3.8) | pass, asked for Trenitalia only | `www.lefrecce.it` | Clean as shipped with one Trenitalia search: one host, nothing started, no file outside its directory. Its Italo path (`biglietti.italotreno.com`, `api-biglietti.italotreno.com`: an anonymous login, a booking created and deleted) and its bus tools (FlixBus, Itabus, MarinoBus and two regional operators) were read in the source, not run. |
 | `firefox` (`@mozilla/firefox-mcp` 0.11.1 and 0.11.2, 2026-12-14) | pass, with three settings and a local geckodriver | `example.com` (the page asked for); Firefox's own `firefox.settings.services.mozilla.com`, `firefox-settings-attachments.cdn.mozilla.net`, `content-signature-2.cdn.mozilla.net`, `archive.mozilla.org` | As shipped it failed. On Linux x64 it always lets Selenium Manager (a compiled helper in its dependency `selenium-webdriver` 4.36.0) find geckodriver, and that helper sent usage statistics to `plausible.io` and downloaded geckodriver from GitHub with no check. `SE_AVOID_STATS=true` stops the statistics and `SE_OFFLINE=true` the downloads; with them, and Mozilla's geckodriver 0.37.1 on `PATH` (checked against the release's sha256 digest), the server reached nothing outside the machine. The hosts left are Firefox's own, attributed in the trace to Firefox's resolver thread, not to the server. In the empty home directory it touched only its own output folders, the Selenium cache and the folders Firefox and its toolkit read (fonts, Mozilla settings, Downloads). The `.env` loading in its code does not run in this build (its bundled `require` throws and the error is swallowed); `NODE_ENV=production` keeps it off if a later build fixes that. 0.11.2, run the same way with the same settings, reached the same hosts. |

@@ -322,7 +322,7 @@ if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_convert
 {const groups=new Map();for(const o of options){const k=o.group||SECTION[o.section]||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}
  for(const[k,list]of groups){if(k)$('prices').append(el('h3','',k));
   for(const o of list){const row=el('div','row'),more=el('div','d'),pr=el('div','pr');
-   if(o.note)more.append(el('small','',o.note));if(o.price)more.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
+   if(o.note)more.append(el('small','',o.note));if(o.source)more.append(el('small','',`${o.source}, buscado el ${longDate(o.searched)}`));
    const a=link(o.link,o.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);more.append(s)}
    bigPrice(pr,o.price,o.converted,'','x');
    row.append(el('p','t',o.title),pr,more);$('prices').append(row)}}}
@@ -415,7 +415,7 @@ const drawIndex=()=>{const box=$('votes');box.replaceChildren();$('vasof').textC
   if(canWrite&&v.status==='open'&&!myVote(v))a.append(el('span','tag','Todavía no votaste'));box.append(a)}};
 const optCard=(v,o)=>{const r=optById.get(o.id)||{},c=el('div','opt'+(v.chosen===o.id?' win':''));c.append(el('h3','',r.title||''));
  bigPrice(c,r.price,r.converted,'amt','');
- if(r.price)c.append(el('small','',`${r.source}, buscado el ${longDate(r.searched)}`));if(r.note)c.append(el('small','',r.note));
+ if(r.source)c.append(el('small','',`${r.source}, buscado el ${longDate(r.searched)}`));if(r.note)c.append(el('small','',r.note));
  for(const[list,cls]of[[o.pros,'pc'],[o.cons,'pc con']])if(list.length){const ul=el('ul',cls);for(const x of list)ul.append(el('li','',x));c.append(ul)}
  const a=link(r.link,r.link_label,'Ver la oferta');if(a){const s=el('small');s.append(a);c.append(s)}return c};
 const drawResults=v=>{const t=tally(v),box=$('vres');box.replaceChildren();$('vsrc').textContent=asOf();

@@ -744,6 +744,32 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
     assert "the price line's date does not exist, shown as written" in report
 
 
+@pytest.mark.parametrize(
+    ("written", "reported"),
+    [
+        ("Horario del operador, ref 40123456789", "source left out, the option stays"),
+        ("https://example.com/horario", "source left out, the option stays"),
+        ("**", "source left out, the option stays: nothing readable was left once screened"),
+    ],
+)
+def test_on_a_row_with_no_price_a_refused_source_goes_and_the_option_stays(
+    atlas, written, reported
+):
+    transport = (
+        "## Transport\n\n### Leg 1, Centro a Puerto\n\n"
+        "| Mode | Price | Source | Searched | Link | Page |\n|---|---|---|---|---|---|\n"
+        f"| bus | | {written} | 2026-12-16 | https://example.com/bus | Bus 1 |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace("## Page", transport + "## Page")
+    data, report = run(text, atlas)
+    [option] = data["options"]
+
+    assert (option["title"], option["link"]) == ("Bus 1", "https://example.com/bus")
+    assert option["source"] is option["searched"] is None
+    assert reported in report
+    assert "40123456789" not in json.dumps(data) and "horario" not in json.dumps(data)
+
+
 def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
     transport = (
         "## Transport\n\n### Leg 1, <desde> a <hasta>\n\n"
@@ -755,6 +781,27 @@ def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
 
     assert data["options"][0]["title"] == "Tren"
     assert data["options"][0]["group"] is None
+
+
+def test_a_timetable_row_with_no_price_keeps_its_source_and_search_date(atlas):
+    transport = (
+        "## Transport\n\n### Leg 1, Centro a Puerto\n\n"
+        "| Mode | Price | Source | Searched | Link | Page |\n|---|---|---|---|---|---|\n"
+        "| bus | | Transitous | 2026-12-16 | https://transitous.org/sources/ | Bus 1 |\n"
+        "| bus | | Transitous | ayer | | Bus 2 |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace("## Page", transport + "## Page")
+    data, report = run(text, atlas)
+    timetable, undated = data["options"]
+
+    assert (timetable["price"], timetable["source"], timetable["searched"]) == (
+        None,
+        "Transitous",
+        "2026-12-16",
+    )
+    assert timetable["link"] == "https://transitous.org/sources/"
+    assert undated["source"] is undated["searched"] is None
+    assert "source left out: it needs a yyyy-mm-dd Searched date" in report
 
 
 # ---------------------------------------------------------------------------------------

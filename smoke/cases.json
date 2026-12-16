@@ -552,10 +552,10 @@
   "transitous": {
     "tool": "plan_journey",
     "arguments": {
-      "from_place": "41.9010,12.5013",
-      "to_place": "41.8902,12.4922",
+      "from_place": "40.8522,14.2729",
+      "to_place": "40.624906,14.374836",
       "date": "{today+2|%Y-%m-%d}",
-      "time": "10:00",
+      "time": "09:00",
       "timezone": "Europe/Rome"
     },
     "expect": [

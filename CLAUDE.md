@@ -80,6 +80,10 @@ second source, `bluepillow`, which ranked third of four on lodging, level on low
 not Skiplagged's; links that opened the offer at the price returned; and totals with taxes. So
 lodging now has three enabled sources.
 
+A seventh is the orchestrator's choice (2026-12-16), which the owner can reverse: public
+transport goes to `transitous` by default, unmeasured. `google-maps`, first on the measured
+transit question, is switched off and its answers may not be stored; `transitous`'s may.
+
 If a tool fails, say which tool failed and with what error, then continue with the others.
 Never fill the gap with a price or fact from memory.
 
@@ -381,6 +385,9 @@ be written into a trip file. Its usage policy is linked in the registry.
 - For a date far ahead, the lines and times can be read once for the same weekday inside the
   operator's timetable. Say on the line that it is the timetable for that other date, not the
   travel date.
+- A time in another zone than the one asked carries the zone's name. A `zone_check` field
+  means neither the place the time was given for nor a stop next to it had a zone: the times
+  are right only if the zone passed was. The other end is never used, as it can be elsewhere.
 - A leg with `timetable_repeated_since` uses a timetable Transitous extended by repeating its
   weekdays past its published end: say so and give the operator's site.
 - A date outside every timetable it has loaded is an error that quotes the window; pass it on.

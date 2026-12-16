@@ -146,6 +146,13 @@ VECINOS = (
     "| Castillo | 40.60, 3.50 | visit | |\n"
 )
 
+# A public transport timetable written down with its source and date and no price.
+TIMETABLE_ROW = (
+    "## Transport\n\n### Leg 1, Pueblo A a Pueblo B\n\n"
+    "| Mode | Price | Source | Searched | Page |\n|---|---|---|---|---|\n"
+    "| bus | | Transitous | 2026-12-16 | Bus de las 9 |\n\n"
+)
+
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
@@ -178,6 +185,7 @@ def server(tmp_path_factory):
         "doce": (generated_trip(12),),
         "junto": (generated_trip(8, radius=0.12),),
         "vecinos": (VECINOS,),
+        "horario": (generated_trip(2).replace("## Page", TIMETABLE_ROW + "## Page", 1),),
     }
     for name, (text, *copies) in trips.items():
         page = render(build(text, atlas, *copies)[0])
@@ -802,6 +810,14 @@ def test_only_the_amount_of_a_price_is_big(browser, server):
         "r.querySelector('.pr small').textContent]"
     )
     assert (big, small) == ("96 USD", "por noche, impuestos no indicados")
+
+
+def test_a_row_with_no_price_still_shows_its_source_and_search_date(browser, server):
+    go(browser, server, "horario", hash_="precios")
+
+    shown = browser.js("return document.querySelector('#prices .row').textContent")
+    assert "Transitous, buscado el" in shown
+    assert "sin precio" in shown
 
 
 def test_on_a_phone_the_price_comes_right_under_the_title(phone, server):
