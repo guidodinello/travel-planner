@@ -115,11 +115,13 @@ A leg is the move from one stop of the chosen route to the next. For each leg:
   - Anything that can cost money or a visit (a restricted traffic zone, a ticket to buy ahead,
     opening hours, a closing day) is checked on the official site of the place, the operator or
     the authority, and its source is `Oficial`. A tip that only a forum supports stays
-    `Viajeros`.
+    `Viajeros`; one from a guide, a blog or a company's page is `Guía`. When an official page
+    exists, a `Guía` source is never enough on its own for something that can cost money.
   - Each tip links the page it came from: no link, no tip. Open each link once to check that
     the page says it: `tavily` `tavily_extract` first, else `firefox` as a page no other tool
     covers ("Firefox"), within "Sites' robots.txt". Drop a tip whose page does not say it.
-  - A `Viajeros` source gives the post's date, or says `sin fecha a la vista`.
+  - A `Viajeros` source gives the post's date, or says `sin fecha a la vista`. A `Guía`
+    source gives the page's date when it shows one.
   - Check each tip against the trip's own dates and times in "Day by day": a car that must
     leave before a restricted zone opens, a museum closed on the day it is planned, a ticket
     that sells out before the date. Say the clash to the owner; never quietly drop it.

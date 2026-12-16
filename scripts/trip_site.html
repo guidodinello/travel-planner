@@ -335,7 +335,8 @@ if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_usd,o=u
   for(const t of g.tips){const d=el('div','tip'),p=el('p');p.append(el('b','',t.lead));
    for(const x of t.text||[])p.append(link(x.link,x.text)||document.createTextNode(x.text));d.append(p);
    for(const src of t.sources){const q=el('p','src'),off=src.kind==='official';
-    q.append(el('span',off?'off':'via',off?'Fuente oficial:':`De viajeros, sin verificar (${src.when||'sin fecha'}):`));
+    const said=off?'Fuente oficial:':src.kind==='guide'?`De una guía, sin verificar${src.when?` (${src.when})`:''}:`:`De viajeros, sin verificar (${src.when||'sin fecha'}):`;
+    q.append(el('span',off?'off':'via',said));
     for(const l of src.links){const a=link(l.link,l.link_label,'enlace');if(a)q.append(a)}d.append(q)}
    body.append(d)}
   wrap.append(side,body);out.append(wrap)}}

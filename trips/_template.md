@@ -118,11 +118,19 @@ paragraph is not shown.
 - One `### <stop>` per stop, named as in `## Page` "Stops"; the site puts them in the route's
   order. A heading that names no stop is shown last, under its own name, and the report says so.
 - One tip per bullet: a bold lead, optional text, then its sources at the end of the line, each
-  in brackets: `(Oficial: [label](https://...))` or `(Viajeros, <month and year of the post, or
-  "sin fecha a la vista">: [label](https://...))`. Links in one source are separated by commas;
+  in brackets, in one of three kinds:
+  - `(Oficial: [label](https://...))`: the official site of the place, the operator or the
+    authority.
+  - `(Viajeros, <month and year of the post, or "sin fecha a la vista">: [label](https://...))`:
+    a travellers' forum.
+  - `(Guía: [label](https://...))` or `(Guía, <date>: ...)`: a guide, a blog or a company's
+    page; the date is optional.
+
+  The site shows the last two as unverified. Links in one source are separated by commas;
   several sources follow each other. A link may also sit in the text.
-- A tip with no source that has an https link is left out of the site and reported: no link,
-  no tip. Everything goes through the same privacy rules as the rest of the site.
+- A tip with no source of those kinds that has an https link is left out of the site and
+  reported with the reason: no link, no tip. Everything goes through the same privacy rules as
+  the rest of the site.
 
 ### <Parada>
 

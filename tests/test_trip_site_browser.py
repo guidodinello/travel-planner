@@ -948,7 +948,7 @@ def test_tips_are_grouped_by_stop_in_the_routes_order_with_its_numbers(browser, 
         ".map(d=>[d.querySelector('.num')?.textContent??null,d.querySelector('h3').textContent])"
     )
     # Lisboa is stops 1 and 3; the heading that names no stop comes last, with no number.
-    assert groups == [["1·3", "Lisboa"], ["2", "Sintra"], [None, "Oporto"]]
+    assert groups == [["1·3", "Lisboa"], ["2", "Sintra"], ["4", "Tróia"], [None, "Oporto"]]
     assert browser.js("return scrollY") == 0
 
 
@@ -964,6 +964,8 @@ def test_each_tip_says_in_words_whether_its_source_is_official_and_links_it(brow
         ["De viajeros, sin verificar (marzo de 2025):", ["foro"]],
     ]
     assert ["De viajeros, sin verificar (sin fecha a la vista):", ["foro"]] in sources
+    assert ["De una guía, sin verificar (junio de 2025):", ["guía"]] in sources
+    assert ["De una guía, sin verificar:", ["blog"]] in sources
     links = browser.js(
         "return [...document.querySelectorAll('#v-tips a[href^=http]')]"
         ".map(a=>[a.protocol,a.rel,a.target,a.getBoundingClientRect().height])"
@@ -986,7 +988,14 @@ def test_a_tip_with_no_https_source_or_a_held_back_line_is_not_on_the_page(brows
     go(browser, server, "lisboa", hash_="tips")
 
     text = browser.js("return document.getElementById('v-tips').textContent")
-    for gone in ("calzado cómodo", "enlace sin cifrar", "QWKRTP", "Sin negrita", "línea suelta"):
+    for gone in (
+        "calzado cómodo",
+        "enlace sin cifrar",
+        "QWKRTP",
+        "Sin negrita",
+        "línea suelta",
+        "fuente que no se lee",
+    ):
         assert gone not in text
 
 

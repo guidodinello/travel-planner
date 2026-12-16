@@ -242,3 +242,9 @@ Una línea suelta que no es un consejo.
 ### <Parada>
 
 - **<Consejo>** <texto> (Oficial: [<etiqueta>](<enlace>))
+
+### Tróia
+
+- **El ferry de la mañana se llena en verano.** (Guía, junio de 2025: [guía](https://example.org/guia/ferry))
+- **Llevar efectivo para el bar del barco.** (Guía: [blog](https://example.org/blog/bar))
+- **Una fuente que no se lee.** (Blog: [blog](https://example.org/blog/otro))

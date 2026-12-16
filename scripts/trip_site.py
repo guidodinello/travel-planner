@@ -140,8 +140,8 @@ absent are null.
           "text": [{"text": str, "link": str}],   # the rest, in pieces; link: an https address
                                                   # written inside it, else null
           "sources": [{                 # at least one, each with at least one https link
-            "kind": "official|travellers",
-            "when": str,                # the post's date as written ("mayo de 2024"), or null
+            "kind": "official|travellers|guide",
+            "when": str,                # the page's date as written ("mayo de 2024"), or null
             "links": [{"link": str, "link_label": str}]
           }]
         }]
@@ -177,9 +177,11 @@ price to convert, `rates` is null, every `usd` is null and the page has no USD s
 
 A tip is one bullet, `- **Lead.** Text. (Oficial: [label](https://...), [label](https://...))`:
 a bold lead, optional text, then one or more sources at the end of the line, each in brackets,
-`(Oficial: ...)` or `(Viajeros, <date or "sin fecha a la vista">: ...)`, each with markdown links.
-The whole line goes through the screen first, then each piece. A tip with no source that has an
-https link is left out and reported: no link, no tip (the owner's rule). A heading that names
+`(Oficial: ...)`, `(Viajeros, <date or "sin fecha a la vista">: ...)` or `(Guía: ...)` (a guide, a
+blog or a company's page; a date is optional), each with markdown links. Any other label is left
+out and reported. The whole line goes through the screen first, then each piece. A tip with no
+source that has an https link is left out and reported with the reason: no link, no tip (the
+owner's rule). A heading that names
 no stop is reported.
 
 Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
@@ -311,6 +313,7 @@ class NoteSource(StrEnum):
 class SourceKind(StrEnum):
     OFFICIAL = "official"  # the official site of the place, the operator or the authority
     TRAVELLERS = "travellers"  # a travellers' forum: unverified, with the post's date
+    GUIDE = "guide"  # a guide, a blog or a company's page: unverified, a date if it shows one
 
 
 class ChoiceStatus(StrEnum):
@@ -1411,7 +1414,13 @@ TIP_SOURCE = re.compile(
     rf"\((?P<kind>[^(),:\[\]]+?)\s*(?:,\s*(?P<when>[^():\[\]]+?))?\s*:\s*"
     rf"(?P<links>{_LINK}(?:\s*,\s*{_LINK})*)\s*\)\s*$"
 )
-SOURCE_KINDS = {"oficial": SourceKind.OFFICIAL, "viajeros": SourceKind.TRAVELLERS}
+# The labels a trip file writes, folded: "Guía" is read as "guia".
+SOURCE_KINDS = {
+    "oficial": SourceKind.OFFICIAL,
+    "viajeros": SourceKind.TRAVELLERS,
+    "guia": SourceKind.GUIDE,
+}
+KIND_LABELS = "'Oficial', 'Viajeros' or 'Guía'"
 NO_LABEL = "enlace"
 
 
@@ -1471,10 +1480,12 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
     if lead is None:
         return None
     sources = []
+    unread: list[str] = []  # why each source written at the end of the line was not kept
     for source in found:
         kind = SOURCE_KINDS.get(fold(source.group("kind").strip()))
         if kind is None:
-            report.note(line.number, "a tip's source left out: it is not 'Oficial' or 'Viajeros'")
+            report.note(line.number, f"a tip's source left out: it is not {KIND_LABELS}")
+            unread.append(f"a label that is not {KIND_LABELS}")
             continue
         when = None
         if source.group("when"):
@@ -1492,10 +1503,15 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
         ]
         if links:
             sources.append({"kind": kind, "when": when, "links": links})
+        else:
+            unread.append("no https link that passed the checks")
     if not sources:
-        report.note(
-            line.number, "tip left out: it has no source with an https link (no link, no tip)"
+        why = (
+            "it has no source at the end of the line, as (Oficial: [label](https://...))"
+            if not unread
+            else "no source it can show: " + "; ".join(dict.fromkeys(unread))
         )
+        report.note(line.number, f"tip left out: {why} (no link, no tip)")
         return None
     return {"lead": lead, "text": tip_text(rest, line.number, screener), "sources": sources}
 

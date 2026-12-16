@@ -1735,6 +1735,7 @@ def test_tips_go_by_the_route_and_a_heading_that_names_no_stop_comes_last(lisboa
     assert [(g["stop"], g["name"]) for g in data["tips"]] == [
         ("lisboa", "Lisboa"),
         ("sintra", "Sintra"),
+        ("troia", "Tróia"),
         (None, "Oporto"),
     ]
     assert "line 230: tips under 'Oporto' name no stop: shown last, under their own name" in report
@@ -1805,7 +1806,7 @@ def test_a_tip_with_no_source_is_left_out_and_reported(atlas):
     )
 
     assert [t["lead"] for t in tips[0]["tips"]] == ["Con fuente."]
-    assert re.search(r"line \d+: tip left out: it has no source with an https link", report)
+    assert re.search(r"line \d+: tip left out: it has no source at the end of the line", report)
 
 
 def test_a_link_inside_the_text_stays_a_link_between_its_words(atlas):
@@ -1847,13 +1848,45 @@ def test_a_source_that_is_not_oficial_or_viajeros_is_left_out(atlas):
     )
 
     assert [s["kind"] for s in tips[0]["tips"][0]["sources"]] == ["official"]
-    assert "a tip's source left out: it is not 'Oficial' or 'Viajeros'" in report
+    assert "a tip's source left out: it is not 'Oficial', 'Viajeros' or 'Guía'" in report
+
+
+def test_a_tip_whose_only_source_has_an_unknown_label_says_so(atlas):
+    tips, report = tips_of(
+        "### Lisboa\n\n- **Tranvía.** (Blog: [b](https://example.org/b))\n", atlas
+    )
+
+    assert tips == []
+    assert (
+        "tip left out: no source it can show: a label that is not 'Oficial', 'Viajeros' or "
+        "'Guía' (no link, no tip)"
+    ) in report
+    assert "https link" not in report
+
+
+@pytest.mark.parametrize(
+    ("written", "when"),
+    [("Guía, junio de 2025", "junio de 2025"), ("Guía", None), ("guia", None)],
+)
+def test_a_guide_is_a_source_of_its_own_with_an_optional_date(atlas, written, when):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Ferry.** ({written}: [guía](https://example.org/g))\n", atlas
+    )
+
+    assert tips[0]["tips"][0]["sources"] == [
+        {
+            "kind": "guide",
+            "when": when,
+            "links": [{"link": "https://example.org/g", "link_label": "guía"}],
+        }
+    ]
+    assert "without the post's date" not in report
 
 
 @pytest.mark.parametrize(
     ("link", "reported"),
     [
-        ("http://example.org/viejo", "link not shown on the site: it is plain http"),
+        ("http://example.org/viejo", "no source it can show: no https link that passed"),
         ("https://example.org/r?booking=1", "tip dropped: the link carries a booking"),
         ("ftp://example.org/r", "tip dropped: the link is not a plain http(s) address"),
         ("https://ana@example.org/r", "a tip's link: the link carries a user name or password"),

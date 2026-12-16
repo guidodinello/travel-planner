@@ -39,7 +39,7 @@ details, a booking reference or a street address is left out and reported.
 | Prices in USD | Each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
 | Falta decidir | `## Page` "Decided"; "To decide", or without it the unchecked "Open questions" |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
-| Tips | `## Tips`: one group per stop in the route's order, each tip with its sources as links; a tip with no https source link is left out |
+| Tips | `## Tips`: one group per stop in the route's order, each tip with its sources (`Oficial`, `Viajeros` or `Guía`) as links; a tip with no such source with an https link is left out |
 | Notas | The live notes of signed-in readers, and the copy in `trips/<trip>.notes.json` |
 
 Never on the page: Travellers, Budget, "Booked by the owner", "Constraints", "Research notes",
@@ -204,8 +204,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      what a bank or a card charges. A price the report lists as not converted shows as written
      in both.
    - Tips: advice for each stop, each with the page it came from. The page says in words which
-     source is official and which is travellers' word, unverified, with the post's date, and
-     that the official link decides. A family member's own tip goes to Notas.
+     source is official and which is unverified: travellers' word, with the post's date, or a
+     guide's, with its date when it shows one. It says that the official link decides. A family member's own tip goes to Notas.
    - Say nothing that suggests a booking: the page shows search results, with their dates.
 
 ## Rules
