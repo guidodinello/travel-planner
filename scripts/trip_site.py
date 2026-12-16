@@ -87,7 +87,8 @@ absent are null.
         "group": str,                   # the row's ### heading (a Transport leg)
         "title": str,                   # the `Page` cell
         "note": str,                    # the `Page note` cell
-        "price": str, "source": str, "searched": date,   # all three, or none
+        "price": str, "source": str, "searched": date,   # all three, source and searched
+                                        # alone (a timetable with no price), or none
         "converted": str,               # the price's leading amount in the trip's currency
         "link": str, "link_label": str
       }],
@@ -986,6 +987,16 @@ def option_json(
                 Line(cells[COL_SOURCE], row.line), "a source", "option dropped (its source)"
             )
             if price is None or source is None:
+                return None
+    elif cells.get(COL_SOURCE, "").strip():
+        searched = parse_iso(cells.get(COL_SEARCHED, ""))
+        if searched is None:
+            screener.report.note(row.line, "source left out: it needs a yyyy-mm-dd Searched date")
+        else:
+            source = screener.text(
+                Line(cells[COL_SOURCE], row.line), "a source", "option dropped (its source)"
+            )
+            if source is None:
                 return None
     link, label = screener.link(
         Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"

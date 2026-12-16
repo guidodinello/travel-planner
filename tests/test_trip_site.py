@@ -757,6 +757,27 @@ def test_a_heading_still_holding_the_template_placeholder_is_not_written(atlas):
     assert data["options"][0]["group"] is None
 
 
+def test_a_timetable_row_with_no_price_keeps_its_source_and_search_date(atlas):
+    transport = (
+        "## Transport\n\n### Leg 1, Centro a Puerto\n\n"
+        "| Mode | Price | Source | Searched | Link | Page |\n|---|---|---|---|---|---|\n"
+        "| bus | | Transitous | 2026-12-16 | https://transitous.org/sources/ | Bus 1 |\n"
+        "| bus | | Transitous | ayer | | Bus 2 |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace("## Page", transport + "## Page")
+    data, report = run(text, atlas)
+    timetable, undated = data["options"]
+
+    assert (timetable["price"], timetable["source"], timetable["searched"]) == (
+        None,
+        "Transitous",
+        "2026-12-16",
+    )
+    assert timetable["link"] == "https://transitous.org/sources/"
+    assert undated["source"] is undated["searched"] is None
+    assert "source left out: it needs a yyyy-mm-dd Searched date" in report
+
+
 # ---------------------------------------------------------------------------------------
 # PR 2: the page, the notes copy, names, dates, questions and cards
 # ---------------------------------------------------------------------------------------
