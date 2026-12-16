@@ -3,11 +3,29 @@
 The fixtures are invented: stop names, ids and lines do not come from Transitous.
 """
 
+import http.server
 import json
+import threading
+import urllib.error
 import urllib.parse
+from collections.abc import Iterator
 
 import pytest
-from transitous import NO_JOURNEY, Reply, SourceError, find_places, plan, query_time
+import transitous
+from transitous import (
+    FEW,
+    NO_JOURNEY,
+    REQUEST_TIMEOUT_S,
+    VERSION,
+    Reply,
+    SourceError,
+    explain,
+    find_places,
+    http_fetch,
+    plan,
+    query_time,
+    zone,
+)
 
 CONTACT = "https://example.org/project"
 TZ = "Europe/Rome"
@@ -16,14 +34,15 @@ TZ = "Europe/Rome"
 class Recorded:
     """The network, answering one scripted reply and keeping what was asked."""
 
-    def __init__(self, status: int, body: object) -> None:
+    def __init__(self, status: int, body: object, retry_after: str | None = None) -> None:
         self.status = status
+        self.retry_after = retry_after
         self.body = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.asked: list[tuple[str, str]] = []
 
     def __call__(self, url: str, agent: str) -> Reply:
         self.asked.append((url, agent))
-        return Reply(self.status, self.body)
+        return Reply(self.status, self.body, self.retry_after)
 
     def params(self) -> dict[str, str]:
         query = urllib.parse.urlparse(self.asked[0][0]).query
@@ -82,8 +101,15 @@ def test_every_request_names_the_app_its_version_and_the_configured_contact_only
     fetch = Recorded(200, plan_answer([]))
     run_plan(fetch)
     _, agent = fetch.asked[0]
-    assert agent.startswith("travel-planner-transit/")
-    assert agent.endswith(f"(+{CONTACT})")
+    assert agent == f"travel-planner-transit/{VERSION} (+{CONTACT})"
+
+
+@pytest.mark.parametrize("contact", [CONTACT + "\nX-Extra: 1", CONTACT + "\rX"])
+def test_a_contact_with_a_line_break_is_refused_and_nothing_is_sent(contact):
+    fetch = Recorded(200, [])
+    with pytest.raises(SourceError, match="control character"):
+        find_places("Roma", None, None, 5, fetch, contact)
+    assert fetch.asked == []
 
 
 @pytest.mark.parametrize("contact", [None, "", "   "])
@@ -273,3 +299,301 @@ def test_from_coordinates_the_wrong_zone_is_still_caught_through_the_first_stop(
     answer = plan_answer([itinerary(walk_in, transit_leg())], **{"from": coordinate_end("START")})
     with pytest.raises(SourceError, match="Europe/Rome"):
         run_plan(Recorded(200, answer), timezone="Europe/Lisbon")
+
+
+# --- time zones: arrive_by, summer time, a journey over a zone line ----------------------
+
+LISBON, MADRID = "Europe/Lisbon", "Europe/Madrid"
+
+
+def zoned(name: str, tz: str, **more: object) -> dict[str, object]:
+    return {"name": name, "lat": 40.0, "lon": -5.0, "tz": tz, **more}
+
+
+def over_the_line(start: dict[str, object] | None = None) -> dict[str, object]:
+    """Lisbon to an address in Madrid given as coordinates: a train in Lisbon, one over the
+    zone line (Lisbon is an hour behind Madrid), then a walk from the Madrid stop."""
+    local_train = transit_leg(
+        **{
+            "from": zoned("Lisboa A", LISBON, departure="2027-03-10T08:00:00Z"),
+            "to": zoned("Lisboa B", LISBON, arrival="2027-03-10T08:30:00Z"),
+        }
+    )
+    long_train = transit_leg(
+        **{
+            "from": zoned("Lisboa B", LISBON, departure="2027-03-10T09:00:00Z"),
+            "to": zoned("Madrid C", MADRID, arrival="2027-03-10T13:00:00Z"),
+        }
+    )
+    walk = {
+        "mode": "WALK",
+        "from": zoned("Madrid C", MADRID, departure="2027-03-10T13:05:00Z"),
+        "to": coordinate_end("END", arrival="2027-03-10T13:15:00Z"),
+        "duration": 600,
+    }
+    trip = {
+        "startTime": "2027-03-10T08:00:00Z",
+        "endTime": "2027-03-10T13:15:00Z",
+        "duration": 18900,
+        "transfers": 1,
+        "legs": [local_train, long_train, walk],
+    }
+    return {
+        "from": start or coordinate_end("START"),
+        "to": coordinate_end("END"),
+        "direct": [],
+        "itineraries": [trip],
+    }
+
+
+def test_arrive_by_is_sent_and_the_zone_is_checked_at_the_arrival_end():
+    lisbon_stop = zoned("Lisboa A", LISBON)  # the departure end has a zone: not the one to check
+    fetch = Recorded(200, over_the_line(lisbon_stop))
+    found = run_plan(fetch, timezone=MADRID, arrive_by=True)
+    assert fetch.params()["arriveBy"] == "true"
+    assert found["count"] == 1
+    with pytest.raises(SourceError, match="the place is in Europe/Madrid"):
+        run_plan(Recorded(200, over_the_line(lisbon_stop)), timezone=LISBON, arrive_by=True)
+
+
+def test_leaving_from_coordinates_the_zone_is_checked_at_the_departure_end():
+    run_plan(Recorded(200, over_the_line()), timezone=LISBON)
+    with pytest.raises(SourceError, match="the place is in Europe/Lisbon"):
+        run_plan(Recorded(200, over_the_line()), timezone=MADRID)
+
+
+def test_a_journey_over_a_zone_line_names_the_zone_of_every_time_not_asked_in():
+    journey = run_plan(Recorded(200, over_the_line()), timezone=LISBON)["journeys"][0]
+    assert journey["departs"] == "2027-03-10 08:00"
+    assert journey["arrives"] == "2027-03-10 14:15 Europe/Madrid"
+    long_train, walk = journey["legs"][1], journey["legs"][2]
+    assert long_train["from"]["time"] == "2027-03-10 09:00"
+    assert long_train["to"]["time"] == "2027-03-10 14:00 Europe/Madrid"
+    assert walk["to"]["time"] == "2027-03-10 14:15 Europe/Madrid"  # the address's own clock
+
+
+def test_in_summer_times_come_back_two_hours_ahead_of_utc_in_rome():
+    summer = transit_leg(
+        **{
+            "from": place("Piazza Uno", departure="2027-07-10T08:02:00Z"),
+            "to": place("Piazza Due", arrival="2027-07-10T08:12:00Z"),
+        }
+    )
+    trip = dict(itinerary(summer), startTime="2027-07-10T08:02:00Z", endTime="2027-07-10T08:12:00Z")
+    journey = run_plan(Recorded(200, plan_answer([trip])))["journeys"][0]
+    assert journey["departs"] == "2027-07-10 10:02"
+    assert journey["legs"][0]["to"]["time"] == "2027-07-10 10:12"
+
+
+@pytest.mark.parametrize(
+    ("day", "said"),
+    [("2027-03-28", "does not exist"), ("2027-10-31", "happens twice")],
+)
+def test_a_local_time_the_clock_change_skips_or_repeats_is_refused(day, said):
+    with pytest.raises(SourceError, match=said):
+        query_time(day, "02:30", TZ)
+
+
+def test_with_no_zone_anywhere_in_the_answer_it_says_the_zone_was_not_checked():
+    answer = plan_answer([], **{"from": coordinate_end("START"), "to": coordinate_end("END")})
+    found = run_plan(Recorded(200, answer), timezone="Europe/Lisbon")
+    assert "could not be checked" in found["zone_check"]
+    assert "zone_check" not in run_plan(Recorded(200, plan_answer([])))
+
+
+def test_a_walk_only_answer_is_checked_for_the_wrong_zone_too():
+    walk = itinerary({"mode": "WALK", "from": place("A"), "to": place("B"), "duration": 900})
+    answer = plan_answer([], direct=[walk], **{"from": coordinate_end("START")})
+    with pytest.raises(SourceError, match="the place is in Europe/Rome"):
+        run_plan(Recorded(200, answer), timezone="Asia/Tokyo")
+
+
+# --- what cannot be read is an error, never UTC, a dropped item or 0 minutes -------------
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"tz": "Not/AZone"},
+        {"departure": "half past eight"},
+        {"departure": "2027-03-10T08:02:00"},  # no offset: not knowably UTC
+    ],
+)
+def test_a_time_that_cannot_be_converted_is_an_error_not_utc(broken):
+    bad = transit_leg(
+        **{"from": place("Piazza Uno", **{"departure": "2027-03-10T08:02:00Z", **broken})}
+    )
+    with pytest.raises(SourceError, match="Transitous gave"):
+        run_plan(Recorded(200, plan_answer([itinerary(bad)])))
+
+
+@pytest.mark.parametrize(
+    "itineraries",
+    [
+        [5, 6],
+        [itinerary(transit_leg()), "x"],
+        [dict(itinerary(transit_leg()), legs=[transit_leg(), "x"])],
+        [itinerary(transit_leg(duration=None))],
+        [{k: v for k, v in itinerary(transit_leg()).items() if k != "duration"}],
+    ],
+)
+def test_a_journey_or_leg_of_the_wrong_shape_is_an_error_not_dropped_or_zero(itineraries):
+    with pytest.raises(SourceError):
+        run_plan(Recorded(200, plan_answer(itineraries)))
+
+
+def test_a_geocode_item_that_is_not_a_place_is_an_error_not_dropped():
+    with pytest.raises(SourceError):
+        find_places("Roma", None, None, 5, Recorded(200, [{"name": "x"}, "y"]), CONTACT)
+
+
+# --- the answer says it is partial ------------------------------------------------------
+
+
+def test_every_plan_says_it_holds_only_the_journeys_near_the_time_asked():
+    assert run_plan(Recorded(200, plan_answer([itinerary(transit_leg())])))["shown"] == FEW
+
+
+@pytest.mark.parametrize(("returned", "capped"), [(3, True), (2, False)])
+def test_find_place_says_when_it_returned_as_many_as_it_asked_for(returned, capped):
+    answer = [{"type": "PLACE", "name": f"P{i}", "lat": 1, "lon": 2} for i in range(returned)]
+    found = find_places("Roma", None, None, 3, Recorded(200, answer), CONTACT)
+    assert found["capped"] is capped
+    assert ("there may be more" in found.get("note", "")) is capped
+
+
+# --- HTTP: rate limit, redirects, timeouts, the real request ----------------------------
+
+
+def test_a_429_passes_on_how_long_to_wait():
+    with pytest.raises(SourceError, match="wait 120 \\(Retry-After\\)"):
+        run_plan(Recorded(429, b"", retry_after="120"))
+    assert "no time to wait" in explain(429, None, None)
+
+
+class Response:
+    status = 200
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def read(self) -> bytes:
+        return self.body
+
+    def __enter__(self) -> "Response":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+class Opener:
+    """Stands in for the module's no-redirect opener, keeping each request and its timeout."""
+
+    def __init__(self, outcome: object) -> None:
+        self.outcome = outcome
+        self.opened: list[tuple[object, float]] = []
+
+    def open(self, request: object, timeout: float) -> Response:
+        self.opened.append((request, timeout))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return Response(json.dumps(self.outcome).encode())
+
+
+def test_the_tool_sends_the_contact_from_the_environment_with_a_timeout(monkeypatch):
+    opener = Opener([])
+    monkeypatch.setattr(transitous, "OPENER", opener)
+    monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
+    transitous.find_place("Roma")
+    [(request, timeout)] = opener.opened
+    assert request.get_header("User-agent") == f"travel-planner-transit/{VERSION} (+{CONTACT})"
+    assert set(request.headers) == {"User-agent", "Accept"}
+    assert request.full_url.startswith("https://api.transitous.org/api/v1/geocode?")
+    assert timeout == REQUEST_TIMEOUT_S
+
+
+def test_the_tool_without_the_environment_contact_sends_nothing(monkeypatch):
+    opener = Opener([])
+    monkeypatch.setattr(transitous, "OPENER", opener)
+    monkeypatch.delenv("TRANSITOUS_CONTACT", raising=False)
+    with pytest.raises(RuntimeError, match="TRANSITOUS_CONTACT is not set"):
+        transitous.find_place("Roma")
+    assert opener.opened == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (TimeoutError("read"), "did not answer within 30 s"),
+        (urllib.error.URLError(TimeoutError("connect")), "did not answer within 30 s"),
+        (urllib.error.URLError("Name or service not known"), "could not be reached"),
+        (ConnectionResetError("reset"), "broke off"),
+    ],
+)
+def test_a_network_failure_is_a_source_error(monkeypatch, failure, said):
+    monkeypatch.setattr(transitous, "OPENER", Opener(failure))
+    with pytest.raises(SourceError, match=said):
+        http_fetch("https://api.transitous.org/api/v1/geocode?text=x", "agent")
+
+
+@pytest.fixture
+def loopback() -> Iterator[tuple[str, str, list[str]]]:
+    """Two servers on this machine: the first redirects to the second, which counts visits."""
+    visits: list[str] = []
+
+    class Elsewhere(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            visits.append(self.headers.get("User-Agent", ""))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+        def log_message(self, *_: object) -> None:
+            return None
+
+    other = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
+    target = f"http://127.0.0.1:{other.server_port}/elsewhere"
+
+    class Redirecting(Elsewhere):
+        def do_GET(self) -> None:
+            if self.path.startswith("/limited"):
+                self.send_response(429)
+                self.send_header("Retry-After", "90")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+
+    first = http.server.HTTPServer(("127.0.0.1", 0), Redirecting)
+    for server in (first, other):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{first.server_port}", target, visits
+    finally:
+        for server in (first, other):
+            server.shutdown()
+            server.server_close()
+
+
+def test_a_redirect_is_an_error_and_no_request_reaches_the_other_host(loopback):
+    first, target, visits = loopback
+    with pytest.raises(SourceError, match="redirects are not followed"):
+        http_fetch(f"{first}/api/v1/geocode?text=x", f"travel-planner-transit/{VERSION} (+x)")
+    assert visits == []
+
+
+def test_a_real_429_keeps_its_retry_after(loopback):
+    first, _, _ = loopback
+    reply = http_fetch(f"{first}/limited", "agent")
+    assert (reply.status, reply.retry_after) == (429, "90")
+
+
+def test_a_machine_without_a_time_zone_database_is_told_so(monkeypatch):
+    monkeypatch.setattr(transitous, "available_timezones", set)
+    with pytest.raises(SourceError, match="no time-zone database"):
+        zone("Nowhere/Atall")
+    monkeypatch.undo()
+    with pytest.raises(SourceError, match="unknown time zone"):
+        zone("Nowhere/Atall")
