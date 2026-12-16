@@ -871,6 +871,22 @@ def test_markup_in_a_title_and_in_a_note_stays_text(atlas):
     assert data["notes"][0]["text"] == note
 
 
+def test_the_search_description_is_the_same_for_every_trip_and_follows_the_title(atlas):
+    """The artifact host reads it, so it is fixed text: nothing of the trip can reach it."""
+    meta = re.compile(
+        r'<title>Viaje</title>\s*(?:<!--.*?-->\s*)?<meta name="claude:search" content="([^"]+)">',
+        re.DOTALL,
+    )
+    lisboa, pacifico = (
+        meta.findall(site(trip_file.read_text(encoding="utf-8"), atlas)[0])
+        for trip_file in (LISBOA_SITE, PACIFICO_SITE)
+    )
+
+    assert len(lisboa) == 1
+    assert lisboa == pacifico
+    assert len(lisboa[0]) < 600
+
+
 def test_a_title_holding_a_tag_is_read_as_a_template_placeholder_and_not_written(atlas):
     title = 'Viaje <img src=x onerror="window.pwned=1"> raro'
     text = trip(LISBOA_STOP).replace("# Prueba, marzo 2027", f"# {title}, marzo 2027")
