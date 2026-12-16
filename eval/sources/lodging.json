@@ -72,5 +72,40 @@
     "price": "offerRetailRate.amount",
     "price_covers": "stay",
     "item_currency": "offerRetailRate.currency"
+  },
+  "bluepillow": {
+    "server": "bluepillow",
+    "vendor_hosted": true,
+    "tool": "search_stays",
+    "arguments": {
+      "location": {
+        "type": "coordinates",
+        "value": {
+          "lat": "{latitude}",
+          "lon": "{longitude}",
+          "radius_km": 5
+        }
+      },
+      "dates": {
+        "check_in": "{checkin_in_days|%Y-%m-%d}",
+        "check_out": "{checkout_in_days|%Y-%m-%d}"
+      },
+      "guests": {
+        "adults": "{adults}",
+        "rooms": 1
+      },
+      "currency": "USD",
+      "user_country": "US",
+      "language": "en",
+      "sort": "price_asc",
+      "page": {
+        "limit": 20
+      }
+    },
+    "results": "results",
+    "offers": "offers",
+    "price": "amount_per_night",
+    "price_covers": "night",
+    "item_currency": "currency"
   }
 }

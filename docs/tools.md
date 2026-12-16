@@ -29,7 +29,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 
 | Name | For | Pinned | Docs | Last checked | Status | Gate | Robots ignored | Enabled | Measured |
 |---|---|---|---|---|---|---|---|---|---|
-| `skiplagged` | Flights, hotels and car hire | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 3. [Cars](eval/cars.md): 3rd of 4, routed as the second car source, see the notes |
+| `skiplagged` | Flights, hotels and car hire | Vendor-hosted at `https://mcp.skiplagged.com/mcp`, no version | None reachable: `skiplagged.com` refuses automated fetches (403). The live tool list is the reference. | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 1st of 3. [Lodging](eval/lodging.md): 1st of 4. [Cars](eval/cars.md): 3rd of 4, routed as the second car source, see the notes |
 | `kiwi` | Flights, Kiwi.com inventory | Vendor-hosted at `https://mcp.kiwi.com`, no version | [Kiwi.com announcement](https://www.kiwi.com/stories/kiwi-mcp-connector/), [server README](https://github.com/alpic-ai/kiwi-mcp-server-public) | 2026-12-09 | verified | vendor-hosted | no | on | [Flights](eval/flights.md): 2nd of 3 |
 | `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-14 | verified, `get_booking_options` fails | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
@@ -51,8 +51,9 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `visamundi` | Visa requirements by nationality and destination | Vendor-hosted at `https://mcp.visamundi.io/`, server 2.0.0 | None found beyond the live tool list; vendor site [visamundi.io](https://www.visamundi.io) | 2026-12-09 | verified | vendor-hosted | no | off | [Visas](eval/visas.md): 1st of 3, ahead on latency only; not routed, see the notes |
 | `orizn` | Visa requirements (unofficial client of Orizn's API) | npm `orizn-visa-mcp` 1.3.2 (latest, published 2026-09-06) in `package-lock.json` | [repo README](https://github.com/MattJeff/orizn-mcp-server) | 2026-12-09 | verified | pass | no | off | [Visas](eval/visas.md): 3rd of 3 |
 | `tavily-remote` | Web research, Tavily's hosted server | Vendor-hosted at `https://mcp.tavily.com/mcp`, no version | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp) | 2026-12-09 | unverified | vendor-hosted | no | off | not compared: needs a sign-in |
-| `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 3 |
-| `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
+| `trivago` | Hotels, Trivago's metasearch | Vendor-hosted at `https://mcp.trivago.com/mcp`, server 0.6.0 | None found beyond the live tool list and the server's own instructions | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 2nd of 4 |
+| `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 4th of 4 |
+| `bluepillow` | Hotels, B&Bs and stays: each booking site's offer (Booking.com, Agoda, Expedia, Trip.com and others) | Vendor-hosted at `https://mcp.b2a.bluepillow.com/`, server `bluepillow-hotels` 1.1.0 | [docs](https://b2a.bluepillow.com/docs/), [MCP tools](https://b2a.bluepillow.com/docs/mcp/tools/), [B2A terms](https://human.b2a.bluepillow.com/legal/terms), [B2A privacy notice](https://human.b2a.bluepillow.com/legal/privacy) | 2026-12-16 | verified | vendor-hosted | no | on | [Lodging](eval/lodging.md): 3rd of 4, on by the orchestrator's choice, see the notes |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
 | `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
 | `reddit-archive` | What travellers say on Reddit, read from an archive, not live Reddit | This repo's `scripts/reddit_archive.py` (FastMCP, already in `uv.lock`), in front of the Arctic Shift API at `https://arctic-shift.photon-reddit.com/api`, its only host | [Arctic Shift API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md) ("No uptime or performance guarantees"), [its `_meta` fields](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). | 2026-12-16 | `get_thread` verified; `search_threads` failing, see the notes | third-party hosted (Arctic Shift, a volunteer archive); the wrapper is this repo's code | no | on | not measured |
@@ -81,6 +82,56 @@ Notes from the last check:
   questions and Trivago on 2 (the village and the hard one); MAQAMI on none. All three answered
   every question. The lowest price is often a bed in a shared room, and taxes are not
   normalised, so the ranking says which source finds the cheapest thing, not the best room.
+- **Lodging comparison, 2026-12-16:** all four hotel sources run again, with `bluepillow`
+  added. Skiplagged had the lowest price on 3 of 5 (Lisbon, Tokyo, Buenos Aires), Trivago on
+  1 (Ushuaia) and Blue Pillow on 1 (Hallstatt, from a 5 km radius that reaches past the
+  village); MAQAMI on none. Skiplagged's Lisbon figure moved from 13 to 31 USD between the two
+  runs. The notes were edited after the run and the table was rendered again from
+  `eval/results/lodging-2026-12-16.json`, with no new requests.
+- **`bluepillow` (2026-12-16):** run by Blue Pillow S.p.A. ("the agent-facing surface operated
+  by Blue Pillow S.p.A.", [privacy notice](https://human.b2a.bluepillow.com/legal/privacy)).
+  Evidence: its docs give this URL ("Connection URL: https://mcp.b2a.bluepillow.com/"); the
+  host is a subdomain of `bluepillow.com` (Azure DNS), a CNAME to an Azure Container App that
+  also serves `api.b2a.bluepillow.com`; its TLS certificate is `CN=mcp.b2a.bluepillow.com`,
+  issued by DigiCert (GeoTrust); `initialize` names it `bluepillow-hotels` 1.1.0, "Blue Pillow
+  Hotels & Stays", website `b2a.bluepillow.com`; links go to `www.bluepillow.com`. Changelog:
+  v1.4.0, "Public launch — anonymous API keys, MCP endpoint", 28 May 2026. 6 tools, 5 marked
+  read-only: `resolve_destination`, `discover_destinations_near`, `search_stays`,
+  `get_property_details`, `check_property_availability`; the sixth, `get_anonymous_key`,
+  issues a key and is denied in `.claude/settings.json`. **Key:** a free anonymous key, no
+  account, that does not expire ([keys](https://b2a.bluepillow.com/docs/api/keys/)), issued
+  by `POST https://api.b2a.bluepillow.com/v1/keys` with a free-form label ("for telemetry");
+  the one in use was issued on 2026-12-16 with a generic label. Limits: 120 requests a minute,
+  60,000 a day. The docs say keys "are not sensitive secrets"; the B2A terms say "Treat them
+  as you would any other secret"; this project treats it as a secret. The live schema
+  describes the key as an `api_key` argument "Required by this tool" and leaves it out of
+  `required`; the docs give the header `Authorization: Bearer`. The header alone worked on
+  every call, so `.mcp.json` sends it there and the rules forbid `api_key`. The privacy
+  notice says it logs "the requested path, response status, latency, and the anonymous key
+  id", truncates IP addresses, and does "not log request bodies that would identify an
+  end-user"; the tool description says the key lets Blue Pillow "count usage and
+  booking-link referrals per key". **Answer:** `results[]` with `id`, `name`,
+  `property_type`, location, rating, `web_url`, `price` (Blue Pillow's pick, "a small
+  commercial component", not the cheapest) and `offers[]`, one per booking site, with `ota`,
+  `amount` (the stay), `amount_per_night`, `currency`, `refundable`, `breakfast_included`,
+  `rooms_left` and `deeplink_url`. Asked for 20 or 50, it returned 19 to 21. No field states
+  taxes, and neither do its docs or OpenAPI; two offers were opened, see "Offer links".
+  **Spike**, Porto, 2027-03-10 to 2027-03-13, 2 adults, USD, cheapest first: 10 properties
+  from 53.86 USD a night (161.59 for the stay, Expedia) in 3.7 s. **Against Skiplagged**,
+  Lisbon, 2 adults, 3 nights in 60 days: of Blue Pillow's 21 and Skiplagged's 50, two hotels
+  were in both, and on both Skiplagged was lower (50.16 against 54.26 USD a night, Agoda;
+  74.95 against 85.06, Trip.com); whether Skiplagged's prices include taxes is not known.
+  Offers came from Booking.com (20 properties), Agoda (20), Trip.com (18), Expedia (17),
+  Hotels.com (16) and Hostelworld (2). **Why on**, the orchestrator's choice (2026-12-16),
+  which the owner can reverse: three conditions, independent prices, working links and totals
+  with taxes. Its prices come from the booking sites themselves, Booking.com's included, which no other source here
+  reads; both links opened showed the offer at the price returned; both totals included
+  taxes. It did not win on price. **Terms:** the B2A terms (2026-05-28) offer the API free
+  "under fair-use limits", may revoke keys for "scraping at scale", and forbid users to
+  "misrepresent the source of data returned by the API to end-users", so a price line names
+  Blue Pillow and the booking site. They defer to `bluepillow.com/terms`, whose text did not
+  load for an automated reader. No storage clause was found, so a Blue Pillow price is kept
+  like any other price line.
 - **`airbnb`:** measured apart from the hotel sources, because it lists homes, and kept on by
   the owner's decision (2026-12-09). It has no currency setting and prices in a currency it
   picks from where the connection comes from, so the comparison records only how many priced
@@ -654,6 +705,7 @@ whose link changes shape is re-measured here.
 | `airbnb` `airbnb_search` | yes | `searchResults[].url`; `searchUrl` | The listing page (`airbnb.com/rooms/<id>`) **without the dates or guests**: the price for the stay shows once the dates are entered there. `searchUrl` carries the dates. Called through `scripts/mcpclient.py`: the server did not connect in that Claude Code session. |
 | `cheapcarrent` `search_cars` | yes | `data[].url`; `meta.location.page` for the city | CheapCarRent's results page for the place and dates, with that car opened (`cheapcarent.com/collection?...&open=Fiat+500`): not a page of its own for the offer. |
 | `octotrip-cars` `search` | yes | `results[].booking_url`, with `link_type: "affiliate"` | An OctoTrip redirect (`mcp.octotrip.app/rental-cars/r/...`) to DiscoverCars' results with that car on top, not to a page of its own (opened 2026-12-15, see below): an **affiliate link**, by its own `affiliate_disclosure`. |
+| `bluepillow` `search_stays` | yes | `results[].offers[].deeplink_url`; `results[].web_url` for the property | `deeplink_url`: a Blue Pillow redirect (`bluepillow.com/skippy?connectorname=<site>&redirecturl=...`) to that booking site, carrying the site's partner ids for Blue Pillow (Trip.com `Allianceid`, Expedia `camref`, Agoda `cid`): an **affiliate link**. **Opened 2026-12-16** (Lisbon, 3 nights, 2 adults): Trip.com's opened its list with that hotel on top, "$189, 1 room × 3 nights incl. taxes & fees", the 188.83 returned; Agoda's opened Agoda's Lisbon list with the hotel on top at "USD 51" a night "before taxes and fees", which with the `TotalTax=9.22` in the link makes the 162.77 returned. Both landed on a list, not a page of their own. `web_url` opened Blue Pillow's page for the property and dates, with the same five offers and "Incl. taxes and fees" under the first. |
 | `kombo` `search_trips` | yes | `trips[].book_url`; `results_url` for the search | Kombo's recap page for that train (`kombo.co/.../recap?partner=3174`), with Kombo's partner tag. |
 | `virail` `search_transport` | yes | `trips[].bookingUrl` | A reseller, through an **affiliate** redirect: Omio through `omio.sjv.io` (its encoded payload says `"landTo":"SEARCH_JOURNEY_PAGE"`: Omio's search page for that journey), or Tictactrip through `api.tictactrip.eu/v2/redirect?...&partnerId=APIS-VIRAIL`. Not the operator. |
 | `ferryhopper` `search_ferry_trips` | no | none | The search returns option ids only. |
@@ -835,7 +887,7 @@ requests from this address were rate limited; `airbnb` passed, and one Lisbon se
 | Expedia | not wired | None from Expedia for a travel-search endpoint | 2026-12-09 | Directories list `https://www.expedia.com/mcp`; it answered 403 to a plain connection, not a sign-in request, and no Expedia page confirming the address was found. Expedia's documented MCP server is a developer tool for its partner APIs. |
 | Yelp | not wired | [repo](https://github.com/Yelp/yelp-mcp) | 2026-12-09 | Yelp's own server exists but is not published to npm or PyPI: it is cloned and run locally, so it cannot be pinned through a lockfile here. It also needs a Yelp API key. Not run. |
 | Tripadvisor | not wired | [Terra MCP docs](https://docs.terra.tripadvisor.com/reference/mcp) | 2026-12-09 | The one endpoint Tripadvisor documents (`https://docs.terra.tripadvisor.com/mcp`) answered a tool list without sign-in, but it is a developer tool: it browses the API reference and sends API requests that need a partner key. It has no traveller search. Directories also list an endpoint on `tamg.cloud`; no Tripadvisor page names it and it answered 403, so it is not wired. |
-| Booking.com | plain requests, then `firefox` | | 2026-12-16 | Its MCP server is for partners only (2026-12-09). Not wired: `www.booking.com` answered plain requests with a bot challenge, which this project does not get around. `cars.booking.com` answered, but its home page redirects to the challenged site and its robots.txt disallows everything except location suggestions. In the `firefox` window the car page opened, but the place suggestions never appeared, for the assistant or for the owner typing by hand, so no search could start; why is not known. In the owner's own browser it works. Used by hand for car hire: see "Car hire" in [CLAUDE.md](../CLAUDE.md). |
+| Booking.com | plain requests, then `firefox` | | 2026-12-16 | Its MCP server is for partners only (2026-12-09). Not wired: `www.booking.com` answered plain requests with a bot challenge, which this project does not get around. `cars.booking.com` answered, but its home page redirects to the challenged site and its robots.txt disallows everything except location suggestions. In the `firefox` window the car page opened, but the place suggestions never appeared, for the assistant or for the owner typing by hand, so no search could start; why is not known. In the owner's own browser it works. Used by hand for car hire: see "Car hire" in [CLAUDE.md](../CLAUDE.md). Booking.com hotel prices arrive through `bluepillow`'s offers (since 2026-12-16). |
 | `virail` `search_rental_cars` | the live tool | [setup page](https://virail.ai/mcp-setup) | 2026-12-10 | Builds a link to a car search page and returns no price. Not a price source; `virail` itself stays in use for buses. |
 | Perceptlayer (Trainline data) | tool list only | [repo](https://github.com/pratik-dani/trainline-api) | 2026-12-10 | `https://api.perceptlayer.com/mcp` is a paid gateway to scraped data from hundreds of sites, with a key; Trainline protects its site with a bot challenge, which this project does not get around through someone else either. Not wired. |
 | `trvl-mcp` | 1.32.0, by reading | [npm](https://www.npmjs.com/package/trvl-mcp) | 2026-12-10 | Its car search needs a Skyscanner partner key; its README says it reads browser cookies and sends a daily telemetry ping. Not run. |
