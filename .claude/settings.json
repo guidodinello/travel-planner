@@ -24,6 +24,7 @@
       "mcp__maqami__post_flights_verify",
       "mcp__maqami__post_flights_bookings_bookingid_cancellations",
       "mcp__maqami__listBookings",
+      "mcp__bluepillow__get_anonymous_key",
       "mcp__visamundi__save_application",
       "mcp__visamundi__get_payment_link",
       "mcp__firefox__upload_file_by_uid"

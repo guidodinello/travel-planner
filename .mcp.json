@@ -59,6 +59,13 @@
       "type": "http",
       "url": "https://mcp.maqami.co/mcp"
     },
+    "bluepillow": {
+      "type": "http",
+      "url": "https://mcp.b2a.bluepillow.com/",
+      "headers": {
+        "Authorization": "Bearer ${BLUEPILLOW_API_KEY}"
+      }
+    },
     "google-hotels": {
       "type": "http",
       "url": "https://server.smithery.ai/google/hotels/mcp"

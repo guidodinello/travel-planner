@@ -66,7 +66,7 @@ a network that breaks IPv6, that is the first thing to check.
 
 ## Secrets
 
-Two values and two optional ones, supplied by you. They are never committed and Claude is told never to read them.
+Two values and three optional ones, supplied by you. They are never committed and Claude is told never to read them.
 
 | Variable | What it is | Where to get it |
 |---|---|---|
@@ -74,6 +74,7 @@ Two values and two optional ones, supplied by you. They are never committed and 
 | `WANDERLOG_COOKIE` | Your Wanderlog session cookie. It gives full access to your Wanderlog account. | Log in to wanderlog.com, open the browser's DevTools, Application (Storage in Firefox), Cookies, `wanderlog.com`, and copy the value of `connect.sid` (it starts with `s%3A`) |
 | `GOOGLE_MAPS_API_KEY` | Optional. A Google Maps API key, for the `google-maps` server, which is switched off. | A [Maps Demo Key](https://developers.google.com/maps/demo-key) is free (personal Google account, 100 requests a day) but its [terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) allow evaluation and testing only: enough for `scripts/evaluate.py maps` and the smoke check. To switch the server on for trip planning, use a key from a billed project (it has a free monthly allowance). Either way Google does not allow its Maps content to be stored: `CLAUDE.md`, "Google Maps". |
 | `APIFY_API_TOKEN` | Optional. An Apify API token, for the `apify-trains` server, the second train source. Every search spends Apify credit (about 0.05 to 0.10 USD), and so does every smoke check. | [Apify Console, API tokens](https://docs.apify.com/platform/integrations/api#api-token): Apify has a free plan with no card. |
+| `BLUEPILLOW_API_KEY` | Optional, for the `bluepillow` server, a hotel source: an anonymous Blue Pillow key. Free, no account, it does not expire. `.mcp.json` sends it as a header, never as a tool argument. | `curl -X POST https://api.b2a.bluepillow.com/v1/keys -H "Content-Type: application/json" -d '{"agent":"mcp-client"}'` and copy `key` from the answer ([docs](https://b2a.bluepillow.com/docs/api/keys/)). The label is stored with the key: keep your name and this project out of it. Blue Pillow counts searches and booking-link clicks per key. |
 
 `.mcp.json` only references the variables. `./run <command>` puts the values in the command's
 environment, from the first of these that exists:

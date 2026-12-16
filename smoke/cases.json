@@ -150,6 +150,50 @@
       "data.0.roomTypes.0.offerRetailRate.currency"
     ]
   },
+  "bluepillow": {
+    "tool": "search_stays",
+    "arguments": {
+      "location": {
+        "type": "coordinates",
+        "value": {
+          "lat": 41.1579,
+          "lon": -8.6291,
+          "radius_km": 3
+        }
+      },
+      "dates": {
+        "check_in": "{today+60|%Y-%m-%d}",
+        "check_out": "{today+62|%Y-%m-%d}"
+      },
+      "guests": {
+        "adults": 2
+      },
+      "currency": "EUR",
+      "sort": "price_asc",
+      "page": {
+        "limit": 3
+      }
+    },
+    "expect": [
+      {
+        "path": "results",
+        "min_length": 1
+      },
+      {
+        "path": "results.0.offers.0.amount",
+        "greater_than": 0
+      },
+      {
+        "text_matches": "\"deeplink_url\": ?\"https://www\\.bluepillow\\.com/skippy"
+      }
+    ],
+    "show": [
+      "results.0.name",
+      "results.0.offers.0.ota",
+      "results.0.offers.0.amount",
+      "results.0.offers.0.currency"
+    ]
+  },
   "airbnb": {
     "tool": "airbnb_search",
     "arguments": {
