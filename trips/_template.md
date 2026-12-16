@@ -46,9 +46,9 @@ chosen leg goes to "Day by day" as an item of its kind (`car`, `train`, `bus`, `
 
 ### Leg 1, <desde> a <hasta>
 
-| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note |
-|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |
 
 **Decision:** <chosen mode and option and why, or "open">
 
@@ -57,17 +57,17 @@ chosen leg goes to "Day by day" as an item of its kind (`car`, `train`, `bus`, `
 The flights to and from home. Every row carries its source and search date. Prices are search
 results, not quotes.
 
-| Route and date | Airline, stops, duration | Price | Source | Searched | Link | Verdict | Page | Page note |
-|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| Route and date | Airline, stops, duration | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
 
 **Decision:** <chosen option and why, or "open">
 
 ## Lodging
 
-| Place | Area | Dates | Price | Source | Searched | Link | Verdict | Page | Page note |
-|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| Place | Area | Dates | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |
 
 **Decision:** <chosen option and why, or "open">
 
@@ -140,6 +140,17 @@ the offline page; a traveller's name or a private word is flagged in the run rep
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
   (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.
+  `Page id` is optional: a short id (`a-z`, `0-9`, `-`, at most 40, unique in the file, never
+  `ninguna`) that a vote points at. Like every id, it goes through the privacy rules.
+- Vote: one `### Vote <id>` per question the family votes on in the site's "Votar" tab. `<id>`
+  (`a-z`, `0-9`, `-`, at most 40) is what readers' votes are stored under: once the page is
+  published, never change it; edit the question instead. `Question:` is required, `Detail:`
+  optional (dates, how many people). `Status:` is `open`, `decided` (with `Chosen:` naming one
+  of its options) or `draft` (not on the page). Each `Option <Page id>` points at a row of
+  "Flights", "Lodging" or "Transport" with that `Page id` and a `Page` cell: its title, price
+  and link come from there. Under it, `pro:` and `con:` sub-bullets in Spanish. A vote needs 2
+  options; "Ninguna me convence" is added to every vote. A vote stored for an option no longer
+  listed is not counted. Votes are advice: nothing on the page books or decides.
 
 Total: <one line, e.g. unos 3600 USD para los tres>
 Private words: <names or words, comma-separated>
@@ -164,6 +175,17 @@ Private words: <names or words, comma-separated>
 
 - <question for the family, in Spanish>
 
+### Vote <id>
+
+- Question: <la pregunta, en español>
+- Detail: <fechas, cuántas personas>
+- Status: <open | decided | draft>
+- Option <Page id>
+  - pro: <a favor>
+  - con: <en contra>
+- Option <Page id>
+- Chosen: <Page id, only when decided>
+
 ## Booked by the owner
 
 Filled in by the owner after booking by hand. Confirmation codes only if the owner wants them here.
@@ -176,7 +198,8 @@ Filled in by the owner after booking by hand. Confirmation codes only if the own
 
 ## Trip site
 
-Filled in by the `trip-site` skill after the owner approves publishing. Never shown on any page.
+Filled in by the `trip-site` skill after the owner approves publishing. `Id` is never shown on any
+page; `Link` goes into the WhatsApp text of the trip site's votes, when it has a vote.
 
 - Link: <the artifact's claude.ai link>
 - Id: <the artifact's id>
