@@ -383,7 +383,8 @@ be written into a trip file. Its usage policy is linked in the registry.
   operator's timetable. Say on the line that it is the timetable for that other date, not the
   travel date.
 - A time in another zone than the one asked carries the zone's name. A `zone_check` field
-  means no place in the answer had a zone: the times are right only if the zone passed was.
+  means neither the place the time was given for nor a stop next to it had a zone: the times
+  are right only if the zone passed was. The other end is never used, as it can be elsewhere.
 - A leg with `timetable_repeated_since` uses a timetable Transitous extended by repeating its
   weekdays past its published end: say so and give the operator's site.
 - A date outside every timetable it has loaded is an error that quotes the window; pass it on.

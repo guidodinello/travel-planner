@@ -356,9 +356,12 @@ Notes from the last check:
     sent with the place's own offset (so the summer time change on 2027-03-28 is handled), and
     a time the change skips or repeats (02:30 on that night or on 2027-10-31) is refused.
     Every time comes back converted from UTC to the local time of the place it belongs to; a
-    time in another zone than the one given names its zone. When a place in the answer has a
-    zone and it is not the one given, the answer is an error; when no place has one (both ends
-    coordinates and nothing found), the answer says the zone was not checked (`zone_check`).
+    time in another zone than the one given names its zone. The zone is checked at the place the
+    time was given for (the start, or the end with `arrive_by`) or, when that place is
+    coordinates, at the nearest stop in the answer: if it is not the one given, the answer is
+    an error. When neither has a zone, the answer says the zone was not checked
+    (`zone_check`), and names the other end's zone if it has one; the other end is never used
+    for the check, as a journey can cross a zone line.
     Every plan says it holds only the few journeys near the time asked (`shown`), and
     `find_place` says when it returned as many matches as it asked for (`capped`). No retry,
     no paging, no redirect: a 3xx is an error and the other host is never asked.
@@ -378,7 +381,11 @@ Notes from the last check:
     2027-02-10 09:00 (40.8522,14.2729 to 40.624906,14.374836) it returned 5 journeys on EAV
     line 1. An earlier request for 2027-02-10 10:00 from 40.8526,14.2730 to 40.6262,14.3753,
     through the server as merged in #49, returned no journey and no place with a time zone;
-    why was not tested.
+    why was not tested. So if this case fails with "`journeys` has fewer than 1 items", the
+    tool may be fine: Transitous may no longer match a stop near one of the two coordinates,
+    or EAV's timetable may have changed. Check with `find_place` ("Napoli Piazza Garibaldi",
+    "Sorrento", `kind` STOP, `near` each coordinate) that a stop is still there, then plan
+    between the stops it returns before calling the tool broken.
   - **Coverage depends on each operator's published dates.** The API reports only the window
     of everything loaded (on 2026-12-16 a date in June 2028 answered 400, "outside of loaded
     timetable window [2026-11-15 00:00, 2027-12-16 00:00["), not each operator's. Napoli
