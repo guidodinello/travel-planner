@@ -238,11 +238,11 @@ Notes from the last check:
     `raw.githubusercontent.com` sends no Last-Modified header.
   - Region: MIT names a region, or "Italia" for a national strike. CGSSE names cities,
     provinces or regions, sometimes several. `scripts/data/italy_places.json` maps them to a
-    region; it is built from ISTAT's list of municipalities (CC-BY-4.0, list of
-    2026-02-21) with `scripts/italy_places.py`. On 2026-12-16 every place name in the 3,370
-    CGSSE rows and every MIT region was found. A place the table does not know is kept with
-    `place_matched: false`, never dropped. A municipality whose name repeats in two regions
-    matches both.
+    region. It is built with `scripts/italy_places.py` from ISTAT's list of municipalities
+    (CC-BY-4.0, list of 2026-02-21); the file names its licence link and how it was changed.
+    On 2026-12-16 every place name in the 3,370 CGSSE rows and every MIT region was found. A
+    region (MIT) or place (CGSSE) the table does not know is kept with `place_matched: false`,
+    never dropped. A municipality whose name repeats in two regions matches both.
   - Sectors are mapped from each calendar's own names (`Ferroviario`, `Trasporto
     ferroviario`, `Appalti ferroviari`, `Aereo`, ...); general and multi-sector strikes
     (`Generale*`, `Plurisettoriale*`) are always included. Revoked strikes are listed and

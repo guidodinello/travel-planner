@@ -22,6 +22,7 @@ ISTAT_PAGE = (
     "https://www.istat.it/classificazione/codici-dei-comuni-delle-province-e-delle-regioni/"
 )
 ISTAT_LICENSE = "CC-BY-4.0"
+ISTAT_LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
 
 # Columns of ISTAT's CSV (latin-1, `;`), by their header text.
 COL_REGION = "Denominazione Regione"
@@ -116,6 +117,9 @@ def build(istat_csv: Path, list_date: str) -> dict:
     return {
         "source": f"ISTAT, Elenco dei comuni italiani, {ISTAT_PAGE}",
         "license": ISTAT_LICENSE,
+        "license_url": ISTAT_LICENSE_URL,
+        "changes": "derived: names without accents, apostrophes or hyphens, in upper case; "
+        "bilingual names cut to their Italian part; only region, province and municipality",
         "list_date": list_date,
         "regions": dict(sorted(regions.items())),
         "provinces": dict(sorted(provinces.items())),

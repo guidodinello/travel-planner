@@ -141,6 +141,7 @@ def test_lists_strikes_of_both_calendars_in_date_order_with_attribution() -> Non
     ]
     assert answer["attribution"] == ATTRIBUTION
     assert "CC-BY-4.0" in ATTRIBUTION
+    assert "https://creativecommons.org/licenses/by/4.0/" in ATTRIBUTION
 
 
 def test_keeps_strikes_that_overlap_the_range_and_drops_the_rest() -> None:
@@ -181,6 +182,14 @@ def test_an_unknown_place_is_kept_and_flagged_not_dropped() -> None:
     answer = found(files([], [cgsse(ambito_geografico="LUOGO INVENTATO")]), region="Toscana")
     [strike] = answer["strikes"]
     assert strike["place_matched"] is False
+
+
+def test_an_unknown_mit_region_is_kept_and_flagged_not_dropped() -> None:
+    rows = [mit(regione="Regione Inventata", categoria="UNKNOWN"), mit(categoria="TUSCAN")]
+    answer = found(files(rows, []), region="Toscana")
+    flags = {s["who"]: s["place_matched"] for s in answer["strikes"]}
+    assert flags == {"UNKNOWN": False, "TUSCAN": True}
+    assert any("region (MIT)" in note for note in answer["coverage"])
 
 
 def test_sectors_filter_and_general_strikes_always_pass() -> None:

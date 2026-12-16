@@ -419,7 +419,8 @@ not answer from this machine. It is this repo's own server, `scripts/italy_strik
 - Pass on what `coverage` says, and when `latest_copy_failed` or `possibly_stale` is true, say
   the data may be old.
 - A revoked strike (`revoked: true`) is said as revoked, not dropped. A strike with
-  `place_matched: false` names a place the table does not know: read `place` and say so.
+  `place_matched: false` names a region or place the table does not know: read `region` or
+  `place` and say so.
 - `hours` is the strike's time window as the calendar writes it. The calendars do not say
   which trains, flights or buses still run during it: give the operator's site for that.
 - Every answer that uses it carries `attribution` (onData, CC-BY-4.0, and the two official

@@ -41,11 +41,13 @@ RUNS_LOOKED_AT = 20
 STALE_AFTER = timedelta(days=2)
 MIT_SEARCH_PAGE = "https://scioperi.mit.gov.it/mit2/public/scioperi/ricerca"
 
+CC_BY = "https://creativecommons.org/licenses/by/4.0/"
 ATTRIBUTION = (
-    "Strike data: onData, liberiamoli-tutti/scioperi (CC-BY-4.0), "
-    "https://github.com/ondata/liberiamoli-tutti/tree/main/scioperi, copied from the Ministero "
-    "delle Infrastrutture e dei Trasporti (https://scioperi.mit.gov.it) and the Commissione di "
-    "Garanzia Scioperi (https://www.cgsse.it/calendario-scioperi)."
+    "Strike data: onData, liberiamoli-tutti/scioperi, "
+    "https://github.com/ondata/liberiamoli-tutti/tree/main/scioperi, licensed CC-BY-4.0 "
+    f"({CC_BY}), copied from the Ministero delle Infrastrutture e dei Trasporti "
+    "(https://scioperi.mit.gov.it) and the Commissione di Garanzia Scioperi "
+    "(https://www.cgsse.it/calendario-scioperi). Filtered here by date, region and sector."
 )
 
 
@@ -246,8 +248,14 @@ def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
     if not hit and not general:
         return None
     national = row["regione"].strip().lower() == NATIONAL_MIT
-    if ask.region and not national and places().region_key(row["regione"]) != ask.region:
-        return None
+    place_matched = True
+    if ask.region and not national:
+        region = places().region_key(row["regione"])
+        if region is None:
+            # A region the table does not know is kept, flagged: dropping it could hide a strike.
+            place_matched = False
+        elif region != ask.region:
+            return None
     return {
         "calendar": "MIT",
         "start": first.isoformat(),
@@ -258,6 +266,7 @@ def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | None:
         "scope": row["rilevanza"],
         "region": row["regione"],
         "province": row["provincia"],
+        "place_matched": place_matched,
         "who": row["categoria"],
         "unions": row["sindacati"],
         "hours": row["modalita"],
@@ -368,8 +377,8 @@ def coverage_notes(ask: Ask, calendars: dict[str, dict[str, Any]]) -> list[str]:
             )
     if ask.region:
         notes.append(
-            "National strikes are always included. A CGSSE strike whose place the "
-            "place table does not know is included with place_matched false."
+            "National strikes are always included. A strike whose region (MIT) or place "
+            "(CGSSE) the place table does not know is included with place_matched false."
         )
     return notes
 
