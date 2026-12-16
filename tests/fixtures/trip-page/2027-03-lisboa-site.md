@@ -6,8 +6,8 @@ Last updated: 2026-12-10
 No passport, ID or card numbers in this file.
 
 This trip is invented: a fixture for `tests/test_trip_site.py`, the Lisboa fixture of
-`tests/test_trip_page.py` with a `## Page` section, `Page` and `Page note` cells and a Transport
-section added. The people, prices, links and
+`tests/test_trip_page.py` with a `## Page` section, `Page`, `Page note` and `Page id` cells,
+votes and a Transport section added. The people, prices, links and
 the numbers that look sensitive are all made up. Some lines hold fake sensitive values on
 purpose, to prove the page leaves them out.
 
@@ -25,10 +25,10 @@ purpose, to prove the page leaves them out.
 
 ### Leg 1, Lisboa a Sintra
 
-| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note |
-|---|---|---|---|---|---|---|---|---|---|
-| train | CP | 40 min | 2.40 EUR | Kombo | 2026-12-14 | [enlace de afiliado](https://example.com/tren-sintra) | Elegido | Tren a Sintra | Un adulto, la clase no está indicada. |
-| car | Auto chico | 35 min | 40 EUR por 1 día | CheapCarRent | | https://example.com/auto?pnr=ZX81QP | Descartado | Auto por un día | |
+| Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| train | CP | 40 min | 2.40 EUR | Kombo | 2026-12-14 | [enlace de afiliado](https://example.com/tren-sintra) | Elegido | Tren a Sintra | Un adulto, la clase no está indicada. | tren-sintra |
+| car | Auto chico | 35 min | 40 EUR por 1 día | CheapCarRent | | https://example.com/auto?pnr=ZX81QP | Descartado | Auto por un día | | auto-dia |
 
 ### Leg 2, Sintra a Tróia, localizador del ferry
 
@@ -49,11 +49,11 @@ purpose, to prove the page leaves them out.
 
 ## Lodging
 
-| Place | Area | Dates | Price | Source | Searched | Link | Verdict | Page | Page note |
-|---|---|---|---|---|---|---|---|---|---|
-| Hotel Miradouro | Alfama | 12 al 20 de marzo | 96 USD por noche, impuestos no indicados | Skiplagged | 2026-12-09 | https://skiplagged.com/hotels/lisbon/hotel-miradouro | Cerca de todo, habitación chica | Hotel chico en Alfama | Seña a la cuenta UY12 3456 7890 1234 5678 9012 |
-| Apartamento con balcón | Graça | 12 al 20 de marzo | 780 USD por 8 noches | Airbnb | 2026-12-09 | [reserva QWKRTP](https://www.airbnb.com/rooms/1234567890123) | Más lugar, tiene cocina | Departamento con cocina | Tiene cocina; depósito de 200 USD que se devuelve. |
-| Casa de un conocido | Benfica | 12 al 20 de marzo | 0 USD | | | | Dirección: Rua Inventada 45, 3º B | | |
+| Place | Area | Dates | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Hotel Miradouro | Alfama | 12 al 20 de marzo | 96 USD por noche, impuestos no indicados | Skiplagged | 2026-12-09 | https://skiplagged.com/hotels/lisbon/hotel-miradouro | Cerca de todo, habitación chica | Hotel chico en Alfama | Seña a la cuenta UY12 3456 7890 1234 5678 9012 | miradouro |
+| Apartamento con balcón | Graça | 12 al 20 de marzo | 780 USD por 8 noches | Airbnb | 2026-12-09 | [reserva QWKRTP](https://www.airbnb.com/rooms/1234567890123) | Más lugar, tiene cocina | Departamento con cocina | Tiene cocina; depósito de 200 USD que se devuelve. | graca |
+| Casa de un conocido | Benfica | 12 al 20 de marzo | 0 USD | | | | Dirección: Rua Inventada 45, 3º B | | | casa-conocido |
 
 **Decision:** open
 
@@ -172,3 +172,46 @@ Private words: Benfica, Tiburón, Marta, Julián, Emilia
 - Pagamos con la tarjeta 4111 1111 1111 1111.
 - Julián elige los paseos del día 3.
 - El último día almorzamos en Benfica.
+
+### Vote alojamiento-lisboa
+
+- Question: ¿Dónde dormimos en Lisboa?
+- Detail: 12 al 20 de marzo, para los tres
+- Status: open
+- Option miradouro
+  - pro: Cerca de todo
+  - con: Seña a la cuenta UY12 3456 7890 1234 5678 9012
+- Option graca
+  - pro: Tiene cocina
+  - pro: Julián puede trabajar en el balcón
+  - con: Hay que subir una cuesta
+- Option casa-conocido
+
+### Vote ir-a-sintra
+
+- Question: ¿Cómo vamos a Sintra?
+- Detail: 14 de marzo
+- Status: decided
+- Option tren-sintra
+  - pro: Sale cada 20 minutos
+- Option auto-dia
+- Chosen: tren-sintra
+
+### Vote cochecito
+
+- Question: ¿Llevamos el cochecito?
+- Status: draft
+- Option tren-sintra
+- Option auto-dia
+
+### Vote pago
+
+- Question: ¿Pagamos con la tarjeta 4111 1111 1111 1111?
+- Status: open
+- Option tren-sintra
+- Option auto-dia
+
+## Trip site
+
+- Link: https://claude.ai/public/artifacts/inventado-lisboa
+- Id: 0000-inventado
