@@ -6,6 +6,9 @@ small invented world of tests/atlas.py, so no npm package is needed. The pages a
 changes made here, never in the template: the Google Fonts link is taken out, so nothing waits
 on the network, and a stand-in for the artifact host's `window.claude` is put before the page's
 script. Its mode comes from the address (`?mode=...`); without one there is no `window.claude`.
+A third change controls the page's storage from the address: it is emptied before each load
+unless `?store=keep`, and `?store=throw` makes reading `localStorage` throw, as it can inside
+the artifact's frame.
 """
 
 import functools
@@ -38,6 +41,23 @@ STAND_IN = (
     "<script>"
     + (Path(__file__).parent / "claude_stand_in.js").read_text(encoding="utf-8")
     + "</script>\n"
+)
+STORAGE = (
+    "<script>{const s=new URLSearchParams(location.search).get('store');"
+    "if(s==='throw')Object.defineProperty(window,'localStorage',"
+    "{get(){throw new DOMException('denied','SecurityError')}});"
+    "else if(s!=='keep')localStorage.clear()}</script>\n"
+)
+# The rates copy as scripts/fx_rates.py writes it: two currencies, each with its own date.
+RATES = json.dumps(
+    {
+        "source": "Frankfurter",
+        "base": "USD",
+        "rates": {
+            "EUR": {"rate": 0.92987, "date": "2026-12-16"},
+            "UYU": {"rate": 41.6, "date": "2026-12-15"},
+        },
+    }
 )
 
 NOTES = json.dumps(
@@ -127,6 +147,12 @@ def server(tmp_path_factory):
             VOTES_COPY,
         ),
         "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"),),
+        "costa": (
+            (FIXTURES / "2027-05-costa-site.md").read_text(encoding="utf-8"),
+            None,
+            None,
+            RATES,
+        ),
         "dos": (generated_trip(2),),
         "doce": (generated_trip(12),),
         "junto": (generated_trip(8, radius=0.12),),
@@ -135,7 +161,7 @@ def server(tmp_path_factory):
     for name, (text, *copies) in trips.items():
         page = render(build(text, atlas, *copies)[0])
         page = FONTS.sub("", page, count=1).replace(
-            '<meta charset="utf-8">', '<meta charset="utf-8">' + STAND_IN, 1
+            '<meta charset="utf-8">', '<meta charset="utf-8">' + STORAGE + STAND_IN, 1
         )
         (root / f"{name}.html").write_text(page, encoding="utf-8")
     (root / "phone.html").write_text(PHONE_FRAME, encoding="utf-8")
@@ -191,10 +217,14 @@ def tabs(b: webdriver.Firefox) -> list[str]:
 LOADS = itertools.count()
 
 
-def go(b: webdriver.Firefox, server: str, page: str, mode: str = "", hash_: str = "") -> None:
+def go(
+    b: webdriver.Firefox, server: str, page: str, mode: str = "", hash_: str = "", store: str = ""
+) -> None:
     # A new query every time, so the page loads afresh even when only the hash differs.
     loads = next(LOADS)
-    query = f"?load={loads}" + (f"&mode={mode}" if mode else "")
+    query = (
+        f"?load={loads}" + (f"&mode={mode}" if mode else "") + (f"&store={store}" if store else "")
+    )
     url = f"{server}/{page}.html{query}#{hash_}"
     if getattr(b, "phone", False):
         b.open(f"{server}/phone.html?u={urllib.parse.quote(url, safe='')}")
@@ -332,7 +362,7 @@ def test_a_map_of_two_stops_shows_both_names_on_a_phone(phone, server):
     assert phone.js(SHOWN_NAMES) == ["Pueblo A", "Pueblo B"]
 
 
-@pytest.mark.parametrize("page", ["lisboa", "pacifico", "doce"])
+@pytest.mark.parametrize("page", ["lisboa", "pacifico", "doce", "costa"])
 def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, server, page):
     for name in (
         "mapa",
@@ -352,6 +382,12 @@ def test_at_360_px_nothing_scrolls_sideways_and_every_tab_is_in_view(phone, serv
             "return r.left<n.left-1||r.right>n.right+1||r.height<44}).map(a=>a.textContent)"
         )
         assert out == [], name
+        switch = phone.js(
+            "return [...document.querySelectorAll('#money:not([hidden]) button')]"
+            ".map(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth"
+            "&&r.height>=44})"
+        )
+        assert switch == ([True, True] if page == "costa" else []), name
 
 
 def test_planted_markup_stays_text(browser, server):
@@ -749,3 +785,131 @@ def test_on_a_phone_every_day_label_is_one_line(phone, server, page):
         "r.selectNodeContents(b);return r.getClientRects().length})"
     )
     assert lines and set(lines) == {1}
+
+
+# ---------------------------------------------------------------------------------------
+# Prices in USD or as written
+# ---------------------------------------------------------------------------------------
+
+# The text of every element in a box that is on the screen, in order.
+SHOWN = (
+    "return [...document.querySelectorAll(arguments[0])].filter(e=>e.checkVisibility())"
+    ".map(e=>e.textContent)"
+)
+POSADA = "#prices .row:nth-of-type(4) .pr *"  # Alojamiento: its first row
+
+
+def money(b: webdriver.Firefox) -> list[str]:
+    return b.js(
+        "return [document.documentElement.dataset.money,"
+        "...[...document.querySelectorAll('#money button')].map(b=>b.getAttribute('aria-pressed'))]"
+    )
+
+
+def test_prices_start_in_usd_with_the_whole_original_line_below(browser, server):
+    go(browser, server, "costa", hash_="precios")
+
+    assert money(browser) == ["usd", "true", "false"]
+    assert browser.js(SHOWN, ".total *") == ["≈ 1250 USD", "52.000 UYU para los dos, sin vuelos"]
+    rows = browser.js(
+        "return [...document.querySelectorAll('#prices .row')].map(r=>"
+        "[r.querySelector('.t').textContent,"
+        "[...r.querySelectorAll('.pr *')].filter(e=>e.checkVisibility()).map(e=>e.textContent)])"
+    )
+    assert rows == [
+        ["Vuelo a Puerto Viejo", ["1.250 USD"]],  # already in USD: as it is, no "≈"
+        ["Posada del Faro", ["≈ 354 USD", "14.714 UYU por dos noches (7.357 cada una)"]],
+        ["Hostel del Muelle", ["59.63 EUR", "por noche"]],  # not clearly written: as written
+        ["Ómnibus a Cabo Norte", ["≈ 2,58 USD", "2,40 EUR"]],
+        ["Remise a Cabo Norte", ["3.500 ARS"]],  # no rate: as written
+    ]
+    assert browser.js(SHOWN, "footer #fxsrc") == [
+        "Conversión aproximada a dólares: Frankfurter, cambio del 16 de diciembre de 2026 (EUR)"
+        " y del 15 de diciembre de 2026 (UYU). Es un cambio de referencia, no el que cobra un"
+        " banco o una tarjeta."
+    ]
+
+
+KIWI = "1.250 USD · Kiwi, buscado el 15 de diciembre de 2026"
+AIRBNB = "14.714 UYU por dos noches · Airbnb, buscado el 15 de diciembre de 2026"
+
+
+def test_original_shows_every_tab_as_written_and_usd_comes_back(browser, server):
+    tabs_ = {
+        "precios": (
+            ".total *, #prices .pr *",
+            ["≈ 1250 USD", "52.000 UYU para los dos, sin vuelos", "1.250 USD", "≈ 354 USD"],
+            ["52.000 UYU", "para los dos, sin vuelos", "1.250 USD", "14.714 UYU"],
+        ),
+        "dias": (
+            "#days small",
+            [KIWI, "≈ 354 USD", AIRBNB],  # the conversion, then the whole price line
+            [KIWI, AIRBNB],
+        ),
+        "votar-donde-dormir": (
+            "#vopts .opt :is(b,small)",
+            ["≈ 354 USD", "14.714 UYU por dos noches (7.357 cada una)"],
+            ["14.714 UYU", "por dos noches (7.357 cada una)"],
+        ),
+    }
+    for hash_, (css, usd, original) in tabs_.items():
+        go(browser, server, "costa", hash_=hash_)
+        assert browser.js(SHOWN, css)[: len(usd)] == usd, hash_
+        browser.click('#money [data-money="orig"]')
+        assert money(browser) == ["orig", "false", "true"]
+        assert browser.js(SHOWN, css)[: len(original)] == original, hash_
+        assert browser.js(SHOWN, "#fxsrc") == []
+        browser.click('#money [data-money="usd"]')
+        assert browser.js(SHOWN, css)[: len(usd)] == usd, hash_
+
+
+def test_the_choice_is_kept_after_a_reload(browser, server):
+    go(browser, server, "costa", hash_="precios")
+    browser.click('#money [data-money="orig"]')
+
+    go(browser, server, "costa", hash_="precios", store="keep")
+    assert money(browser) == ["orig", "false", "true"]
+    go(browser, server, "costa", hash_="precios")  # storage emptied: USD again
+    assert money(browser) == ["usd", "true", "false"]
+
+
+def test_storage_that_throws_keeps_the_choice_for_the_visit(browser, server):
+    go(browser, server, "costa", hash_="precios", store="throw")
+
+    assert browser.js("try{localStorage;return false}catch{return true}")
+    assert money(browser) == ["usd", "true", "false"]
+    browser.click('#money [data-money="orig"]')
+    assert money(browser) == ["orig", "false", "true"]
+    assert browser.js(SHOWN, ".total b") == ["52.000 UYU"]
+
+
+def test_switching_keeps_an_unsaved_vote_choice_the_subpage_and_the_scroll(browser, server):
+    browser.size(1280, 500)
+    try:
+        go(browser, server, "costa", mode="write", hash_="votar-donde-dormir")
+        browser.until(lambda: visible(browser, "#vsave"))
+        browser.click('#vchoices input[value="hostel"]')
+        browser.js("scrollTo(0,300)")
+        at = browser.js("return scrollY")
+
+        browser.js("document.querySelector('#money [data-money=\"orig\"]').click()")
+
+        assert at > 0 and browser.js("return scrollY") == at
+        assert (
+            browser.js("return document.querySelector('#vchoices input:checked').value") == "hostel"
+        )
+        assert (
+            visible(browser, "#vote-page")
+            and browser.js("return location.hash") == "#votar-donde-dormir"
+        )
+        assert browser.js("return window.__writes") == 0
+    finally:
+        browser.size(1280, 900)
+
+
+def test_a_trip_with_no_rates_has_no_switch_and_shows_prices_as_written(browser, server):
+    go(browser, server, "lisboa", hash_="precios")
+
+    assert not visible(browser, "#money") and not visible(browser, "#fxsrc")
+    assert browser.js("return document.documentElement.dataset.money") is None
+    assert browser.js("return document.querySelectorAll('main :is(.fxu,.fxo)').length") == 0

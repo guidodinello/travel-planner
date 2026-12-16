@@ -9,11 +9,13 @@
                                                      trips/<trip>.notes.json (read if it exists)
     scripts/trip_site.py <trip.md> --votes <file>     the votes copy, instead of
                                                      trips/<trip>.votes.json (read if it exists)
+    scripts/trip_site.py <trip.md> --rates <file>     the exchange rates, instead of
+                                                     trips/<trip>.rates.json (read if it exists)
     scripts/trip_site.py <trip.md> --atlas <dir>      reads the map data from <dir>
 
 The site is published where anyone with the link can open it, so the JSON and the page are
-public. They are made from the trip file, the notes copy and the votes copy and nothing else,
-the same bytes every time: no clock, no network. Standard library only.
+public. They are made from the trip file, the notes copy, the votes copy and the rates copy and
+nothing else, the same bytes every time: no clock, no network. Standard library only.
 
 The page is scripts/trip_site.html with the JSON put into its inert data slot, `<`, `>`, `&`
 and the line separators written as JSON escapes. The page draws every value with textContent
@@ -38,18 +40,19 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 3). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 4). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 3,
+      "version": 4,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
       "dates": {"start": date, "end": date},   # the dates of Basics "Dates", nothing else
                                                # of that line: it can hold private remarks
       "total": str,                     # Page "Total:", written by hand
+      "total_usd": str,                 # its leading amount in USD, "≈ 1250 USD"; see below
       "stops": [{
         "id": str,      # CONTRACT: readers' stored notes refer to it. A slug of the name
                         # (accents folded, lowercase, [a-z0-9-]), never the same twice. An id is
@@ -67,7 +70,8 @@ absent are null.
           "start": "HH:MM", "end": "HH:MM",
           "kind": "flight|lodging|car|train|bus|ferry|activity|other",
           "title": str,
-          "price": {"amount": str, "source": str, "searched": date} | {"text": str},
+          "price": {"amount": str, "source": str, "searched": date, "usd": str}
+                   | {"text": str, "usd": str},
           "link": str, "link_label": str,   # link_label: the text of a markdown link
           "notes": [str]
         }]
@@ -83,6 +87,7 @@ absent are null.
         "title": str,                   # the `Page` cell
         "note": str,                    # the `Page note` cell
         "price": str, "source": str, "searched": date,   # all three, or none
+        "usd": str,                     # the price's leading amount in USD, see below
         "link": str, "link_label": str
       }],
       "map": {
@@ -119,9 +124,22 @@ absent are null.
         }
       }],
       "votes_as_of": date,              # the date the votes copy was made
-      "site_link": str                  # `## Trip site` Link, a https://claude.ai/ address, for
+      "site_link": str,                 # `## Trip site` Link, a https://claude.ai/ address, for
                                         # the votes' WhatsApp text; read only when there is a vote
+      "rates": null | {                 # the rates copy, when a price was converted with it
+        "source": str,                  # "Frankfurter"
+        "currencies": [{"code": str, "date": date}]   # the ones used, each with its rate's date
+      }
     }
+
+A `usd` value is a price converted at the rates copy's rate, as the page shows it: "≈ 354 USD",
+whole dollars, or two decimals below 10 ("≈ 2,58 USD"); a point between thousands from 10.000 on
+("≈ 29.677 USD"). It is null when the price is already in USD, and when it cannot be converted
+with certainty: no three-letter currency right after the leading amount, no rate for that
+currency, or a number not clearly written the trip file's way (`.` for thousands, `,` for at
+most two decimals: "14.714" is fourteen thousand, "59.63" and "1,500" are not clear). Each of
+those is listed in the run report. Only the leading amount is converted; a second amount in the
+line ("(7.357 cada una)") stays as written.
 
 A card is {"title": str | null, "text": str}: a bullet's leading bold part (`**Auto:** ...`)
 is its title. Free text carries no inline markdown: emphasis and code marks are taken out.
@@ -134,6 +152,12 @@ The votes file (`trips/<trip>.votes.json`) is {"as_of": date, "votes": [{"decisi
 "comment", "src"}]}: a vote on the page (`db`) or by WhatsApp (`wa`), with no voter. Any other
 key is never read; a vote for a decision or an option not on the page is left out and reported;
 a comment goes with a "ninguna" vote only and goes through the same screen as a note.
+
+The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"source": str,
+"base": "USD", "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
+currency one USD bought, and the date of that rate, which can differ between currencies. A
+currency with a bad entry is left out and reported. With no rates file, no usable rate, or no
+price to convert, `rates` is null, every `usd` is null and the page has no USD switch.
 
 Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
 Basics "Travellers".
@@ -152,6 +176,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
@@ -189,9 +214,9 @@ from trip_page import (
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
 SLOT = "__TRIP__"
-VERSION = 3
+VERSION = 4
 SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
-VOTES_SUFFIX = ".votes.json"
+VOTES_SUFFIX, RATES_SUFFIX = ".votes.json", ".rates.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
 COUNTRIES_FILE = "countries-10m.json"
 LAND_FILE = "land-110m.json"
@@ -279,6 +304,10 @@ class NotesUnreadable(Exception):
 
 class VotesUnreadable(Exception):
     """The votes file is not a JSON object with a list of votes."""
+
+
+class RatesUnreadable(Exception):
+    """The rates file is not a JSON object of USD rates."""
 
 
 # --------------------------------------------------------------------------------------
@@ -722,12 +751,137 @@ def traveller_names(travellers: str) -> tuple[str, ...]:
 
 
 # --------------------------------------------------------------------------------------
+# Prices in USD: converted here, at the rates copy's rates, so the page only shows them
+# --------------------------------------------------------------------------------------
+
+USD = "USD"
+CURRENCY = re.compile(r"^[A-Z]{3}$")
+# A price's leading amount, as the page reads it: at most 12 other characters before the number
+# ("unos 5200 USD"), then the currency's three-letter code, if there is one.
+LEADING_AMOUNT = re.compile(
+    r"^\D{0,12}?(?P<number>\d[\d.,]*)\s*(?P<currency>[A-Z]{3})?(?![A-Za-z])"
+)
+# The trip file's way, and nothing else: `.` between thousands, `,` before one or two decimals.
+CLEAR_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$")
+CENTS_BELOW = Decimal(10)  # below 10 USD, two decimals; from 10 USD, whole dollars
+GROUPED_FROM = 10_000  # "14.714", but "2436": four digits take no thousands point
+
+
+@dataclass(frozen=True, slots=True)
+class Rate:
+    per_usd: Decimal  # how many units of the currency one USD bought
+    day: date  # the date of that rate
+
+
+def spanish(value: Decimal) -> str:
+    """A rounded amount the trip file's way: "14.714", "2436", "2,58"."""
+    whole, _, cents = f"{value:f}".partition(".")
+    if int(whole) >= GROUPED_FROM:
+        whole = f"{int(whole):,}".replace(",", ".")
+    return f"{whole},{cents}" if cents else whole
+
+
+@dataclass(slots=True)
+class Converter:
+    """A price's leading amount in USD, or None and a report line saying why not."""
+
+    source: Safe
+    rates: dict[str, Rate]
+    report: Report
+    used: set[str] = field(default_factory=set)
+
+    def convert(self, text: str, line: int) -> Safe | None:
+        match = LEADING_AMOUNT.match(text)
+        currency = match.group("currency") if match else None
+        if currency == USD:
+            return None
+        if match is None or currency is None:
+            reason = "no currency right after its amount" if match else "it starts with no amount"
+        elif currency not in self.rates:
+            reason = f"the rates copy has no rate for {currency}"
+        elif not CLEAR_NUMBER.match(match.group("number")):
+            reason = f"'{match.group('number')}' is not clearly written as 1.234,56"
+        else:
+            self.used.add(currency)
+            number = Decimal(match.group("number").replace(".", "").replace(",", "."))
+            value = number / self.rates[currency].per_usd
+            step = Decimal("0.01") if value < CENTS_BELOW else Decimal(1)
+            rounded = value.quantize(step, ROUND_HALF_UP)
+            if rounded >= CENTS_BELOW:
+                rounded = value.quantize(Decimal(1), ROUND_HALF_UP)
+            return Safe(f"≈ {spanish(rounded)} {USD}")
+        self.report.note(line, f"price not converted to USD ({reason}), shown as written")
+        return None
+
+    def json(self) -> dict | None:
+        """The page's `rates`: the source and the currencies used, or None if none was."""
+        if not self.used:
+            return None
+        return {
+            "source": self.source,
+            "currencies": [
+                {"code": Safe(code), "date": self.rates[code].day} for code in sorted(self.used)
+            ],
+        }
+
+
+def read_rates(text: str, screener: Screener) -> Converter | None:
+    """The rates file's usable rates, or None when it has none. A bad currency is reported and
+    left out; a file that is not {"source", "base": "USD", "rates": {...}} is unreadable."""
+    try:
+        document = json.loads(text, parse_float=Decimal)
+    except json.JSONDecodeError as error:
+        raise RatesUnreadable(
+            f"the rates file is not JSON ({error.msg}, line {error.lineno})"
+        ) from None
+    if (
+        not isinstance(document, dict)
+        or document.get("base") != USD
+        or not isinstance(document.get("source"), str)
+        or not isinstance(document.get("rates"), dict)
+    ):
+        raise RatesUnreadable(
+            'the rates file is not {"source": ..., "base": "USD", "rates": {...}}'
+        )
+    report = screener.report
+    source = screen_copied(
+        document["source"], "rates file", "the rates' source", "rates not used", screener
+    )
+    if source is None:
+        return None
+    rates = {}
+    for code, entry in document["rates"].items():
+        rate = entry.get("rate") if isinstance(entry, dict) else None
+        day = entry.get("date") if isinstance(entry, dict) else None
+        day = parse_iso(day) if isinstance(day, str) else None
+        if not CURRENCY.match(code) or code == USD:
+            report.notes.append(
+                f"rates file: '{code[:12]}' left out: not a currency code to convert"
+            )
+        # JSON's NaN and Infinity are read as floats, never as Decimal: refused here too.
+        elif isinstance(rate, bool) or not isinstance(rate, Decimal | int) or not rate > 0:
+            report.notes.append(f"rates file, {code}: left out: its rate is not a positive number")
+        elif day is None:
+            report.notes.append(f"rates file, {code}: left out: its date is not yyyy-mm-dd")
+        else:
+            rates[code] = Rate(Decimal(rate), day)
+    if not rates:
+        report.notes.append("rates file: no usable rate, the page has no USD switch")
+        return None
+    return Converter(source, rates, report)
+
+
+# --------------------------------------------------------------------------------------
 # Options, days and the rest of the text
 # --------------------------------------------------------------------------------------
 
 
 def option_json(
-    row: Option, section: Section, group: Safe | None, screener: Screener
+    row: Option,
+    section: Section,
+    group: Safe | None,
+    screener: Screener,
+    usd: Converter | None = None,
 ) -> dict | None:
     cells = row.cells
     if not cells.get(COL_PAGE, "").strip():
@@ -783,6 +937,7 @@ def option_json(
         "price": price,
         "source": source,
         "searched": searched,
+        "usd": usd.convert(price.text, row.line) if usd and price else None,
         "link": link,
         "link_label": label,
     }
@@ -791,7 +946,9 @@ def option_json(
 LEG_PREFIX = re.compile(r"^Leg\s+\d+\s*,\s*", re.IGNORECASE)
 
 
-def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]:
+def options_json(
+    parts: dict[str, list[Line]], screener: Screener, usd: Converter | None = None
+) -> list[dict]:
     found = []
     for name, section in OPTION_SECTIONS.items():
         body = parts.get(name, [])
@@ -814,7 +971,7 @@ def options_json(parts: dict[str, list[Line]], screener: Screener) -> list[dict]
             groups.append((group, lines))
         for group, lines in groups:
             for row in parse_table(lines):
-                option = option_json(row, section, group, screener)
+                option = option_json(row, section, group, screener, usd)
                 if option:
                     found.append((row.line, option))
     # A `Page id` on two rows could send a vote to either: no vote may point at it.
@@ -857,10 +1014,11 @@ def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | No
     return {"title": None, "text": whole}
 
 
-def price_json(value: Line, screener: Screener) -> dict | None:
+def price_json(value: Line, screener: Screener, usd: Converter | None = None) -> dict | None:
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
         return None
+    converted = usd.convert(safe.text, value.number) if usd else None
     match = PRICE_LINE.match(safe.text)
     searched = parse_iso(match.group("date")) if match else None
     if match and searched is None:
@@ -870,11 +1028,12 @@ def price_json(value: Line, screener: Screener) -> dict | None:
             value.number,
             "a price line with no readable source and search date is shown as written",
         )
-        return {"text": safe}
+        return {"text": safe, "usd": converted}
     return {
         "amount": Safe(match.group("amount").strip()),
         "source": Safe(match.group("source").strip()),
         "searched": searched,
+        "usd": converted,
     }
 
 
@@ -889,7 +1048,9 @@ def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
     return Safe(max(arrived)[2]) if arrived else None
 
 
-def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[dict], dict]:
+def days_json(
+    text: str, stops: list[Stop], screener: Screener, usd: Converter | None = None
+) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
     parsed = parse(text, report)
@@ -917,7 +1078,7 @@ def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[di
                     "end": again(Line(item.end, item.line), "a time"),
                     "kind": item.kind,
                     "title": title,
-                    "price": price_json(item.price, screener) if item.price else None,
+                    "price": price_json(item.price, screener, usd) if item.price else None,
                     "link": link,
                     "link_label": label,
                     "notes": [n for n in (again(note, "a note") for note in item.notes) if n],
@@ -1797,10 +1958,14 @@ def map_json(
 
 
 def build(
-    text: str, atlas: Path = ATLAS, notes: str | None = None, votes: str | None = None
+    text: str,
+    atlas: Path = ATLAS,
+    notes: str | None = None,
+    votes: str | None = None,
+    rates: str | None = None,
 ) -> tuple[str, Report]:
-    """The JSON for a trip file's text (and its notes and votes files' text, if any), and the
-    report."""
+    """The JSON for a trip file's text (and its notes, votes and rates files' text, if any),
+    and the report."""
     countries_file, land_file = atlas_files(atlas)
     report = Report()
     lines = text.splitlines()
@@ -1834,7 +1999,8 @@ def build(
     if not stops:
         raise PageMissing("no stop in '### Stops' passed the checks: see the report")
     waypoints = parse_waypoints(page.waypoints, stops, screener)
-    days, header = days_json(text, stops, screener)
+    usd = read_rates(rates, screener) if rates is not None else None
+    days, header = days_json(text, stops, screener, usd)
     decided = [
         card
         for line in page.decided
@@ -1848,7 +2014,8 @@ def build(
     ]
     note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
-    options = options_json(parts, screener)
+    total_usd = usd.convert(total.text, page.total.number) if usd and total else None
+    options = options_json(parts, screener, usd)
     decisions = votes_json(
         page.votes, {o["id"].text for o in options if o["id"] is not None}, screener
     )
@@ -1865,6 +2032,12 @@ def build(
         else:
             report.notes.append("votes file not read: the trip file has no vote on the page")
     link = site_link(parts, screener) if decisions else None
+    rates_json = usd.json() if usd else None
+    if rates_json:
+        used = ", ".join(f"{c['code'].text} of {c['date']}" for c in rates_json["currencies"])
+        report.notes.append(f"prices in USD at {rates_json['source'].text} rates: {used}")
+    elif usd:
+        report.notes.append("rates file read, but no price needed it: the page has no USD switch")
 
     countries = load_shapes(countries_file, "countries")
     regional, sides, positions = map_json(stops, waypoints, countries, report)
@@ -1892,6 +2065,7 @@ def build(
         "updated": header["updated"],
         "dates": header["dates"],
         "total": total,
+        "total_usd": total_usd,
         "stops": stop_json,
         "days": days,
         "decided": decided,
@@ -1903,6 +2077,7 @@ def build(
         "votes": decisions,
         "votes_as_of": votes_as_of,
         "site_link": link,
+        "rates": rates_json,
     }
     data = encode(document)
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n", report
@@ -1932,14 +2107,16 @@ def render(document: str, template: Path = TEMPLATE) -> str:
     return page.replace(SLOT, data)
 
 
-def default_paths(trip: Path) -> tuple[Path, Path, Path, Path]:
-    """The page, the JSON, the notes file and the votes file next to a trip file."""
+def default_paths(trip: Path) -> tuple[Path, Path, Path, Path, Path]:
+    """The page, the JSON, the notes file, the votes file and the rates file next to a trip
+    file."""
     stem = trip.with_suffix("")
     return (
         stem.with_name(stem.name + SITE_SUFFIX),
         stem.with_name(stem.name + DATA_SUFFIX),
         stem.with_name(stem.name + NOTES_SUFFIX),
         stem.with_name(stem.name + VOTES_SUFFIX),
+        stem.with_name(stem.name + RATES_SUFFIX),
     )
 
 
@@ -1955,13 +2132,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="write the JSON only, not the page")
     parser.add_argument("--notes", type=Path, help="the notes copy, instead of <trip>.notes.json")
     parser.add_argument("--votes", type=Path, help="the votes copy, instead of <trip>.votes.json")
+    parser.add_argument(
+        "--rates", type=Path, help="the exchange rates, instead of <trip>.rates.json"
+    )
     parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
     args = parser.parse_args(argv)
 
     if not args.trip.is_file():
         print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
         return 2
-    page_path, data_path, notes_path, votes_path = default_paths(args.trip)
+    page_path, data_path, notes_path, votes_path, rates_path = default_paths(args.trip)
     data_path = args.out or data_path
     page_path = None if args.json else (args.html_out or page_path)
     for out in (data_path, page_path):
@@ -1973,6 +2153,7 @@ def main(argv: list[str] | None = None) -> int:
     for what, given, default in (
         ("notes", args.notes, notes_path),
         ("votes", args.votes, votes_path),
+        ("rates", args.rates, rates_path),
     ):
         path = given or default
         if given and not path.is_file():
@@ -1985,10 +2166,13 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     notes_path = args.notes or notes_path
     votes_path = args.votes or votes_path
-    notes, votes = copies["notes"], copies["votes"]
+    rates_path = args.rates or rates_path
+    notes, votes, rates = copies["notes"], copies["votes"], copies["rates"]
     try:
-        document, report = build(args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes)
-    except (PageMissing, AtlasMissing, NotesUnreadable, VotesUnreadable) as error:
+        document, report = build(
+            args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes, rates
+        )
+    except (PageMissing, AtlasMissing, NotesUnreadable, VotesUnreadable, RatesUnreadable) as error:
         print(f"trip-site: {error}", file=sys.stderr)
         return 2
     data_path.write_text(document, encoding="utf-8")
@@ -2000,6 +2184,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"trip-site: read the notes copy {notes_path}")
     if votes is not None:
         print(f"trip-site: read the votes copy {votes_path}")
+    if rates is not None:
+        print(f"trip-site: read the rates copy {rates_path}")
     print(report.text())
     return 0
 
