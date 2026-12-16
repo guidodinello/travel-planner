@@ -54,6 +54,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `maqami` | Hotels, MAQAMI's own inventory | Vendor-hosted at `https://mcp.maqami.co/mcp`, server 1.0.9 | [maqami.co](https://maqami.co); the live tool list is the reference | 2026-12-09 | verified | vendor-hosted | no | off | [Lodging](eval/lodging.md): 3rd of 3 |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
 | `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
+| `reddit-archive` | What travellers say on Reddit, read from an archive, not live Reddit | This repo's `scripts/reddit_archive.py` (FastMCP, already in `uv.lock`), in front of the Arctic Shift API at `https://arctic-shift.photon-reddit.com/api`, its only host | [Arctic Shift API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md) ("No uptime or performance guarantees"), [its `_meta` fields](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). | 2026-12-16 | `get_thread` verified; `search_threads` failing, see the notes | third-party hosted (Arctic Shift, a volunteer archive); the wrapper is this repo's code | no | on | not measured |
 | `cheapcarrent` | Car hire, CheapCarRent's own marketplace | Vendor-hosted at `https://cheapcarent.com/mcp`, server 1.0.0 | [developers page](https://cheapcarent.com/developers), [repo](https://github.com/aleksandrjefimov4-crypto/cheapcarent-mcp), [terms](https://cheapcarent.com/terms) | 2026-12-10 | verified | vendor-hosted | no | on | [Cars](eval/cars.md): 1st of 4 |
 | `carrentalbrain` | Car hire, DiscoverCars' inventory through Car Rental Brain | Third-party hosted at `https://app.carrentalbrain.com/mcp`, run by an individual, server 1.4.0 | [repo README](https://github.com/jimiwalters-cmyk/car-rental-brain-mcp) | 2026-12-10 | verified | third-party hosted | no | off | [Cars](eval/cars.md): 2nd of 4 |
 | `octotrip-cars` | Car hire, DiscoverCars' inventory through OctoTrip | Third-party hosted at `https://mcp.octotrip.app/rental-cars/mcp`, run by a small developer, server 1.30.0 | [repo README](https://github.com/OctoTrip/rental-cars) | 2026-12-10 | verified | third-party hosted | no | on | [Cars](eval/cars.md): 4th of 4, on by the owner's decision |
@@ -184,6 +185,40 @@ Notes from the last check:
   regional train Rome to Naples at 44.40 EUR, 14.05 EUR on Trenitalia's own site for the
   same train. The research found it selling fewer days ahead than the operators; the
   comparison's 120-day question did return trains.
+- **`reddit-archive`:** owner's decision, 2026-12-16: Reddit refuses anonymous readers, so
+  Reddit is read from Arctic Shift, an independent archive, through this repo's own server.
+  This is the one exception to the rule that no third-party mirror of a site is used; the
+  rest of the rule stands: no proxy, no disguised client, no login, no paid scraper and no
+  request to reddit.com. The evidence and the options are in [reddit.md](reddit.md).
+  - Two tools. `search_threads` asks the archive's keyword search for one subreddit
+    (`posts/search`; a subreddit is required, the archive refuses a search without one) and
+    returns up to 10 threads with date and title. `get_thread` reads the post (`posts/ids`)
+    and its flat comments (`comments/search?link_id=`, oldest first), and rebuilds the
+    conversation from `parent_id`.
+  - DuckDuckGo was the first discovery path and was removed the same day: its HTML page
+    answered curl with 200 but this server's client with 202 twice in a row, and the client
+    was not changed to get past that (orchestrator's decision, 2026-12-16; details in
+    [reddit.md](reddit.md)).
+  - Fail closed on deleted content: a post or comment is dropped on any of `_meta`
+    `removal_type`, `was_deleted_later`, `was_initially_deleted` (and any other `_meta` key
+    naming a removal or deletion), an `edited_title` saying removed, `removed_by_category`,
+    `removed_by`, `banned_by`, `removal_reason`, a text of `[removed]` or `[deleted]`, or an
+    author of `[deleted]`. A removed post shows nothing from its thread. It cannot catch what
+    was deleted on Reddit after the archive last looked (see [reddit.md](reddit.md)).
+  - No usernames and no scores in any answer; mentions and profile links in the text are
+    replaced. The archive's scores are a creation-time snapshot.
+  - One request at a time, at most one retry after 25 s, `X-RateLimit-Reset` waited out only
+    on a 429 and only up to 30 s, and at most 100 s per call (`"timeout": 120000` in
+    `.mcp.json`; the repo's own MCP client waits 150 s). Nothing cached or written. A
+    generic User-Agent, `reddit-thread-reader/1.0`; queries carry the topic and the place.
+  - robots.txt: `arctic-shift.photon-reddit.com` disallows nothing.
+  - Real runs, 2026-12-16. `get_thread` passed the smoke case (one thread, 6.6 s), and a
+    later run read the same thread in 32.3 s, one retry included: post `ok`, 5 comments, none
+    dropped, no orphans, not cut. `search_threads` (`"tram"` in `lisbon`) failed: the archive
+    answered 422 "Timeout. Maybe slow down a bit" twice, 27.1 s with the retry. The archive's
+    keyword search answered that way on every try that day, also from a probe outside the
+    server; whether it ever answers is not yet shown. A thread URL the owner pastes, read with
+    `get_thread`, is the working path until it does.
 - **`kombo` and Trenitalia, one observation, 2026-12-12:** Rome to Naples, one time window on
   one day: `kombo` returned 2 trains, both Italo, where `apify-trains` listed 94 for the
   whole day, most of them Trenitalia. So `kombo` can leave Trenitalia out on an Italian
@@ -478,8 +513,8 @@ Notes from the last check:
 
   That is Reddit refusing automated readers, and on 2026-12-16 the cause turned out to be a
   policy change, not a User-Agent: new Data API access closed on 2026-10-31, RSS ended on
-  2026-11-13, and external API access ends in March 2027. No Reddit source is wired. What is
-  left is the owner pasting a thread's text. For travellers' advice, `tavily_search` with
+  2026-11-13, and external API access ends in March 2027. Since 2026-12-16 Reddit is read
+  from an independent archive through `reddit-archive` (see its notes above). For travellers' advice, `tavily_search` with
   `include_domains` set to `community.ricksteves.com` and `tripadvisor.com` answered the same
   day. The timeline, the tests from this machine and the options (an approved app, Devvit,
   independent archives, paid scrapers) are in [reddit.md](reddit.md).
@@ -648,6 +683,7 @@ what was judged is what runs.
 | `osm` (`osm-mcp` 0.3.2) | pass | `nominatim.openstreetmap.org`, `routing.openstreetmap.de` | Clean as shipped: with an empty environment it reached only the two services the one route request needs, started nothing and asked for no file outside its directory. Other tools reach `photon.komoot.io`, the Overpass mirrors and `valhalla1.openstreetmap.de`, all declared in its README; those were read in the source, not observed. |
 | `openstreetmap` (`openstreetmap-mcp` 0.3.0) | pass, with one setting | `nominatim.openstreetmap.org` | Run with `OSM_ENABLE_GEOCODING=true` and one place search: Nominatim only. Its login flow, which would open a local port and write a token file under `~/.config`, was read in the source and not run. |
 | `airbnb` (`@openbnb/mcp-server-airbnb` 0.4.0) | pass, with one setting | `www.airbnb.com` | As shipped it failed: since 0.4.0 it sends the search location to two geocoding services, `photon.komoot.io` and `nominatim.openstreetmap.org`, before asking Airbnb. Its documented `DISABLE_GEOCODING=true` stops that; with it the run reached Airbnb only and one search returned listings. Run again the same day exactly as wired (`--ignore-robots-txt`, `DISABLE_GEOCODING=true`): Airbnb only, pass. The version is one day old, which is little time for a problem to be noticed. |
+| `reddit-archive` (`scripts/reddit_archive.py`, this repo's code) | reviewed, not run in the sandbox | `arctic-shift.photon-reddit.com` (read in the code) | Built in this repo, so there is no package to review: the file is reviewed in its pull request, as the `add-tool` skill says for a source built in-house. Its only dependency is FastMCP, already gated with `fli`, started with the same two settings. Every URL is built from one constant; the tests check the exact addresses asked. It reads no file and no environment variable, starts no program and writes nothing. `scripts/gate_run.py` was not run on 2026-12-16: the archive was answering "slow down", and a sandbox run would have spent requests on it. |
 | `italian-trains` (`italian-travel-search` 0.3.8) | pass, asked for Trenitalia only | `www.lefrecce.it` | Clean as shipped with one Trenitalia search: one host, nothing started, no file outside its directory. Its Italo path (`biglietti.italotreno.com`, `api-biglietti.italotreno.com`: an anonymous login, a booking created and deleted) and its bus tools (FlixBus, Itabus, MarinoBus and two regional operators) were read in the source, not run. |
 | `firefox` (`@mozilla/firefox-mcp` 0.11.1 and 0.11.2, 2026-12-14) | pass, with three settings and a local geckodriver | `example.com` (the page asked for); Firefox's own `firefox.settings.services.mozilla.com`, `firefox-settings-attachments.cdn.mozilla.net`, `content-signature-2.cdn.mozilla.net`, `archive.mozilla.org` | As shipped it failed. On Linux x64 it always lets Selenium Manager (a compiled helper in its dependency `selenium-webdriver` 4.36.0) find geckodriver, and that helper sent usage statistics to `plausible.io` and downloaded geckodriver from GitHub with no check. `SE_AVOID_STATS=true` stops the statistics and `SE_OFFLINE=true` the downloads; with them, and Mozilla's geckodriver 0.37.1 on `PATH` (checked against the release's sha256 digest), the server reached nothing outside the machine. The hosts left are Firefox's own, attributed in the trace to Firefox's resolver thread, not to the server. In the empty home directory it touched only its own output folders, the Selenium cache and the folders Firefox and its toolkit read (fonts, Mozilla settings, Downloads). The `.env` loading in its code does not run in this build (its bundled `require` throws and the error is swallowed); `NODE_ENV=production` keeps it off if a later build fixes that. 0.11.2, run the same way with the same settings, reached the same hosts. |
 
@@ -705,7 +741,7 @@ requests from this address were rate limited; `airbnb` passed, and one Lisbon se
 |---|---|---|---|---|
 | `reddit-keyless-mcp` | 0.1.0 | [npm](https://www.npmjs.com/package/reddit-keyless-mcp) | 2026-12-09 | Reads Reddit's RSS, which ended on 2026-11-13: 404. See [reddit.md](reddit.md). |
 | `reddit-mcp-buddy` | 1.4.1 | [repo](https://github.com/karanb192/reddit-mcp-buddy) | 2026-12-09 | Needs credentials for an app that already had API access before 2026-10-31; new requests closed that day and external access ends March 2027. See [reddit.md](reddit.md). |
-| `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. The archive's own API answered on 2026-12-16 (see [reddit.md](reddit.md)), but this server was not retried. |
+| `@mrfentmen/reddit-mcp` | 1.1.0 | [npm](https://www.npmjs.com/package/@mrfentmen/reddit-mcp) | 2026-12-09 | Its executable does not start, and the Arctic Shift archive it reads answered 422 on two of three requests. The archive's own API answered on 2026-12-16 (see [reddit.md](reddit.md)); this server was not retried, and the archive is read through `reddit-archive` instead. |
 | `@pipeworx/mcp-reddit` | 0.2.1, by reading | [npm](https://www.npmjs.com/package/@pipeworx/mcp-reddit) | 2026-12-09 | Gate: fail. Sends every request through a third-party gateway. Not run. |
 | Paid scraping APIs | by reading | [AlterLab guide](https://alterlab.io/blog/how-to-give-your-ai-agent-access-to-reddit-data), [SocialCrawl](https://github.com/socialcrawl/mcp), [`web2md`](https://github.com/joshuaonsc/web2md) | 2026-12-16 | They read Reddit through rotating proxies, a paid gateway or a headless browser: the bypass this repo forbids, and a third party sees every query. Not run. See [reddit.md](reddit.md). |
 | Amadeus-based servers | none | | 2026-12-09 | Amadeus closed its self-service API in July 2026. |

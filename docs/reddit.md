@@ -4,10 +4,25 @@ This file records the investigation behind `docs/tools.md`, "Reddit through `tav
 `reddit-mcp-buddy` and `reddit-keyless-mcp` rows under "Failing or dropped". The registry keeps
 the status; this file keeps the evidence and the options, so nobody repeats the work.
 
-**Status, 2026-12-16:** no Reddit source is wired. The owner has no Reddit app that already had
-API access before Reddit closed new requests, so the official API is not available. The
-independent-archive route below works, but it is a change to this repo's rules and the owner has
-not approved it. Until then, Reddit is read only when the owner pastes a thread.
+**Status, 2026-12-16:** `reddit-archive` is wired (`scripts/reddit_archive.py`). It reads
+Reddit threads from Arctic Shift, an independent archive, not from Reddit. The owner has no
+Reddit app that had API access before Reddit closed new requests, so the official API is not
+available; the owner approved the archive route the same day (see "Decision").
+
+- Wired: `get_thread` (a post and up to 100 comments, by thread URL or post id) and
+  `search_threads` (the archive's keyword search in one subreddit, which is required).
+  On 2026-12-16 `get_thread` worked (smoke case passed; a later run read 5 comments in 32 s,
+  one retry included) and `search_threads` failed: the archive answered 422 "Timeout. Maybe
+  slow down a bit" to every keyword search tried that day.
+- Not used: DuckDuckGo. It was the first discovery path and was removed the same day (see
+  "Decision").
+- Not wired: live Reddit, the official API, Devvit, PullPush, paid scrapers, any proxy.
+- What it cannot catch: content deleted or removed on Reddit **after the archive last looked
+  at it**. The archive reads a post when it is made and again about 36 hours later
+  (`retrieved_on`, `_meta.retrieved_2nd_on`); a deletion after that is not in the archive, so
+  the reader still shows that text. Everything the archive does mark as removed or deleted is
+  dropped.
+- The archive may stop when Reddit ends public API access in March 2027.
 
 ## Why Reddit blocks, and why it is not the User-Agent
 
@@ -101,7 +116,7 @@ option below.
 |---|---|---|---|---|---|
 | An app that already had API access before 2026-10-31, read through `reddit-mcp-buddy` (read-only tools) | Only with existing credentials; the owner has none | Yes | Yes | Free, 100 QPM | First choice if an approved app ever appears; access ends March 2027 |
 | Devvit app + External Endpoint | In principle | Yes | Yes, but gated | Free | Only if Reddit becomes central; too heavy for a personal reader |
-| Arctic Shift/PullPush + DuckDuckGo for discovery | Yes, verified | No: independent archive | **Policy change**: `docs/tools.md` currently says no third-party mirror | Free | Best automated option if the owner approves the rule change |
+| Arctic Shift (DuckDuckGo for discovery was tried and removed) | Yes, verified | No: independent archive | Needed the owner's exception to the no-mirror rule, given on 2026-12-16 | Free | **Chosen**: wired as `reddit-archive` |
 | Paid scraping APIs (AlterLab, SocialCrawl, `web2md`) | Yes | No | No: defeats the block, third-party gateway, against the repo's rule | Paid | Rejected |
 | Owner pastes a thread | Yes | n/a | Yes | Free | Fallback until a source is wired |
 
@@ -111,25 +126,43 @@ option below.
   wired. The archive route is documented, not approved and not built. `CLAUDE.md` and the
   routing table stay as they are: Reddit is not a live source; use `tavily_search` with
   `community.ricksteves.com` and `tripadvisor.com`, or ask the owner for the thread's text.
-- **If the owner approves the archive route**, the next step is a thin server like
-  `scripts/kombo_trains.py`:
-  - `scripts/reddit_archive.py`, stdio, read-only, no key, pinned in `.mcp.json`.
-  - `search_threads(query, subreddit?, after?)`: DuckDuckGo HTML with `site:reddit.com` first,
-    the archive's keyword search as a fallback; one page, no loops.
-  - `get_thread(url_or_id, limit)`: the post by id and flat comments by `link_id`, rebuilt by
-    `parent_id`; drop anything with `_meta.removal_type` or `_meta.was_deleted_later`; show the
-    archive date and never call a score final.
-  - Caps: one search and one thread per question; one retry after 20-30 seconds; no pagination
-    over many pages or dates.
-  - Every answer is labelled: "archived copy of a Reddit thread, archived on <date>, not live
-    Reddit". In a trip file, write the fact and the thread URL, not the whole thread.
-  - Smoke case: search "Matera food" → one r/ItalyTravel thread → at least three comments with
-    dates.
-  - Registry: add it to "In use" only after the security gate and a real query; say it is an
-    archive, not Reddit, and record the robots/ToS position.
-  - The sentence "no disguised browser, proxy or third-party mirror" in `docs/tools.md` becomes
-    "no proxy or disguised browser; an independent archive is allowed only through this
-    server", so the rule distinguishes defeating a block from reading a public archive.
+- **2026-12-16, later:** the owner approved the archive route and an exception for this one
+  archive to the rule that no third-party mirror of a site is used. The rest of the rule
+  stands: no proxy, no disguised client, no login, no paid scraper, no request to reddit.com.
+  The exception and the server's rules are recorded in `docs/tools.md`, `reddit-archive`
+  notes, and in `CLAUDE.md`, "Reddit archive". (An earlier version of this file said
+  `docs/tools.md` held a sentence "no disguised browser, proxy or third-party mirror"; it never
+  did. The rule was unwritten until this decision, and is now written in those notes.)
+- **2026-12-16, DuckDuckGo removed** (orchestrator's decision). Its HTML page answered curl
+  with 200 and ten thread links, three times. The server's own client (Python's `urllib`,
+  the same User-Agent and query) got HTTP 202, a refusal, twice in a row, with a curl 200 in
+  between. The requests differed in their headers: `urllib` sends no `Accept` and adds
+  `Accept-Encoding: identity` and `Connection: close`, where curl sends `Accept: */*`; the
+  TLS libraries differ too. The headers were not changed to get past the refusal, on purpose:
+  that would be working around a refusal, which this repo does not do. Two more findings
+  made it a weak source anyway: it never answers "no results" for `site:reddit.com` (a
+  nonsense query got ten unrelated pages, some adult), and its acceptable use policy forbids
+  displaying "any portion of the services within another service". `search_threads` now uses
+  the archive only, so a subreddit is required; a thread URL the owner pastes also works.
+- What else differs from the first sketch here, all from probes on 2026-12-16: the archive's
+  keyword search needs a subreddit (400 without one) and often answers 422 "Timeout. Maybe
+  slow down a bit" at once; a post whose row cannot be read has an unknown deletion status,
+  so its title and text are withheld and only its comments that pass the filter are shown;
+  adult threads are dropped from a search; and the archive's scores are never shown.
+
+## Probes while building (2026-12-16)
+
+| Request | Result |
+|---|---|
+| `posts/ids?ids=<one id>`, twice | 200 in about 3 s both times; another session saw about five timeouts the same day: intermittent |
+| `posts/ids` with three ids | 200, three posts |
+| `comments/search?link_id=<id>&limit=3&sort=asc` | 200, oldest first |
+| `posts/search?subreddit=<sub>&query=tram` | 422 in about 1 s, "Timeout. Maybe slow down a bit" |
+| `posts/search?query=...` with no subreddit | 400, "'query' query parameter requires one of: author, subreddit" |
+| 100 posts of one travel subreddit | `_meta.removal_type` and `was_deleted_later` on 20, `edited_title` "[ Removed by moderator ]" on 26, `removed_by_category` set on 38, `selftext` "[removed]" on 38 |
+| Any archive answer | `X-RateLimit-Reset` is sent on every answer, as a window counter; it means "wait" only with a 429 |
+| `html.duckduckgo.com/html/`, curl, a generic User-Agent | 200, ten thread links, no challenge, three times |
+| The same page from the server's Python client, same User-Agent | 202, twice in a row; not retried, and DuckDuckGo was removed |
 
 ## Sources
 

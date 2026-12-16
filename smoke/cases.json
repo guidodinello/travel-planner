@@ -483,6 +483,28 @@
       "trips.0.currency"
     ]
   },
+  "reddit-archive": {
+    "tool": "get_thread",
+    "arguments": {
+      "url_or_id": "16o1bmw",
+      "max_comments": 10
+    },
+    "expect": [
+      {
+        "path": "source",
+        "min_length": 1
+      },
+      {
+        "path": "comments",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "post_status",
+      "dropped_comments",
+      "cut_at_limit"
+    ]
+  },
   "italian-trains": {
     "tool": "search_train_journeys",
     "arguments": {

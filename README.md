@@ -23,7 +23,7 @@ flights, hotels and cars.
 
 Flights come from three servers (`skiplagged`, `kiwi`, `fli`), hotels from `skiplagged`, homes
 from `airbnb`, travel times and places from `osm`, ferries from `ferryhopper`, trains from
-`kombo`, buses from `virail`, car hire from `cheapcarrent`, `skiplagged` and `octotrip-cars`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
+`kombo`, buses from `virail`, Reddit threads from `reddit-archive` (an independent archive, not live Reddit), car hire from `cheapcarrent`, `skiplagged` and `octotrip-cars`, weather from `open-meteo`, exchange rates from `frankfurter`, visa rules from
 `easyonward`, research from `tavily`, the itinerary view from `wanderlog`, and a `firefox`
 browser is the fallback for pages no server covers. Skiplagged and Kiwi are run by their
 vendors; the others can break when a site changes, and each one can be removed without
@@ -34,8 +34,9 @@ Which source is enabled in a category is decided by measurement, not by reading:
 
 The [source registry](docs/tools.md) is the one place that says which version is pinned, where
 its docs are, when it was last checked and whether it works. It also lists what was tried and
-dropped (Reddit: no API key, and new API access closed on 2026-10-31) and why, and each source's
-security gate verdict. The Reddit investigation is in [docs/reddit.md](docs/reddit.md).
+dropped (the Reddit servers: no API key, and new API access closed on 2026-10-31) and why, and
+each source's security gate verdict. The Reddit investigation, and why Reddit is read from an
+archive, are in [docs/reddit.md](docs/reddit.md).
 
 **Not yet verified:** the `new-trip` skill has not run end to end. The registry has the
 details. If the first real run shows a mistake, fix it there and in the configuration.
