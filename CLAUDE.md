@@ -22,7 +22,7 @@ The project's goals and constraints are in [docs/BRIEF.md](docs/BRIEF.md).
 | Travel time between two places, by car, on foot or by bike | `osm` `route` (`route_matrix` for several pairs) | No live traffic and no public transport. See "Maps and ground transport". |
 | Where a place is, what is near it | `osm` `geocode`, `find_nearby_pois` | |
 | Public transport on a date and time: lines, stops, changes and times, in a city or between towns | `transitous` `find_place`, then `plan_journey` | No prices. An operator's timetable can end before the date asked, and its lines then drop out. See "Transitous". |
-| Public transport inside a city: how long it takes | `google-maps` `compute_routes`, if this session has it | Switched off by default. Nothing it returns is written down. See "Google Maps". |
+| Public transport inside a city, only when `transitous` lacks the operator: how long it takes | `google-maps` `compute_routes`, if this session has it | Switched off by default. Nothing it returns is written down. See "Google Maps". |
 | Ferries on a date | `ferryhopper` `search_ferry_trips` | Thin outside summer. See "Maps and ground transport". |
 | Trains on a date, with times and prices | `kombo` `search_trips` | Trains only, at most 25 per search. See "Trains". |
 | Every train of one day in Italy or Spain, Italo against Trenitalia | `apify-trains`, the Actor tool, then `get-dataset-items` | About 40 s and it spends Apify credit: one search for a chosen route and date. See "Trains". |
@@ -342,9 +342,12 @@ be written into a trip file. Its usage policy is linked in the registry.
 - A date outside every timetable it has loaded is an error that quotes the window; pass it on.
 - It has no prices: a fare comes from `kombo`, `virail` or the operator's site. For trains
   with prices `kombo` stays first.
-- A line in a trip file names the source and the date, and the attribution the answer
-  carries: `Linea 1 Napoli P. Garibaldi 09:33 a Sorrento 10:45, EAV, 2027-03-10 (Transitous,
-  read 2026-12-16, https://transitous.org/sources/)`.
+- A line in a trip file names the source and the date, and carries the attribution link as
+  its link, never inside the text (the trip site removes addresses from free text). In "Day by
+  day": a `note:` such as `Linea 1 Napoli P. Garibaldi 09:33 a Sorrento 10:45, EAV,
+  2027-03-10 (Transitous, read 2026-12-16)` and a `link: https://transitous.org/sources/`
+  sub-line. In a "Transport" row: Source `Transitous`, the Searched date and that link in the
+  Link column.
 - Its policy allows open-source, non-commercial, low-volume use: one `find_place` per place and
   one `plan_journey` per question. Never a sweep over times, dates or places.
 - Send it places and a time, nothing about the traveller. Its User-Agent carries the project's
@@ -358,8 +361,9 @@ a key from a billed project and deletes its name from `disabledMcpjsonServers`. 
 hold in any session that has it. The terms they come from are linked in the registry.
 
 - Use it for one thing: how long public transport takes inside a city (`compute_routes` with
-  `travelMode: "TRANSIT"` and a `departureTime`). `transitous` answers the same question from
-  open timetables, and its answers may be written down: see "Transitous". Car, foot, bike and
+  `travelMode: "TRANSIT"` and a `departureTime`), and only when `transitous`, the default,
+  lacks the operator (orchestrator's decision, 2026-12-16). `transitous`'s answers may be
+  written down: see "Transitous". Car, foot, bike and
   place lookups stay on `osm`.
 - **Google's terms forbid caching or storing Maps content.** What it returns is said in the
   conversation and written nowhere else: not in a trip file, the trip page, Wanderlog, an

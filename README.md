@@ -31,7 +31,8 @@ touching the rest.
 
 Public transport timetables come from [Transitous](https://transitous.org), from the public
 sources listed at [transitous.org/sources](https://transitous.org/sources/), with map data ©
-[OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Transitous is run by
+volunteers: [donate](https://transitous.org/donate/).
 
 Which source is enabled in a category is decided by measurement, not by reading: see
 [Comparing sources](#comparing-sources).

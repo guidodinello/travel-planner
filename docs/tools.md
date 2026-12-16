@@ -269,7 +269,9 @@ Notes from the last check:
     contact set in `.mcp.json` (`TRANSITOUS_CONTACT`, the owner's approval of 2026-12-16); with
     no contact the server sends nothing. Every answer carries both attributions and "no
     prices". The staging API and the internal hosts the policy names are never used. The
-    policy also asks callers to consider its donation page; that is the owner's call.
+    README links the policy's donation page next to the attribution.
+  - Default for public transport in a city since 2026-12-16 (orchestrator's decision);
+    `google-maps` only when `transitous` lacks the operator and the session has it.
   - **Coverage depends on each operator's published dates.** The API reports only the window
     of everything loaded (on 2026-12-16 a date in June 2028 answered 400, "outside of loaded
     timetable window [2026-11-15 00:00, 2027-12-16 00:00["), not each operator's. Napoli
