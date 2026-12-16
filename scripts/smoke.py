@@ -49,7 +49,7 @@ from mcpclient import McpFailure as SmokeFailure
 
 CASES_FILE = ROOT / "smoke" / "cases.json"
 
-DATE_TOKEN = re.compile(r"\{today\+(\d+)\|([^}]+)\}")
+DATE_TOKEN = re.compile(r"\{today([+-]\d+)\|([^}]+)\}")
 
 
 class Status(StrEnum):
@@ -73,7 +73,7 @@ class Outcome:
 
 
 def expand_dates(value: Any, today: date) -> Any:
-    """Replace {today+N|strftime-format} so a case never holds a date that goes stale."""
+    """Replace {today+N|strftime-format} (or today-N) so a case never holds a stale date."""
     if isinstance(value, str):
         return DATE_TOKEN.sub(
             lambda m: (today + timedelta(days=int(m.group(1)))).strftime(m.group(2)), value

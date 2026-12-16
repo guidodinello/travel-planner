@@ -65,6 +65,10 @@ def test_expand_dates_formats_a_date_n_days_ahead_in_the_requested_format():
     assert expanded == {"departureDate": "09/03/2027", "departure_date": "2026-12-10"}
 
 
+def test_expand_dates_also_goes_back_n_days():
+    assert expand_dates("{today-60|%Y-%m-%d}", date(2026, 12, 9)) == "2026-10-10"
+
+
 def test_expand_dates_leaves_other_values_untouched():
     arguments = {"adults": 1, "flyFrom": "Montevideo", "tags": ["{not a token}"]}
 
