@@ -145,7 +145,7 @@ Private words: Benfica, Tiburón
 | Stop | Arrive | Nights | By | Coordinates | Label |
 |---|---|---|---|---|---|
 | Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 | |
-| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | |
+| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | sideways |
 | Lisboa | 2027-03-15 | 1 | train | 38.71, -9.14 | |
 | Casa en Calle Falsa 1234 | 2027-03-15 | 1 | car | 38.75, -9.15 | |
 | Tróia | 2027-03-16 | 1 | ferry | 38.49, -8.90 | top |
@@ -163,6 +163,7 @@ Private words: Benfica, Tiburón
 | Punto ZX81QP | 38.60, -9.00 | via | Lisboa > Tróia |
 | Faro | 37.01, -7.97 | lighthouse | Lisboa > Tróia |
 | Belém | 38.69, -9.21 | via | Lisboa > Oporto |
+| MAD | 40.47, -3.56 | airport | vuelo KXPLMB |
 
 ### Decided
 

@@ -30,6 +30,7 @@ absent are null.
 
     {
       "version": 1,
+      "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
       "dates": {"text": str, "start": date, "end": date},   # Basics "Dates"
@@ -127,6 +128,12 @@ ATLAS = REPO / "node_modules" / "world-atlas"
 COUNTRIES_FILE = "countries-10m.json"
 LAND_FILE = "land-110m.json"
 INSTALL = "npm ci --ignore-scripts"
+# Natural Earth is in the public domain and asks for no credit; world-atlas (ISC) asks for its
+# copyright notice in copies. A fixed text, written here, so it holds nothing from a trip file.
+ATTRIBUTION = (
+    "Mapas hechos con Natural Earth (naturalearthdata.com), "
+    "vía world-atlas, © Michael Bostock, licencia ISC."
+)
 
 SECTION_PAGE = "Page"
 SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED = "Stops", "Waypoints", "Decided"
@@ -566,11 +573,14 @@ def price_json(value: Line, screener: Screener) -> dict | None:
 
 
 def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
-    """The stop a day belongs to: the last one that arrived on or before it."""
+    """The stop a day belongs to: the last one that arrived on or before it (of two arriving
+    the same day, the later in the table)."""
     if day is None:
         return None
-    arrived = [stop for stop in stops if stop.arrive <= day]
-    return Safe(max(arrived, key=lambda stop: stop.arrive).id) if arrived else None
+    arrived = [
+        (stop.arrive, index, stop.id) for index, stop in enumerate(stops) if stop.arrive <= day
+    ]
+    return Safe(max(arrived)[2]) if arrived else None
 
 
 def days_json(text: str, stops: list[Stop], screener: Screener) -> tuple[list[dict], dict]:
@@ -768,9 +778,9 @@ def in_shape(point: Point, shape: Shape) -> bool:
     x0, y0, x1, y1 = shape.box
     for offset in (-360.0, 0.0, 360.0):
         moved = (point[0] + offset, point[1])
-        if x0 <= moved[0] <= x1 and y0 <= moved[1] <= y1:
-            if sum(in_ring(moved, ring) for ring in shape.rings) % 2 == 1:
-                return True
+        in_box = x0 <= moved[0] <= x1 and y0 <= moved[1] <= y1
+        if in_box and sum(in_ring(moved, ring) for ring in shape.rings) % 2 == 1:
+            return True
     return False
 
 
@@ -1237,6 +1247,7 @@ def build(text: str, atlas: Path = ATLAS) -> tuple[str, Report]:
         )
     document = {
         "version": 1,
+        "attribution": Safe(ATTRIBUTION),
         "title": header["title"],
         "updated": header["updated"],
         "dates": header["dates"],

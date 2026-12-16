@@ -117,13 +117,14 @@ def lisboa(atlas) -> tuple[str, dict, str]:
     [
         ("Calle Falsa", "line 150: stop dropped (its name): looks like a street address"),
         ("ZX81QP", "line 163: waypoint dropped (its place): has a code shaped like a booking"),
-        ("4111", "line 170: decision dropped: has a long number"),
+        ("4111", "line 171: decision dropped: has a long number"),
         ("30123", "line 140: 'Total' dropped: looks like a document or ID number"),
         ("0991234567", "line 46: option dropped (its 'Page' cell): has a long number"),
         ("UY12", "line 54: 'Page note' dropped, the option stays: looks like payment details"),
         ("QWKRTP", "line 55: link label dropped, the link stays: has a code shaped like"),
         ("localizador", "line 33: heading dropped, its rows stay: mentions a booking reference"),
         ("pnr=", "line 31: link of this option dropped, the option stays: the link carries"),
+        ("KXPLMB", "line 166: waypoint dropped (its flight name): has a code shaped like"),
         ("0012345678", "line 126: open question dropped: looks like payment details"),
         ("X1234567", "line 68: 'note' sub-line dropped, its item stays"),
     ],
@@ -199,8 +200,8 @@ def test_kept_text_with_a_travellers_name_or_a_private_word_is_flagged_with_its_
     _, data, report = lisboa
 
     assert "Julián elige los paseos del día 3." in data["decided"]  # warned, not dropped
-    assert "line 171: a decision holds 'Julián'" in report
-    assert "line 172: a decision holds 'Benfica'" in report
+    assert "line 172: a decision holds 'Julián'" in report
+    assert "line 173: a decision holds 'Benfica'" in report
     assert "line 123: an open question holds 'Marta'" in report
 
 
@@ -336,6 +337,29 @@ def test_each_day_goes_to_the_last_stop_that_arrived_on_or_before_it(atlas):
     data, _ = run(trip(stops, days=days), atlas)
 
     assert [d["stop"] for d in data["days"]] == [None, "lisboa", "sintra"]
+
+
+def test_two_stops_arriving_the_same_day_give_that_day_to_the_later_one(atlas):
+    stops = (
+        "| Lisboa | 2027-03-12 | 0 | flight | 38.71, -9.14 | |\n"
+        "| Sintra | 2027-03-12 | 1 | train | 38.80, -9.38 | |\n"
+    )
+    data, _ = run(trip(stops, days="### Day 1, 2027-03-12\n\n- [train] A Sintra\n\n"), atlas)
+
+    assert data["days"][0]["stop"] == "sintra"
+
+
+def test_an_unknown_label_side_falls_back_to_the_automatic_one(lisboa):
+    _, data, report = lisboa
+
+    assert "line 148: unknown Label 'sideways', the side is chosen for it" in report
+    assert data["stops"][1]["label"] in {"right", "left", "top", "bottom"}
+
+
+def test_the_map_data_is_credited(lisboa):
+    _, data, _ = lisboa
+
+    assert "Natural Earth" in data["attribution"] and "Michael Bostock" in data["attribution"]
 
 
 def test_the_lisboa_fixture_assigns_its_days_and_legs_to_stop_ids(lisboa):
