@@ -1923,3 +1923,27 @@ def test_a_travellers_source_without_a_date_is_kept_and_reported(atlas):
 
     assert tips[0]["tips"][0]["sources"][0]["when"] is None
     assert "a travellers' source without the post's date" in report
+
+
+@pytest.mark.parametrize("link", ["https://example.org/x", "http://example.org/x"])
+@pytest.mark.parametrize("planted", JOINED)
+def test_a_link_label_inside_a_tip_is_screened_as_it_would_be_shown(atlas, planted, link):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Pago.** Con [{planted}]({link}). {OFFICIAL}\n", atlas
+    )
+
+    shown = json.dumps(tips)
+    assert planted.replace("*", "") not in shown
+    assert planted not in shown
+    assert "dropped" in report
+
+
+def test_the_label_of_a_dropped_link_inside_a_tip_is_flagged_like_text(atlas):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Mesa.** Ver [la de Ana](https://ana@example.org/m). {OFFICIAL}\n",
+        atlas,
+    )
+
+    assert {"text": "la de Ana", "link": None} in tips[0]["tips"][0]["text"]
+    assert "a tip's text holds 'Ana'" in report
+    assert "ana@" not in json.dumps(tips)

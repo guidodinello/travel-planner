@@ -1441,13 +1441,13 @@ def tip_text(text: str, line: int, screener: Screener) -> list[dict]:
         if match is None:
             break
         found = https_link(match.group(0), line, "link in a tip's text dropped", screener)
-        label = found and found["link_label"]
-        pieces.append(
-            {
-                "text": label or Safe(match.group(1).strip() or NO_LABEL),
-                "link": found and found["link"],
-            }
-        )
+        if found:
+            pieces.append({"text": found["link_label"] or Safe(NO_LABEL), "link": found["link"]})
+        # Without its link, the label stays as words, screened like the rest of the text.
+        elif label := screener.text(
+            Line(match.group(1).strip(), line), "a tip's text", "a link's words in a tip dropped"
+        ):
+            pieces.append({"text": label, "link": None})
         at = match.end()
     return pieces
 
