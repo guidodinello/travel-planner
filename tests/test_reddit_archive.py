@@ -4,12 +4,10 @@ The fixtures are invented: names, ids, subreddits and text do not come from Redd
 """
 
 import json
-import urllib.parse
 
 import pytest
 from reddit_archive import (
     ARCHIVE,
-    DDG,
     Net,
     Reply,
     SourceError,
@@ -34,8 +32,8 @@ class Scripted:
         self.slept: list[float] = []
         self.now = 0.0
 
-    def fetch(self, url: str, data: bytes | None, timeout: float) -> Reply:
-        self.asked.append(url if data is None else f"{url} {data.decode()}")
+    def fetch(self, url: str, timeout: float) -> Reply:
+        self.asked.append(url)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -95,15 +93,6 @@ def comment(cid: str, parent: str, when: int, **changes: object) -> dict:
         "removal_reason": None,
         **changes,
     }
-
-
-def ddg_page(*links: tuple[str, str]) -> Reply:
-    rows = "".join(
-        f'<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg='
-        f'{urllib.parse.quote(url, safe="")}&amp;rut=x">{title}</a>'
-        for url, title in links
-    )
-    return Reply(200, {}, f"<html><body>{rows}</body></html>".encode())
 
 
 def thread_url(post_id: str, sub: str = "SampleTravel", slug: str = "tram_tips") -> str:
@@ -416,148 +405,80 @@ def test_the_reset_header_on_a_good_answer_causes_no_wait() -> None:
 # --- search -----------------------------------------------------------------------------------
 
 
-def test_search_returns_relevant_threads_dated_and_checked_by_the_archive() -> None:
-    network = Scripted(
-        ddg_page(
-            (thread_url(POST_ID), "Tram tips for Sampleville? : r/SampleTravel"),
-            ("https://www.reddit.com/r/SampleTravel/", "r/SampleTravel"),
-            (thread_url("zzz9999", "OtherSub", "cat_pictures"), "Cute cats"),
-        ),
-        ok([post()]),
-    )
+def test_search_asks_the_archive_for_one_subreddit_and_returns_dated_threads() -> None:
+    network = Scripted(ok([post()]))
 
-    answer = search(network.net(), "Sampleville tram tips")
+    answer = search(network.net(), "Sampleville tram", "r/SampleTravel")
 
     assert answer["results"] == [
         {
-            "url": thread_url(POST_ID, slug="").rstrip("/") + "/",
+            "url": "https://www.reddit.com/r/SampleTravel/comments/abc1234/",
             "id": POST_ID,
             "subreddit": "SampleTravel",
             "title": "Tram tips for Sampleville?",
             "date": "2026-01-01",
-            "found_by": "duckduckgo",
-            "removal_checked": True,
         }
     ]
-    assert network.asked[0] == f"{DDG} " + urllib.parse.urlencode(
-        {"q": "site:reddit.com Sampleville tram tips"}
-    )
-    assert network.asked[1] == f"{ARCHIVE}/posts/ids?ids={POST_ID}"
-    assert "1 links dropped as unrelated" in " ".join(answer["notes"])
-
-
-def test_words_match_without_accents_or_case_and_short_words_count() -> None:
-    network = Scripted(
-        ddg_page((thread_url(POST_ID, slug="ztl_zones"), "Zona ZTL in São Paulo")),
-        ok([post(title="Zona ZTL in São Paulo")]),
-    )
-
-    answer = search(network.net(), "sao paulo ztl")
-
-    assert [r["id"] for r in answer["results"]] == [POST_ID]
-
-
-def test_a_query_with_no_word_of_three_letters_is_not_filtered_and_says_so() -> None:
-    network = Scripted(ddg_page((thread_url(POST_ID), "Anything")), ok([post()]))
-
-    answer = search(network.net(), "a b")
-
-    assert [r["id"] for r in answer["results"]] == [POST_ID]
-    assert "not filtered by word" in " ".join(answer["notes"])
-
-
-def test_an_all_unrelated_page_is_an_honest_no_relevant_threads() -> None:
-    network = Scripted(ddg_page((thread_url("zzz9999", "OtherSub", "cats"), "Cute cats")))
-
-    answer = search(network.net(), "Sampleville tram")
-
-    assert answer["results"] == []
-    assert "no relevant threads" in answer["notes"]
-
-
-def test_a_thread_from_another_subreddit_than_asked_is_dropped() -> None:
-    network = Scripted(ddg_page((thread_url(POST_ID, "OtherSub"), "Sampleville tram")))
-
-    answer = search(network.net(), "Sampleville tram", subreddit="SampleTravel")
-
-    assert answer["results"] == []
-    assert "site%3Areddit.com%2Fr%2FSampleTravel" in network.asked[0]
-
-
-@pytest.mark.parametrize("gone", [{"selftext": "[removed]"}, {"over_18": True}])
-def test_removed_and_adult_threads_are_dropped_from_a_search(gone: dict) -> None:
-    network = Scripted(ddg_page((thread_url(POST_ID), "Sampleville tram")), ok([post(**gone)]))
-
-    answer = search(network.net(), "Sampleville tram")
-
-    assert answer["results"] == []
-    assert answer["dropped_removed_or_adult"] == 1
-
-
-def test_a_failed_archive_check_keeps_results_marked_unchecked() -> None:
-    timeout = archive_error(422, "Timeout. Maybe slow down a bit")
-    network = Scripted(ddg_page((thread_url(POST_ID), "Sampleville tram")), timeout, timeout)
-
-    answer = search(network.net(), "Sampleville tram")
-
-    assert answer["results"][0]["removal_checked"] is False
-    assert answer["results"][0]["date"] is None
-    assert "read a thread with get_thread before citing it" in " ".join(answer["notes"])
+    assert answer["source"] == "Arctic Shift archive of Reddit, not live Reddit"
+    assert answer["cut_at_limit"] is False
+    assert network.asked == [
+        f"{ARCHIVE}/posts/search?subreddit=SampleTravel&query=Sampleville+tram&limit=10"
+    ]
 
 
 @pytest.mark.parametrize(
-    "refusal",
-    [
-        Reply(202, {}, b"<html>please wait</html>"),
-        Reply(200, {}, b'<html><div class="anomaly-modal">are you human</div></html>'),
-        Unreachable("timed out"),
-        Reply(200, {}, b"<html>a page with no result list</html>"),
-    ],
+    "gone", [{"selftext": "[removed]"}, {"_meta": {"was_deleted_later": True}}, {"over_18": True}]
 )
-def test_a_duckduckgo_refusal_falls_back_to_the_archive_search_once(
-    refusal: Reply | Exception,
-) -> None:
-    network = Scripted(refusal, ok([post()]))
+def test_removed_deleted_and_adult_threads_are_dropped_from_a_search(gone: dict) -> None:
+    network = Scripted(ok([post(), post(id="def5678", **gone)]))
 
-    answer = search(network.net(), "Sampleville tram", subreddit="SampleTravel")
+    answer = search(network.net(), "Sampleville tram", "SampleTravel")
 
-    assert [r["found_by"] for r in answer["results"]] == ["archive"]
-    assert sum(url.startswith(DDG) for url in network.asked) == 1
-    assert network.asked[1].startswith(f"{ARCHIVE}/posts/search?subreddit=SampleTravel&query=")
-    assert network.slept == []
+    assert [r["id"] for r in answer["results"]] == [POST_ID]
+    assert answer["dropped_removed_or_adult"] == 1
 
 
-def test_a_duckduckgo_refusal_without_a_subreddit_is_an_error_saying_why() -> None:
-    network = Scripted(Reply(202, {}, b"<html>please wait</html>"))
+def test_a_full_page_of_search_results_is_marked_as_cut() -> None:
+    network = Scripted(ok([post(id=f"abc{n:04d}") for n in range(10)]))
 
-    with pytest.raises(SourceError, match="needs a subreddit"):
-        search(network.net(), "Sampleville tram")
-    assert len(network.asked) == 1
+    answer = search(network.net(), "Sampleville tram", "SampleTravel")
+
+    assert answer["cut_at_limit"] is True
 
 
-def test_when_both_discovery_paths_fail_the_error_names_both() -> None:
+def test_no_matching_threads_is_an_empty_list_not_an_error() -> None:
+    network = Scripted(ok([]))
+
+    answer = search(network.net(), "Sampleville tram", "SampleTravel")
+
+    assert answer["results"] == []
+
+
+def test_a_search_the_archive_keeps_refusing_is_an_error_after_one_retry() -> None:
     timeout = archive_error(422, "Timeout. Maybe slow down a bit")
-    network = Scripted(Reply(202, {}, b"<html>please wait</html>"), timeout, timeout)
+    network = Scripted(timeout, timeout)
 
-    with pytest.raises(SourceError, match=r"DuckDuckGo refused \(HTTP 202\).*archive.*Timeout"):
-        search(network.net(), "Sampleville tram", subreddit="SampleTravel")
+    with pytest.raises(SourceError, match="Timeout. Maybe slow down a bit, again after one retry"):
+        search(network.net(), "Sampleville tram", "SampleTravel")
+    assert len(network.slept) == 1
 
 
 def test_no_username_and_no_score_get_out_of_a_search() -> None:
-    network = Scripted(
-        ddg_page((thread_url(POST_ID), f"Sampleville tram, asked by u/{USER}")),
-        ok([post(title=f"Sampleville tram, asked by u/{USER}")]),
-    )
+    network = Scripted(ok([post(title=f"Sampleville tram, asked by u/{USER}")]))
 
-    shown = json.dumps(search(network.net(), "Sampleville tram"))
+    shown = json.dumps(search(network.net(), "Sampleville tram", "SampleTravel"))
 
     assert USER not in shown
+    assert "t2_zzz" not in shown
     assert str(SCORE) not in shown
     assert '"score"' not in shown
 
 
-@pytest.mark.parametrize(("query", "sub"), [("", None), ("x" * 201, None), ("tram", "bad/sub")])
-def test_bad_search_input_is_refused_before_any_request(query: str, sub: str | None) -> None:
+@pytest.mark.parametrize(
+    ("query", "sub"),
+    [("", "SampleTravel"), ("x" * 201, "SampleTravel"), ("tram", ""), ("tram", "bad/sub")],
+)
+def test_bad_search_input_is_refused_before_any_request(query: str, sub: str) -> None:
     network = Scripted()
 
     with pytest.raises(ValueError):

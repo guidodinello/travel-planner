@@ -2,19 +2,17 @@
 """Reddit threads read from Arctic Shift, an independent archive, because Reddit refuses
 anonymous readers (docs/reddit.md). Read-only, no key, nothing kept.
 
-Two hosts and no others: DuckDuckGo's HTML page finds thread URLs, and the Arctic Shift API
-(https://arctic-shift.photon-reddit.com) gives the post and its comments. No request goes to
-reddit.com. Anything the archive marks as removed or deleted is dropped (fail closed), and no
-answer carries a username or a score.
+One host and no other: the Arctic Shift API (https://arctic-shift.photon-reddit.com) finds
+threads in a subreddit and gives a post and its comments. No request goes to reddit.com.
+Anything the archive marks as removed or deleted is dropped (fail closed), and no answer
+carries a username or a score.
 
     uv run --frozen python scripts/reddit_archive.py      started by .mcp.json as `reddit-archive`
 """
 
-import html
 import json
 import re
 import time
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,7 +24,6 @@ from typing import Any
 from fastmcp import FastMCP
 
 ARCHIVE = "https://arctic-shift.photon-reddit.com/api"
-DDG = "https://html.duckduckgo.com/html/"
 # Generic and honest: not a browser string, and it names neither this project nor its owner.
 USER_AGENT = "reddit-thread-reader/1.0"
 SOURCE = "Arctic Shift archive of Reddit, not live Reddit"
@@ -55,8 +52,6 @@ USER_MENTION = re.compile(
     r"|(?<![\w/])/?(?:u|user)/[\w-]{3,20}",
     re.IGNORECASE,
 )
-RESULT_LINK = re.compile(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.DOTALL)
-CHALLENGE_MARKERS = ("anomaly", "challenge-form", "captcha")
 
 
 class SourceError(Exception):
@@ -74,8 +69,8 @@ class Reply:
     body: bytes
 
 
-def http_fetch(url: str, data: bytes | None, timeout: float) -> Reply:
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
+def http_fetch(url: str, timeout: float) -> Reply:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             headers = {k.lower(): v for k, v in response.headers.items()}
@@ -93,7 +88,7 @@ def http_fetch(url: str, data: bytes | None, timeout: float) -> Reply:
 class Net:
     """The network and the clock, injected so tests never touch either."""
 
-    fetch: Callable[[str, bytes | None, float], Reply] = http_fetch
+    fetch: Callable[[str, float], Reply] = http_fetch
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     deadline: float = field(default=0.0)
@@ -105,11 +100,11 @@ class Net:
     def fits(self, seconds: float) -> bool:
         return self.clock() + seconds <= self.deadline
 
-    def request(self, url: str, data: bytes | None = None) -> Reply:
+    def request(self, url: str) -> Reply:
         left = self.deadline - self.clock()
         if left < 1:
             raise SourceError("out of time for this call")
-        return self.fetch(url, data, min(REQUEST_TIMEOUT_S, left))
+        return self.fetch(url, min(REQUEST_TIMEOUT_S, left))
 
 
 # --- the archive ------------------------------------------------------------------------------
@@ -255,190 +250,44 @@ def parse_thread(url_or_id: str) -> tuple[str, str | None]:
     return match.group("id"), match.group("sub")
 
 
-def thread_link(url: str) -> tuple[str, str] | None:
-    """(post id, subreddit) when `url` is a thread URL, else None."""
-    try:
-        post_id, sub = parse_thread(url)
-    except ValueError:
-        return None
-    return (post_id, sub) if sub else None
-
-
-def folded(text: str) -> str:
-    """Lower case without accents, for comparing words."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
-
-
-def query_words(query: str) -> set[str]:
-    return {word for word in re.findall(r"\w+", folded(query)) if len(word) >= 3}
-
-
 # --- search -----------------------------------------------------------------------------------
 
 
-@dataclass(slots=True)
-class Found:
-    post_id: str
-    subreddit: str
-    title: str | None
-    slug: str
-    found_by: str
-    date: str | None = None
-    removal_checked: bool = False
-
-    def answer(self) -> dict[str, Any]:
-        return {
-            "url": permalink(self.subreddit, self.post_id),
-            "id": self.post_id,
-            "subreddit": self.subreddit,
-            "title": clean(self.title),
-            "date": self.date,
-            "found_by": self.found_by,
-            "removal_checked": self.removal_checked,
-        }
-
-
-def duckduckgo(net: Net, query: str, subreddit: str | None) -> list[Found]:
-    """Thread links from one DuckDuckGo page. Raises SourceError on a refusal or odd page."""
-    site = f"site:reddit.com/r/{subreddit}" if subreddit else "site:reddit.com"
-    data = urllib.parse.urlencode({"q": f"{site} {query}"}).encode()
-    try:
-        reply = net.request(DDG, data)
-    except Unreachable as error:
-        raise SourceError(f"DuckDuckGo did not answer ({error})") from error
-    page = reply.body.decode("utf-8", "replace")
-    if reply.status != 200:
-        raise SourceError(f"DuckDuckGo refused (HTTP {reply.status}); not retried")
-    marker = next((m for m in CHALLENGE_MARKERS if m in page.lower()), None)
-    if marker:
-        raise SourceError(f"DuckDuckGo showed a human check ({marker}); not retried")
-    links = RESULT_LINK.findall(page)
-    if not links:
-        raise SourceError("DuckDuckGo's page had no result list; its format may have changed")
-    found: dict[str, Found] = {}
-    for href, title_html in links:
-        target = html.unescape(href)
-        wrapped = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query).get("uddg")
-        target = wrapped[0] if wrapped else target
-        link = thread_link(target)
-        if not link or link[0] in found:
-            continue
-        post_id, sub = link
-        slug = urllib.parse.urlsplit(target).path.rstrip("/").rsplit("/", 1)[-1]
-        title = html.unescape(re.sub(r"<[^>]+>", "", title_html)).strip()
-        found[post_id] = Found(post_id, sub, title or None, slug, "duckduckgo")
-    return list(found.values())[:MAX_RESULTS]
-
-
-def relevant(found: Found, words: set[str], subreddit: str | None) -> bool:
-    if subreddit and found.subreddit.lower() != subreddit.lower():
-        return False
-    if not words:
-        return True
-    haystack = set(re.findall(r"\w+", folded(f"{found.title or ''} {found.slug}")))
-    return bool(words & haystack)
-
-
-def check_in_archive(net: Net, results: list[Found], notes: list[str]) -> tuple[list[Found], int]:
-    """One batch lookup: dates, and removed or adult threads dropped."""
-    if not results:
-        return results, 0
-    try:
-        rows = archive(net, "posts/ids", {"ids": ",".join(f.post_id for f in results)})
-    except SourceError as error:
-        notes.append(
-            f"archive check failed ({error}): dates unknown, removal not checked; "
-            "read a thread with get_thread before citing it"
-        )
-        return results, 0
-    by_id = {row.get("id"): row for row in rows}
-    kept, dropped = [], 0
-    for found in results:
-        row = by_id.get(found.post_id)
-        if row is None:
-            kept.append(found)
-            continue
-        if is_gone(row) or row.get("over_18"):
-            dropped += 1
-            continue
-        found.date = day(row.get("created_utc"))
-        found.title = row.get("title") or found.title
-        found.removal_checked = True
-        kept.append(found)
-    if any(not f.removal_checked for f in kept):
-        notes.append("some threads are not in the archive: removal not checked for them")
-    return kept, dropped
-
-
-def archive_search(net: Net, query: str, subreddit: str) -> tuple[list[Found], int]:
+def search(net: Net, query: str, subreddit: str) -> dict[str, Any]:
+    """Threads in one subreddit whose title or text holds the query's words."""
+    query = (query or "").strip()
+    if not query or len(query) > 200:
+        raise ValueError("query must be 1 to 200 characters")
+    subreddit = (subreddit or "").strip().removeprefix("r/")
+    if not SUBREDDIT.fullmatch(subreddit):
+        raise ValueError(f"not a subreddit name: {subreddit[:40]!r}")
+    net.start()
     rows = archive(
         net, "posts/search", {"subreddit": subreddit, "query": query, "limit": MAX_RESULTS}
     )
-    kept, dropped = [], 0
+    results, dropped = [], 0
     for row in rows:
-        post_id, sub = row.get("id"), row.get("subreddit")
+        post_id = row.get("id")
         if not (isinstance(post_id, str) and POST_ID.fullmatch(post_id)):
             continue
         if is_gone(row) or row.get("over_18"):
             dropped += 1
             continue
-        kept.append(
-            Found(
-                post_id,
-                sub if isinstance(sub, str) and SUBREDDIT.fullmatch(sub) else subreddit,
-                row.get("title"),
-                "",
-                "archive",
-                date=day(row.get("created_utc")),
-                removal_checked=True,
-            )
+        results.append(
+            {
+                "url": permalink(subreddit, post_id),
+                "id": post_id,
+                "subreddit": subreddit,
+                "title": clean(row.get("title")),
+                "date": day(row.get("created_utc")),
+            }
         )
-    return kept, dropped
-
-
-def search(net: Net, query: str, subreddit: str | None = None) -> dict[str, Any]:
-    query = (query or "").strip()
-    if not query or len(query) > 200:
-        raise ValueError("query must be 1 to 200 characters")
-    if subreddit is not None:
-        subreddit = subreddit.strip().removeprefix("r/")
-        if not SUBREDDIT.fullmatch(subreddit):
-            raise ValueError(f"not a subreddit name: {subreddit[:40]!r}")
-    net.start()
-    notes: list[str] = []
-    words = query_words(query)
-    try:
-        raw = duckduckgo(net, query, subreddit)
-    except SourceError as error:
-        notes.append(str(error))
-        if not subreddit:
-            raise SourceError(
-                f"{error}. The archive's own search needs a subreddit: ask again with one, "
-                "or paste a thread URL"
-            ) from error
-        try:
-            results, dropped = archive_search(net, query, subreddit)
-        except SourceError as fallback:
-            raise SourceError(
-                f"{error}; then the archive's search failed: {fallback}"
-            ) from fallback
-        notes.append("found by the archive's keyword search instead")
-    else:
-        if not words:
-            notes.append("the query has no word of 3 letters or more: results not filtered by word")
-        results = [f for f in raw if relevant(f, words, subreddit)]
-        if len(results) < len(raw):
-            notes.append(f"{len(raw) - len(results)} links dropped as unrelated to the query")
-        results, dropped = check_in_archive(net, results, notes)
-        if not results:
-            notes.append("no relevant threads")
     return {
-        "source": f"thread search; dates and removal status from the {SOURCE}",
+        "source": SOURCE,
         "read_at": now(),
-        "results": [f.answer() for f in results],
+        "results": results,
         "dropped_removed_or_adult": dropped,
-        "notes": notes,
+        "cut_at_limit": len(rows) >= MAX_RESULTS,
     }
 
 
@@ -571,14 +420,15 @@ def run(work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 @server.tool(annotations={"readOnlyHint": True})
-def search_threads(query: str, subreddit: str | None = None) -> dict[str, Any]:
-    """Find Reddit threads on a question: up to 10 thread URLs with title, subreddit and date.
+def search_threads(query: str, subreddit: str) -> dict[str, Any]:
+    """Find Reddit threads in one subreddit, from the Arctic Shift archive (not live Reddit).
 
-    Found through DuckDuckGo (`site:reddit.com`), checked against the Arctic Shift archive;
-    when DuckDuckGo refuses, the archive's keyword search is used, which needs `subreddit`.
-    Removed, deleted and adult threads are dropped. `removal_checked: false` means the archive
-    check could not be made: read the thread with get_thread before citing it. Not live Reddit.
-    Put the topic and the place in `query`, nothing about the traveller.
+    Up to 10 threads whose title or text holds the words of `query`, with URL, title and date.
+    `subreddit` is required ("ItalyTravel"): the archive searches one subreddit at a time.
+    Its keyword search is intermittent and often answers "Timeout. Maybe slow down a bit";
+    that is an error, not "no threads". A thread URL the owner pastes works with get_thread
+    instead. Removed, deleted and adult threads are dropped. Put the topic and the place in
+    `query`, nothing about the traveller.
     """
     return run(lambda: search(Net(), query, subreddit))
 
