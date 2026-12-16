@@ -14,7 +14,7 @@ h1,h2,h3{font-family:"Josefin Sans",Futura,"Trebuchet MS",sans-serif;line-height
 h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:8px}h3{font-size:22px}
 p{margin:0;max-width:68ch}a{color:var(--hotx)}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px}
-:focus-visible{outline:3px solid var(--lemon);outline-offset:2px}
+:focus-visible{outline:3px solid var(--lemon);outline-offset:2px;box-shadow:0 0 0 2px #0c3440}
 .w{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
 header{background:var(--sea);color:#fff;padding-top:26px}
 header .w{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end;justify-content:space-between}
@@ -22,6 +22,7 @@ header p{font-weight:500}
 nav{display:flex;gap:4px;overflow-x:auto;margin-top:14px;width:100%}
 nav a{flex:none;color:#fff;text-decoration:none;font-weight:700;padding:11px 15px;border-radius:10px 10px 0 0;min-height:44px;display:flex;align-items:center}
 nav a[aria-current]{background:var(--bg);color:var(--ink)}
+nav a:focus-visible{outline-offset:-5px;box-shadow:inset 0 0 0 7px #0c3440}
 .sea{background:var(--sea);color:#fff}
 .bar{display:flex;flex-wrap:wrap;gap:8px;padding-block:14px}
 .bar button{padding:0 16px;border-radius:22px;background:var(--sea2);color:#fff;font-weight:700}
@@ -40,7 +41,7 @@ nav a[aria-current]{background:var(--bg);color:var(--ink)}
 .pin[aria-pressed=true] b{background:var(--lemon);color:#0c3440;min-width:36px;height:36px;border-radius:18px;font-size:17px}
 .pin span{position:absolute;color:#0c3440;font-weight:700;font-size:clamp(13px,1.4vw,17px);white-space:nowrap;text-shadow:0 0 3px #fff6d6,0 0 3px #fff6d6,0 0 5px #fff6d6,0 0 6px #fff6d6;pointer-events:none}
 #pins.crowded .pin:not([aria-pressed=true]) span{display:none}
-.wp{fill:#0c3440;font:500 13.5px Figtree,sans-serif;stroke:#fff6d6;stroke-width:3px;paint-order:stroke}
+.wp{fill:#0c3440;font:500 calc(13.5px * var(--u,1)) Figtree,sans-serif;stroke:#fff6d6;stroke-width:calc(3px * var(--u,1));paint-order:stroke}
 .t span{bottom:38px}.b span{top:38px}.l span{right:40px}.r span{left:40px}
 .card{background:var(--bg);color:var(--ink)}
 .card .w{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:8px 40px;padding-block:26px 34px}
@@ -145,7 +146,7 @@ for(const d of M.land_other||[])$('land').append(svg('path',{d,fill:'var(--land2
 for(const d of M.land_stops||[])$('land').append(svg('path',{d,fill:'var(--land)','fill-rule':'evenodd'}));
 const legs=(M.legs||[]).map(l=>{const p=svg('path',{d:l.path,class:'leg '+(l.by||'')});$('legs').append(p);return p});
 for(const w of M.waypoints||[]){$('dots').append(svg('circle',{cx:w.x,cy:w.y,r:4,fill:'#0c3440'}));
- const right=w.x<M.width*.8;$('dots').append(svg('text',{class:'wp',x:w.x+(right?8:-8),y:w.y+5,'text-anchor':right?'start':'end'},w.name))}
+ const right=w.x<M.width*.8;$('dots').append(svg('text',{class:'wp',x:w.x+(right?8:-8),y:w.y+4,'text-anchor':right?'start':'end'},w.name))}
 const SIDE={right:'r',left:'l',top:'t',bottom:'b'};
 // Stops at the same place (back to a base town) share one pin, which steps through them.
 const groups=[];stops.forEach((s,i)=>{const g=groups.find(g=>Math.abs(g.x-s.x)<1&&Math.abs(g.y-s.y)<1);if(g)g.at.push(i);else groups.push({x:s.x,y:s.y,at:[i]})});
@@ -156,6 +157,8 @@ const pins=groups.map((g,k)=>{const s=stops[g.at[0]],b=el('button','pin '+(SIDE[
 // At this width a name that runs off the map moves to the other side of its pin; if names
 // still cover each other or another pin, they show only for the selected stop.
 const crowd=()=>{const box=$('pins');box.classList.remove('crowded');if(ita.hidden)return;
+ // SVG text is in map units: --u keeps the waypoints' names at 13.5 screen pixels.
+ itaSvg.style.setProperty('--u',String(M.width/(ita.clientWidth||M.width)));
  const w=ita.getBoundingClientRect(),span=p=>p.querySelector('span').getBoundingClientRect();
  pins.forEach((p,k)=>{const side=SIDE[stops[groups[k].at[0]].label]||'r';p.className='pin '+side;const a=span(p);
   if(a.right>w.right)p.className='pin l';else if(a.left<w.left)p.className='pin r'});
@@ -202,7 +205,7 @@ const show=i=>{cur=i;const s=stops[i];
 // ---- the globe ----
 const flightItems=days.flatMap(d=>d.items.filter(x=>x.kind==='flight').map(x=>[d,x]));
 const flightCard=()=>{const ul=el('ul');for(const[d,x]of flightItems){const li=el('li');li.append(el('b','',(d.date?shortDate(d.date):'Día '+d.number)+': '),document.createTextNode(x.title));if(x.price)li.append(el('small','',' '+priceText(x.price)));ul.append(li)}
- card([el('h2','','Los vuelos'),el('p','n',G.flights.map(f=>f.name).join(' · '))],flightItems.length?[ul]:[])};
+ card([el('h2','','Los vuelos')],flightItems.length?[ul]:[])};
 let flights=[];
 if(G){const c=G.size/2,R=G.radius,g=$('globe');$('glo-svg').setAttribute('viewBox',`0 0 ${G.size} ${G.size}`);
  g.append(svg('circle',{cx:c+8,cy:c+10,r:R,fill:'var(--sea2)'}),svg('circle',{cx:c,cy:c,r:R,fill:'url(#g)'}));

@@ -963,8 +963,10 @@ def test_the_trip_site_section_never_reaches_the_page(atlas):
         trip(LISBOA_STOP) + "\n## Trip site\n\n- Link: https://claude.ai/x/ZZTOPSITE\n- Id: 1f2e\n"
     )
     page, _, _ = site(text, atlas)
+    offline, _ = build_page(text)
 
     assert "ZZTOPSITE" not in page and "1f2e" not in page
+    assert "ZZTOPSITE" not in offline and "1f2e" not in offline
 
 
 def test_with_private_words_filled_only_they_are_flagged(atlas):
@@ -1064,3 +1066,26 @@ def test_a_price_line_without_a_source_and_date_is_flagged(atlas):
 
     assert data["days"][0]["items"][0]["price"] == {"text": "12 EUR en la puerta"}
     assert "a price line with no readable source and search date is shown as written" in report
+
+
+JOINED = ("4111**1111**1111**1111", "ZX**81**QP")
+
+
+@pytest.mark.parametrize("planted", JOINED)
+def test_a_value_split_by_markdown_marks_is_screened_as_it_would_be_shown(atlas, planted):
+    shown = planted.replace("*", "")
+    days = f"### Day 1, 2027-03-12\n\n- [activity] Pago {planted}\n"
+    more = (
+        f"### Decided\n\n- **Pago:** con {planted}\n- Pagamos con {planted}\n\n"
+        f"### To decide\n\n- ¿Usamos {planted}?\n"
+    )
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": f"Mi {planted}", "src": "wa"})
+    page, data, report = site(trip(LISBOA_STOP, more=more, days=days), atlas, notes)
+
+    assert shown not in page and planted not in page
+    assert data["decided"] == [] and data["questions"] == [] and data["notes"] == []
+    assert data["days"] == []
+    for key, value in strings(data):
+        if key not in PATH_KEYS:
+            assert (link_reason(value) if key == "link" else text_reason(value)) is None
+    assert report.count("decision dropped") == 2

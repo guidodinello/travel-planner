@@ -83,7 +83,7 @@ and links are made up.
 ## Page
 
 Total: unos 5200 USD para los dos
-Private words: Tomás
+Private words: Rocío, Tomás
 
 ### Stops
 

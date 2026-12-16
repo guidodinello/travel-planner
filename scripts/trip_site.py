@@ -157,6 +157,7 @@ from trip_page import (
     screen_link,
     screen_text,
     sections,
+    text_reason,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -368,6 +369,10 @@ class Screener:
             )
         text = plain(text)
         if not text:
+            return None
+        # Marks taken out can join what they split (`4111**1111**...`): screen what is shown.
+        if reason := text_reason(text):
+            self.report.omit(kept.number, dropped, reason)
             return None
         self._check_names(text, kept.number, what)
         return Safe(text)
@@ -732,7 +737,7 @@ LEAD_BOLD = re.compile(r"^\*\*(?P<title>[^*]+?)\*\*\s*:?\s*(?P<text>.*)$")
 
 def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | None:
     """A decision or a question as a card: a leading bold part (`**Auto:** ...`) is the title,
-    the rest the text. Both are parts of the screened line, so the line is screened once."""
+    the rest the text. The line is screened whole, then each part as it will be shown."""
     whole = screener.text(line, what, dropped)
     if whole is None:
         return None
@@ -741,6 +746,9 @@ def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | No
         title = plain(without_addresses(match.group("title"))).rstrip(" :")
         text = plain(without_addresses(match.group("text")))
         if title and text:
+            if reason := text_reason(title) or text_reason(text):
+                screener.report.omit(line.number, dropped, reason)
+                return None
             return {"title": Safe(title), "text": Safe(text)}
     return {"title": None, "text": whole}
 
