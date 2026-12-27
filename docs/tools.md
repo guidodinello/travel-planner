@@ -56,7 +56,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `bluepillow` | Hotels, B&Bs and stays: each booking site's offer (Booking.com, Agoda, Expedia, Trip.com and others) | Vendor-hosted at `https://mcp.b2a.bluepillow.com/`, server `bluepillow-hotels` 1.1.0 | [docs](https://b2a.bluepillow.com/docs/), [MCP tools](https://b2a.bluepillow.com/docs/mcp/tools/), [B2A terms](https://human.b2a.bluepillow.com/legal/terms), [B2A privacy notice](https://human.b2a.bluepillow.com/legal/privacy) | 2026-12-16 | verified | vendor-hosted | no | on | [Lodging](eval/lodging.md): 3rd of 4, on by the orchestrator's choice, see the notes |
 | `google-hotels` | Hotels, Google Hotels through a gateway | Third-party hosted at `https://server.smithery.ai/google/hotels/mcp`, no version | [Smithery listing](https://smithery.ai/servers/google/hotels) | 2026-12-09 | unverified | third-party hosted | no | off | not compared: needs a sign-in |
 | `kombo` | Trains with times and prices, Europe (Kombo's inventory) | Kombo's own server at `https://mcp.kombo.co/mcp`, server 0.1.0, reached through this repo's `scripts/kombo_trains.py` (FastMCP 4.2.7, already in `uv.lock`) | None: Kombo does not document the endpoint. The live tool list is the reference. Terms: [kombo.co legal notice](https://www.kombo.co/en/legal) | 2026-12-10 | verified | vendor-hosted; the wrapper is this repo's code | no | on | [Trains](eval/trains.md): 1st of 3 |
-| `reddit-archive` | What travellers say on Reddit, read from an archive, not live Reddit | This repo's `scripts/reddit_archive.py` (FastMCP, already in `uv.lock`), in front of the Arctic Shift API at `https://arctic-shift.photon-reddit.com/api`, its only host | [Arctic Shift API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md) ("No uptime or performance guarantees"), [its `_meta` fields](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). | 2026-12-16 | `get_thread` verified; `search_threads` failing, see the notes | third-party hosted (Arctic Shift, a volunteer archive); the wrapper is this repo's code | no | on | not measured |
+| `reddit-archive` | What travellers say on Reddit, read from an archive, not live Reddit | This repo's `scripts/reddit_archive.py` (FastMCP, already in `uv.lock`), in front of the Arctic Shift API at `https://arctic-shift.photon-reddit.com/api`, its only host | [Arctic Shift API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md) ("No uptime or performance guarantees"), [its `_meta` fields](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). Terms of use: none found, see the notes | 2026-12-27 | `get_thread` verified 2026-12-16, archive down on 2026-12-27; `search_threads` has never answered a live search, see the notes | third-party hosted (Arctic Shift, a volunteer archive); the wrapper is this repo's code | no | on | not measured |
 | `italy-strikes` | Transport strikes in Italy between two dates (rail, local transport, air, ferries) | This repo's `scripts/italy_strikes.py` (FastMCP, already in `uv.lock`) and `scripts/italy_places.py`, reading onData's copy of the MIT and CGSSE strike calendars from `raw.githubusercontent.com` and onData's copy runs from `api.github.com` | [onData's scioperi README](https://github.com/ondata/liberiamoli-tutti/tree/main/scioperi) (fields of both files), [MIT calendar](https://scioperi.mit.gov.it/mit2/public/scioperi/ricerca), [CGSSE calendar](https://www.cgsse.it/calendario-scioperi) | 2026-12-16 | verified | reviewed, sandbox run pass | no | on | not compared: only source |
 | `transitous` | Public transport journeys on a date: lines, stops, changes, local times; no prices | This repo's `scripts/transitous.py` (FastMCP, already in `uv.lock`), in front of the Transitous MOTIS 2 API at `https://api.transitous.org/api` (server `v2.11.4`, read from `/api/v1/map/initial`), its only host | [usage policy](https://transitous.org/api/), [MOTIS 2.11.4 OpenAPI](https://raw.githubusercontent.com/motis-project/motis/refs/tags/v2.11.4/openapi.yaml), [sources and licences](https://transitous.org/sources/), [Italian feeds](https://github.com/public-transport/transitous/blob/main/feeds/it.json) | 2026-12-16 | verified | pass (this repo's code, run in the sandbox); third-party hosted (Transitous, a volunteer service) | no | on | not measured |
 | `italy-fuel` | Fuel prices in an Italian municipality or province (petrol, diesel, LPG, methane) | This repo's `scripts/italy_fuel.py` (FastMCP, already in `uv.lock`), reading the ministry's daily open data from `www.mimit.gov.it` | [MIMIT dataset page](https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti) (pipe-separated since 2026-02-10; a metadata PDF linked there) | 2026-12-16 | verified | reviewed, sandbox run pass | no | on | not compared: only source |
@@ -288,23 +288,42 @@ Notes from the last check:
   - Fail closed on deleted content: a post or comment is dropped on any of `_meta`
     `removal_type`, `was_deleted_later`, `was_initially_deleted` (and any other `_meta` key
     naming a removal or deletion), an `edited_title` saying removed, `removed_by_category`,
-    `removed_by`, `banned_by`, `removal_reason`, a text of `[removed]` or `[deleted]`, or an
-    author of `[deleted]`. A removed post shows nothing from its thread. It cannot catch what
+    `removed_by`, `banned_by`, `removal_reason`, a text that is only a tombstone (`[removed]`,
+    `[deleted by user]`, `[ Removed by Reddit ]`), or an author of `[deleted]`. A removed post
+    shows its status and a permalink made of the id alone: no date, no subreddit. It cannot catch what
     was deleted on Reddit after the archive last looked (see [reddit.md](reddit.md)).
-  - No usernames and no scores in any answer; mentions and profile links in the text are
-    replaced. The archive's scores are a creation-time snapshot.
-  - One request at a time, at most one retry after 25 s, `X-RateLimit-Reset` waited out only
-    on a 429 and only up to 30 s, and at most 100 s per call (`"timeout": 120000` in
-    `.mcp.json`; the repo's own MCP client waits 150 s). Nothing cached or written. A
+  - No author and no scores in any answer. Mentions in the text are replaced, matched widely
+    on purpose: `u/name` with Markdown escapes or emphasis, profile links, and `u_name`, the
+    subreddit of a profile, which is also kept out of permalinks and refused by the search. A
+    name written as an ordinary word, or as the text of a reference-style link, cannot be
+    told apart. The archive's scores are a creation-time snapshot.
+  - One request at a time, across parallel calls too (a lock), and at most one retry after
+    25 s. A 429 ends the requests of that call, and the answer passes on the wait from
+    `X-RateLimit-Reset`. A redirect is an error, never followed. At most 100 s per call, however
+    slowly the archive sends (`"timeout": 120000` in `.mcp.json`; the repo's own MCP client
+    waits 150 s). Nothing cached or written. A
     generic User-Agent, `reddit-thread-reader/1.0`; queries carry the topic and the place.
+  - A failure is an error or a line in `notes`, never a bare empty list: rows that cannot be
+    read are counted, and an empty search says it proves nothing about Reddit.
   - robots.txt: `arctic-shift.photon-reddit.com` disallows nothing.
+  - Terms of use: none found on 2026-12-27. Looked in the
+    [repository](https://github.com/ArthurHeitmann/arctic_shift) (its README, its file list and
+    the [API README](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md)):
+    no terms and no licence. The API README says "No uptime or performance guarantees"; the
+    main README calls the API "(limited)" and links a form for removal requests. The site
+    itself could not be read that day (`/` redirected to itself, `/search` answered "Technical
+    difficulties"), so terms published only there would have been missed: look again when it
+    is up.
   - Real runs, 2026-12-16. `get_thread` passed the smoke case (one thread, 6.6 s), and a
     later run read the same thread in 32.3 s, one retry included: post `ok`, 5 comments, none
     dropped, no orphans, not cut. `search_threads` (`"tram"` in `lisbon`) failed: the archive
     answered 422 "Timeout. Maybe slow down a bit" twice, 27.1 s with the retry. The archive's
     keyword search answered that way on every try that day, also from a probe outside the
-    server; whether it ever answers is not yet shown. A thread URL the owner pastes, read with
-    `get_thread`, is the working path until it does.
+    server. A thread URL the owner pastes, read with `get_thread`, is the working path.
+  - Real runs, 2026-12-27, with the archive down. One live search (`"Matera day trip"` in
+    `ItalyTravel`): HTTP 500 "Technical difficulties", twice. So `search_threads` has still had
+    no successful live search, on any day. The smoke case (`get_thread`) failed too: the
+    archive answered 301 with a `location` equal to the address asked.
 - **`italy-strikes`:** one tool, `strikes`, read-only, no key. Data: onData's
   `liberiamoli-tutti/scioperi`, CC-BY-4.0 (the repo's licence on GitHub): every answer
   carries the attribution, and it is passed on with the answer. onData copies two official
