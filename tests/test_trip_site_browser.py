@@ -1077,8 +1077,9 @@ def test_the_vote_form_says_who_sees_the_vote(browser, server):
     go(browser, server, "dosvotos", hash_=SUBPAGE)
 
     assert visible(browser, "#vwho")
-    said = text_of(browser, "vwho")
-    assert "ven tu nombre" in said and "cualquiera con el enlace" in said
+    saved, copied, _ = text_of(browser, "vwho").split(".")
+    assert saved.startswith("Si guardás acá") and "tu nombre, tu voto y tu comentario" in saved
+    assert "sin nombre" in copied and "cualquiera con el enlace" in copied
 
 
 def test_a_trip_with_no_vote_has_no_votar_tab(browser, server):
