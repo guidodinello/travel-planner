@@ -689,6 +689,7 @@ def test_bad_search_input_is_refused_before_any_request(query: str, sub: str) ->
         "r/SampleTravel^author:some_name",
         "^r/travel^u/some_name",
         "R/travel\u200bu/some_name",
+        "R/travel\u2060u/some_name",
         "https://www.reddit.com/r/SampleTravel**u/some_name**",
         "https://www.reddit.com/r/SampleTravel**r/u_some_name**",
         "**https://example.com/**u/some_name",
@@ -714,6 +715,30 @@ def test_bad_search_input_is_refused_before_any_request(query: str, sub: str) ->
         "https://www.reddit.com/search?q=author%3A%22some_name%22",
         "https://www.reddit.com/message/compose?subject=(hi)&to=some_name",
         "[some_name](\n/u/some_name)",
+        # a link inside a link ends, and the outer one goes on
+        "https://wa.example/?text=https://example.com/a+/u/some_name",
+        "https://wa.example/?text=https://example.com/a+by-u/some_name",
+        "https://wa.example/?text=https://example.com/a%20by-u/some_name",
+        "https://www.reddit.com/submit?url=https%3A%2F%2Fexample.com%2F&title=by+/u/some_name",
+        "https://www.reddit.com/search?url=https://example.com/a&q=u_some_name",
+        "https://www.reddit.com/domain/example.com/search?q=author%3Asome_name",
+        "https://share.example/?url=www.reddit.com/user/some_name",
+        "https://farside.example/redlib/user/some_name",
+        "https://wa.example/?text=https://example.com/a x;u_some_name",
+        "https://example.com/a+/u/some_name",
+        "https://example.com/page\u2026u/some_name",
+        "https://example.com/page\u200bu/some_name",
+        "https://example.com/page&#x200B;u/some_name",
+        "https://example.com/menu/&nbsp;u_some_name",
+        "https://example.com/menu/&nbsp;author:some_name",
+        "https://example.com/?a=u/&nbsp;x,u_some_name",
+        "[some_name](https://example.com/Foo_(bar)/?next=/u/some_name)",
+        "[some_name](\nhttps://example.com/Foo_(bar)/?next=/u/some_name)",
+        "https://www.reddit.com/message/compose?to=%20some_name",
+        "https://www.reddit.com/message/compose?to=+some_name",
+        "https://www.reddit.com/r/rome/search?q=author%3A+some_name",
+        "https://www.reddit.com/r/rome/search?q=author%3A%20some_name",
+        "u/+some_name",
         "[some_name](  /u/some_name 'some_name')",
     ],
 )
@@ -760,6 +785,21 @@ def test_every_form_of_a_mention_is_redacted(mention: str) -> None:
         "https://accounts.example/?continue=https%3A%2F%2Fmail.example%2Fmail%2Fu%2Fzero%2F",
         "https://console.example/?next=/u/0/ https://console.example/#/u/0/",
         "https://web.example/?url=https://github.com/some-user/some-repo",
+        # something unreadable or invisible inside a word is not the end of the word
+        "https://example.it/citt%E0/u/roma-centro/",
+        "[the menu](https://example.it/citt%E0/u/roma-centro/)",
+        "https://example.it/citt\u00ad/u/roma-centro/ https://example.it/citt\u200b/u/roma/",
+        "https://example.it/trib%F9u/roma-centro/",
+        "https://example.com/Hu\u1ebf/menu/lunch https://example.com/%C4%B0zmir/menu/lunch",
+        "https://example.com/\u0130zmir/menu/lunch",
+        "mail.google.de/u/0/inbox",
+        "https://example.jp/%E6%9D%B1%E4%BA%AC/u/some-page/ https://example.jp/%E4%BA%ACu/page",
+        "https://example.com/Foo_%28bar%29/u/some-page/",
+        # the word "reddit" somewhere in the address of another site
+        "https://example.com/p?utm_source=reddit&author=rick&x=1",
+        "https://example.com/p?utm_source=reddit&u_id=12345&checkin=1",
+        "https://example.com/best-reddit-tips?author=rick",
+        "https://www.reddit.com/message/compose?to=+r/SampleTravel",
     ],
 )
 def test_text_without_a_mention_is_left_alone(text: str) -> None:
@@ -768,6 +808,43 @@ def test_text_without_a_mention_is_left_alone(text: str) -> None:
 
 def test_a_word_that_ends_in_u_before_a_slash_loses_what_follows() -> None:
     assert clean("Corfu/Paxos by boat") == "Corfu/[user] by boat"
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("https://example.com/Rome\u2013Naples/menu/lunch", "/menu/[user]"),
+        ("https://example.com/it\u2019s/menu/lunch", "/menu/[user]"),
+        ("https://example.com/a(b)/menu/lunch", "/menu/[user]"),
+        ("https://example.com/?next=/user/bookings", "?next=/user/[user]"),
+        ("https://example.com/?x=a-u/bookings", "?x=a-u/[user]"),
+        ("https://example.com/web/*/u/page", "/web/*/u/[user]"),
+        ("https://example.com/a=u/bookings", "/a=u/[user]"),
+        ("https://example.com/a,/u/bookings", "/a,/u/[user]"),
+        ("example.travel/menu/lunch", "example.travel/menu/[user]"),
+        ("mail.google.de/u/page", "mail.google.de/u/[user]"),
+    ],
+)
+def test_the_documented_price_of_matching_widely_in_links(text: str, shown: str) -> None:
+    assert clean(text).endswith(shown)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "some_name",
+        "byu_some_name",
+        "by_u_some_name",
+        "https://www.reddit.com/r/rome/comments/abc123/thanks_u_some_name/",
+        "[some_name][1]",
+        "author: some_name",
+        "https://forum.example/user/some_name",
+        "https://forum.example/?by=u_some_name&q=author:some_name",
+    ],
+)
+def test_the_documented_misses_are_what_they_are(text: str) -> None:
+    """Not wanted, only known: when one of these is found, docs/tools.md has to change."""
+    assert clean(text) == text
 
 
 def test_only_the_mention_is_replaced() -> None:
@@ -800,6 +877,13 @@ def test_every_character_of_the_plain_form_knows_where_it_came_from() -> None:
 
 
 HOSTILE = [
+    "[x](" + "(" * 100_000 + ")" * 100_000 + "u/abc",
+    "[x](( \n" * 40_000 + "u/abc",
+    "https://a.com/?" + "https://b.com/u/+" * 12_000,
+    "https://a.com/" + "menu/>" * 40_000,
+    "https://a.com/x" + "u/" + ">" * 200_000,
+    "u/x" + "\u200bu_" * 60_000,
+    "a.de" + "/" * 200_000 + "u/",
     "[x](u/a)" * 60_000,
     "](" + "\n" * 200_000,
     "https://a.com/" + "u_" * 100_000,
@@ -937,6 +1021,17 @@ def test_the_archives_own_words_are_cut_and_cleaned() -> None:
     assert message.startswith("HTTP 400: Bad[31m query by u/[user] xxx")
     assert message.isprintable()
     assert len(message) < 230
+
+
+@pytest.mark.parametrize("mention", ["u/\u00a0some_name", "r/travel\u200bu/some_name"])
+def test_the_archives_own_words_are_redacted_before_they_are_cleaned(mention: str) -> None:
+    network = Scripted(archive_error(400, f"no {mention}"))
+
+    with pytest.raises(SourceError) as caught:
+        search(network.net(), "tram", "SampleTravel")
+
+    assert "some_name" not in str(caught.value)
+    assert "[user]" in str(caught.value)
 
 
 def test_a_row_for_another_post_is_not_shown_as_the_post_asked_for() -> None:

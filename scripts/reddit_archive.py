@@ -221,10 +221,10 @@ def release_after(worker: threading.Thread) -> None:
 
 def upstream_text(text: str) -> str:
     """Text from the archive on its way into an error or a note: short, plain, no usernames."""
-    plain = "".join(
-        c if c.isprintable() else " " if c.isspace() else "" for c in text[: MAX_SAID * 5]
-    )
-    plain = redact(" ".join(plain.split()))
+    # Redacted first: a space or an invisible character says where a mention starts.
+    shown = redact(text[: MAX_SAID * 5])
+    shown = "".join(c if c.isprintable() else " " if c.isspace() else "" for c in shown)
+    plain = " ".join(shown.split())
     return plain if len(plain) <= MAX_SAID else plain[:MAX_SAID] + "..."
 
 
@@ -349,28 +349,36 @@ def clean(text: Any) -> str | None:
 #
 #   text             "u/" or "user/" and a name, whatever stands before ("byu/name"; so
 #                    "Corfu/Paxos" loses "Paxos": when in doubt, it is a name); "u_name", the
-#                    subreddit of a profile, but not in "can_u_help"; "author:name", quoted or not
+#                    subreddit of a profile, but not in "can_u_help" or "menu_card";
+#                    "author:name", quoted or not
 #   a reddit link    the same, but "u/" and "u_name" must start a part of the address, and
 #                    "u_name" is not looked for in the title after "r/<sub>/comments/", which may
 #                    say "can_u_help". The rest of the link goes too
-#   another link     only "u/name", as in "?text=/u/name". In the path not after a letter, digit
-#                    or / _ - . (but "=/u/name" is one) and in the query not after a letter or
-#                    digit; never a name of 1 or 2 characters, as a Reddit name has 3. So
-#                    google.com/maps/d/u/0/ stays
+#   another link     only "u/name", as in "?text=/u/name". In the query, not after a letter or
+#                    digit. In the path, not after a letter, digit, "_", "-" or ".", and as a
+#                    part of its own only after one of "=+&,;:" or a space ("=/u/name", but not
+#                    "/x/u/name"). Never a name of 1 or 2 characters, as a Reddit name has 3. So
+#                    google.com/maps/d/u/0/ stays. After a style mark ("**"), "u_name" too,
+#                    wherever it stands
 #   anywhere         "to=name" after "message/compose", and "r/u_name"
 #
-# A link is reddit's from the word "reddit", "teddit", "redlib" or "redd.it" on, or from
-# "r/<sub>/comments/". It ends at a space, a quote, a bracket or a letter that is not Latin; what
-# follows is text. Without https:// or www. it is a link only with an ending of LINK, and any
-# other is text. A Markdown link whose address holds a mention goes whole, as its text is usually
-# the name.
+# A link is reddit's when "reddit", "teddit", "redlib" or "redd.it" is in its host or in the host
+# of a link inside it, from there on; when one of the first three, or "libreddit", is a whole part
+# of its path; or from "r/<sub>/comments/" on. A link in another's query ends at "&", ";", "+" or
+# a space, and the query goes on. A link ends at a space, a quote, a bracket, or a character that
+# is neither ASCII nor a Latin letter of _BODY (a dash, a curly apostrophe); what follows is text.
+# Without https:// or www. it is a link only with an ending listed in TOKEN, and any other is
+# text. A Markdown link whose address holds a mention goes whole, as its text is usually the name.
 #
-# Not found: a name written as an ordinary word, the text of a reference-style link
-# ("[name][1]"), and a profile on a site without one of those words in its address.
+# Not found: a name written as an ordinary word; "u_name" where it is not looked for above
+# ("byu_name", "by_u_name", a thread's title); the text of a reference-style link ("[name][1]");
+# "author: name" with a space; and "u_name", "author:name" or a profile on a site that is not
+# reddit's by the rule above.
 #
 # Every step takes time in proportion to the text: strangers write it.
 
 ENCODED_SPACE = "\ue000"  # a private character: from the text itself it would be dropped
+OTHER_LETTER = "\u0259"  # an encoded letter that would end a link if it were not encoded
 MARKS = frozenset("\\*~`^\u115f\u1160\u3164\uffa0\ufffd")  # and letters that show as nothing
 HIDDEN = frozenset({"Cc", "Cf", "Cn", "Co", "Cs", "Me", "Mn"})
 SPECIAL = re.compile(
@@ -381,29 +389,35 @@ SPECIAL = re.compile(
     r"|(?-i:[^\x20-\x7e\n])|[\\*~`^]",
     re.IGNORECASE,
 )
-# What a link is made of: no space, quote or bracket.
-_BODY = r"\ue000!#-'*-;=?-Z\\^-{}~\u00df-\u024f"
-_AFTER = r"[/\xa0\ue000>!]*+(?=[a-z0-9_-])"  # "u/ name" with a hard space, "u/>!name!<"
+# What a link is made of: ASCII but no space, quote or bracket, and Latin letters.
+_BODY = r"\ue000!#-'*-;=?-Z\\^-{}~\u00df-\u00f6\u00f8-\u02af\u1e00-\u1eff"
+_AFTER = r"[/\xa0\ue000>!+]*+(?=[a-z0-9_-])"  # "u/ name" with a hard space, "u/>!name!<"
 TOKEN = re.compile(
-    r"(?P<link>https?://|(?<![a-z0-9.-])(?:www\.[a-z0-9.-]++|[a-z0-9-]++(?:\.[a-z0-9-]++)++"
+    r"(?P<link>https?://[a-z0-9.:@-]*+|(?<![a-z0-9.-])(?:www\.[a-z0-9.-]++|[a-z0-9-]++(?:\.[a-z0-9-]++)++"
     # Only these endings: "the trip.thanks/u/name" is no link, nor is "thanks.by/u/name".
-    r"(?:(?<=\.(?:com|org|net|gov|edu))|(?<=\.[a-z]{2})(?!/++_*+u(?:ser)?[_/])))"
+    r"(?:(?<=\.(?:com|org|net|gov|edu))|(?<=\.[a-z]{2})"
+    rf"(?!/++_*+u(?:ser)?(?:_{{0,3}}/{_AFTER}[a-z0-9_-]{{3}}|_[a-z0-9]))))"
     r"(?::[0-9]+)?/)"
     r"|(?P<thread>(?<![a-z0-9])r/(?!u_)[a-z0-9_]++/comments/)"
     r"|(?P<sub>(?<![a-z0-9])r/(?!u(?:ser)?/|u_)[a-z0-9_]++/?)"  # r/Corfu/wiki: to step over it
     rf"|(?P<slash>u(?:ser)?_{{0,3}}/{_AFTER})"
     r"|(?P<under>u_(?=[a-z0-9_-]))"
-    r"|(?P<author>author[:=][\"'\u201c\u2018!(]*+(?=[a-z0-9_-]))"
+    r"|(?P<author>author[:=][\"'\u201c\u2018!(+\ue000]*+(?=[a-z0-9_-]))"
     r"|(?P<compose>message/compose)"
-    r"|(?P<to>(?<=[?&])to=(?!/?r/)/*+(?=[a-z0-9_-]))"
-    r"|(?P<reddit>reddit|teddit|redlib|redd\.it)"
+    r"|(?P<to>(?<=[?&])to=(?![/+\ue000]*+r/)[/+\ue000]*+(?=[a-z0-9_-]))"
+    r"|(?P<reddit>(?<=/)(?:reddit|libreddit|teddit|redlib)(?=/))"  # farside.link/redlib/u/name
     r"|(?P<query>[?#])"
+    r"|(?P<next>[&;+\ue000])"
     rf"|(?P<end>[^{_BODY}]++)"
 )
 REDDIT = re.compile(r"reddit|teddit|redlib|redd\.it")
 NAME = re.compile(r"[a-z0-9_-]++")
 LINK_BODY = re.compile(f"[{_BODY}]*+")
 REST = re.compile(f"(?:[/&][{_BODY}]*+)?")
+# In a link of another site a new word starts only after bold, struck, raised or code text, or a
+# zero-width space; anything else that is gone (an unreadable byte, a soft hyphen) is in a word.
+STYLE = re.compile(r"[*`^]|~~")
+BREAK = re.compile(r"[*`^\u200b]|~~|#x0*200b;|#0*8203;", re.IGNORECASE)
 FUSED = re.compile(r"_{0,3}+(?:u(?:ser)?_{0,3}/|u_|r/u_|author[:=]|message/compose)")
 
 
@@ -413,7 +427,22 @@ def plain_form(char: str) -> str:
         return "\n" if char in "\n\r\v\f\x85\u2028\u2029" else " " if char in " \t" else "\xa0"
     if char in MARKS or unicodedata.category(char) in HIDDEN:
         return ""
-    return unicodedata.normalize("NFKC", char).lower()
+    if char in "\u2025\u2026":
+        return "\u2026"  # not "...", which could be a part of a link
+    same = unicodedata.normalize("NFKC", char).lower()
+    return "".join(c for c in same if unicodedata.category(c) not in HIDDEN)
+
+
+IN_LINK = re.compile(f"[{_BODY}]")
+
+
+def in_link(char: str) -> str:
+    """An encoded character as one that does not end the link it is in."""
+    if char.isspace():
+        return ENCODED_SPACE
+    if IN_LINK.fullmatch(char):
+        return char
+    return OTHER_LETTER if char.isalnum() else "!"
 
 
 def decoded(found: re.Match[str]) -> str:
@@ -422,19 +451,14 @@ def decoded(found: re.Match[str]) -> str:
         return "|"  # an escaped bracket makes no link
     if found["percent"]:
         once = re.sub(r"%(?:25)+(?=[0-9a-f]{2})", "%", token, flags=re.IGNORECASE)
-        chars = (plain_form(c) for c in urllib.parse.unquote(once, errors="replace"))
-        return "".join(
-            ENCODED_SPACE if c.isspace() else c if IN_LINK.fullmatch(c) else "!" for c in chars if c
-        )
+        chars = "".join(map(plain_form, urllib.parse.unquote(once, errors="replace")))
+        return "".join(map(in_link, chars))
     if found["entity"]:
         return "".join(
             "\xa0" if c == " " else plain_form(c)
             for c in html.unescape(f"&{token[1:-1].rpartition(';')[2]};")
         )
     return plain_form(token)
-
-
-IN_LINK = re.compile(f"[{_BODY}]")
 
 
 def plain_text(text: str) -> tuple[str, list[int], list[int]]:
@@ -460,14 +484,19 @@ def plain_text(text: str) -> tuple[str, list[int], list[int]]:
     return "".join(parts), starts, ends
 
 
-def mentions(plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, int]]:
+def mentions(text: str, plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, int]]:
     """Where a name starts and ends, with the rest of a link to a profile."""
     found: list[tuple[int, int]] = []
-    place, reddit, compose = "text", False, False  # place: text, path, title (of a thread), query
+    place = "text"  # or path, title (of a thread), query; inner: a path inside a query
+    reddit = compose = inner = False
 
-    def parted(at: int) -> bool:
+    def parted(at: int, marks: re.Pattern[str] = BREAK) -> bool:
         """Something that shows as nothing, or as a style, stood before this character."""
-        return at > 0 and starts[at] > ends[at - 1]
+        if at == 0 or starts[at] <= ends[at - 1]:
+            return False
+        if place == "text" or reddit:
+            return True
+        return bool(marks.search(text, ends[at - 1], starts[at]))
 
     def counts(kind: str, at: int) -> bool:
         """Whether what was found at `at` announces a name, in the place where it stands."""
@@ -476,15 +505,15 @@ def mentions(plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, 
         if kind == "author":
             return place == "text" or reddit
         before, two = plain[at - 1 : at], plain[max(0, at - 2) : at]
-        if parted(at) or (before == "/" and parted(at - 1)):
+        if parted(at) or (before == "/" and parted(at - 1, STYLE)):
             return True
         if kind == "slash":
             if place == "text":
                 return True
             if place != "query" and not reddit:
-                return two in ("=/", f"{ENCODED_SPACE}/") or not (
-                    before.isalnum() or before in "/_-."
-                )
+                if before == "/":
+                    return two[0] in f"=+&,;:{ENCODED_SPACE}"
+                return not (before.isalnum() or before in "_-.")
             return not (before.isalnum() or (reddit and before in ("_", "-")))
         if two == "r/" and (parted(at - 2) or not plain[max(0, at - 3) : at - 2].isalnum()):
             return True
@@ -498,7 +527,8 @@ def mentions(plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, 
     while token := TOKEN.search(plain, at):
         kind, start, at = token.lastgroup, token.start(), token.end()
         if kind == "link":
-            place, reddit = "path", bool(REDDIT.search(token.group()))
+            inner = place == "query"
+            place, reddit = "path", reddit or bool(REDDIT.search(token.group()))
         elif kind == "thread":
             place, reddit = "title", True
         elif kind == "sub":
@@ -510,32 +540,50 @@ def mentions(plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, 
         elif kind == "compose":
             compose = True
         elif kind == "reddit":
-            reddit = reddit or place != "text"
+            reddit = reddit or place == "path"
         elif kind == "query":
             place = "text" if place == "text" else "query"
+        elif kind == "next":
+            place = "query" if inner else place
         elif kind == "end":
-            place, reddit = "text", False
+            place, reddit, inner = "text", False, False
             compose = compose and not any(c.isspace() for c in token.group())
-        elif counts(kind, start):
+        elif not counts(kind, start):
+            if kind == "slash":  # what follows it may end the link
+                at = plain.index("/", start) + 1
+        else:
             end = NAME.match(plain, at).end()
             if reddit or (compose and kind == "to"):
                 end = LINK_BODY.match(plain, end).end()
             elif place == "text":
                 end = REST.match(plain, end).end()
             elif end - at < 3:
+                at = plain.index("/", start) + 1 if kind == "slash" else end
                 continue
             found.append((at, end))
             at = end
     return found
 
 
-SPACES = re.compile(r"\s*+")
+def pairs(plain: str) -> dict[int, int]:
+    """Where each "(" is closed on its line. A line break right after it does not count."""
+    closed: dict[int, int] = {}
+    opened: list[int] = []
+    for found in re.finditer(r"\(\s*+|[)\n]", plain):
+        if found.group() == "\n":
+            opened.clear()
+        elif found.group() != ")":
+            opened.append(found.start())
+        elif opened:
+            closed[opened.pop()] = found.start()
+    return closed
 
 
 def links_around(plain: str, found: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """The Markdown links, "[text](address)", whose address holds one of the mentions."""
     names = [start for start, _ in found]
     closers = [m.start() for m in re.finditer(r"[)\n]", plain)]
+    closed = pairs(plain)
     around, opened = [], []
     for bracket in re.finditer(r"[\[\]]", plain):
         at = bracket.start()
@@ -545,9 +593,9 @@ def links_around(plain: str, found: list[tuple[int, int]]) -> list[tuple[int, in
             start = opened.pop()
             if plain.startswith("(", at + 1):
                 name = bisect_left(names, at)
-                address = SPACES.match(plain, at + 2).end()  # it may start on the next line
-                closer = bisect_left(closers, address)
+                closer = bisect_left(closers, at)
                 end = closers[closer] if closer < len(closers) else len(plain)
+                end = closed.get(at + 1, end)
                 if name < len(names) and names[name] < end:
                     around.append((start, end + plain.startswith(")", end)))
     return around
@@ -555,7 +603,7 @@ def links_around(plain: str, found: list[tuple[int, int]]) -> list[tuple[int, in
 
 def redact(text: str) -> str:
     plain, starts, ends = plain_text(text)
-    found = mentions(plain, starts, ends)
+    found = mentions(text, plain, starts, ends)
     if not found:
         return text
     pieces = [(start, end, "[user]") for start, end in found]

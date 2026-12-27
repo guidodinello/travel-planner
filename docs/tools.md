@@ -296,12 +296,28 @@ Notes from the last check:
     widely on purpose: `u/name` in Markdown, encoded or stuck to a word, profile, message and
     author-search links, and `u_name`, the subreddit of a profile, which is also kept out of
     permalinks and refused by the search. The price: "Corfu/Paxos" comes back as
-    "Corfu/[user]". In a link the same can happen to what follows a bracket or a letter that
-    is not Latin, to "x-u/y" in a query, and to a link without `https://` whose ending is not a
-    common one (`.com`, `.org`, two letters). Not found: a
-    name written as an ordinary word, the text of a reference-style link, and a profile on a
-    site without "reddit", "teddit", "redlib" or "redd.it" in its address. The exact rules are
-    above `redact` in the code. The archive's scores are a creation-time snapshot.
+    "Corfu/[user]". In a link of another site the same happens to `u/x`
+    and `user/x`:
+    - in the path, right after a sign other than `/`, `_`, `-` or `.` (`/a=u/b`), or as a part
+      of its own after one of `= + & , ; :` or a space (`/a=/u/b`);
+    - in the query, after anything but a letter or digit (`?next=/user/bookings`, `?x=a-u/b`);
+    - after a style mark (`web/*/u/page`), and there to `u_x` too;
+    - where text begins again: after a quote, a bracket, or a character that is neither ASCII
+      nor a common Latin letter (a long dash, a curly apostrophe);
+    - in an address without `https://` or `www.`, when its ending is not `.com`, `.org`,
+      `.net`, `.gov`, `.edu` or two letters, or is two letters and goes straight on with
+      `/u/` or `/user/`.
+
+    A name of 1 or 2 characters is left while the address still counts as a link (`/u/0/`). A
+    reddit link loses the rest of its address with the name, and a Markdown link goes whole.
+    Known misses: a name written as an ordinary word; `u_name` right after a letter or digit
+    (`byu_name`), after a word and an underscore (`by_u_name`), or in the title part of a
+    thread's link (`/comments/abc123/thanks_u_name/`); the text of a reference-style link;
+    `author: name` with a space; and, in a link to a site not known as reddit's, `u_name`,
+    `author:name` and a profile in the path. Known as reddit's: "reddit", "teddit", "redlib" or
+    "redd.it" in the host, "reddit", "libreddit", "teddit" or "redlib" as a part of the path,
+    or a path with `r/<sub>/comments/`. The exact rules are above `redact`
+    in the code. The archive's scores are a creation-time snapshot.
   - One request at a time, across parallel calls too (a lock). A request given up at its time
     limit has its connection cut and keeps the turn until it has ended. One still looking up
     the name or connecting cannot be cut: it can last longer than its limit, and make the next
