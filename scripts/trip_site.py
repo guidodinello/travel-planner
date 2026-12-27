@@ -30,9 +30,12 @@ Steps:
            is left out and listed in the run report: the control fails closed. Coordinates are
            parsed strictly and rounded to 2 decimals; only projected positions are written.
            Text holding a traveller's name or a private word is kept and flagged in the report.
+           Every note and vote comment that is kept is quoted in the report too: it is someone
+           else's text, and the owner approves each one before it goes public.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
+           Both are made before either is written, and each replaces its old file whole.
 
 Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
 refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
@@ -170,12 +173,17 @@ is its title. Free text carries no inline markdown: emphasis and code marks are 
 
 The notes file (`trips/<trip>.notes.json`) is other people's text going public. It is a list
 of {"stop", "kind", "text", "src"}; any other key (an author, a user id, a time) is never
-read, and each text goes through the same screen as the trip file's.
+read, and each text goes through the same screen as the trip file's. A text that is kept is
+quoted under "Check before sharing"; one that is dropped is named by its place in the file only.
 
 The votes file (`trips/<trip>.votes.json`) is {"as_of": date, "votes": [{"decision", "choice",
 "comment", "src"}]}: a vote on the page (`db`) or by WhatsApp (`wa`), with no voter. Any other
 key is never read; a vote for a decision or an option not on the page is left out and reported;
-a comment goes with a "ninguna" vote only and goes through the same screen as a note.
+a comment goes with a "ninguna" vote only, goes through the same screen as a note and is quoted
+in the report like one. Without a readable `as_of` none of its votes is counted.
+
+A vote of the trip file whose field is written twice with different values is held back, and so
+is one whose heading is mistyped (`### vote x`, `###Vote x`): both are reported.
 
 The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"source": str,
 "base": str, "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
@@ -224,6 +232,7 @@ from trip_page import (
     COL_PRICE,
     COL_SEARCHED,
     COL_SOURCE,
+    HEADING3,
     ISO_DATE,
     LINK_PARAMETER_WORDS,
     MD_LINK,
@@ -279,6 +288,8 @@ FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NIGHTS = re.compile(r"^\d{1,3}$")
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
 ID_CODE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9]{5,}$")
+# JSON can carry half of a surrogate pair ("\ud83d"), which no UTF-8 file can hold.
+LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
 
 TRANSPORT = (Kind.FLIGHT, Kind.TRAIN, Kind.BUS, Kind.CAR, Kind.FERRY)
@@ -461,7 +472,11 @@ class Screener:
         for word in self.flagged:
             key = fold(word.strip())
             if key:
-                self._patterns.append((word.strip(), re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")))
+                # The words of "Villa Rosa" also match joined another way, as an id or an
+                # address joins them: villa-rosa, villa_rosa, villarosa.
+                words = [re.escape(part) for part in re.split(r"[\s-]+", key) if part]
+                joined = r"[\W_]*".join(words) or re.escape(key)
+                self._patterns.append((word.strip(), re.compile(rf"(?<!\w){joined}(?!\w)")))
 
     def _check_names(self, text: str, line: int, what: str) -> None:
         folded = fold(text)
@@ -474,6 +489,11 @@ class Screener:
     def text(self, value: Line, what: str, dropped: str) -> Safe | None:
         """The text if it passes; `dropped` says in the report what was left out if not."""
         if not value.text.strip():
+            return None
+        if LONE_SURROGATE.search(value.text):
+            self.report.note(
+                value.number, f"{dropped}: it holds a broken character (half an emoji)"
+            )
             return None
         kept = screen_text(value, dropped, self.report)
         if kept is None:
@@ -735,7 +755,35 @@ def bullets(lines: list[Line]) -> list[Line]:
     ]
 
 
-def read_page(parts: dict[str, list[Line]]) -> Page:
+ANY_HEADING = re.compile(r"^\s{0,3}#+\s*(.*?)\s*$")
+PAGE_HEADINGS = frozenset({SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE})
+
+
+def page_subsections(body: list[Line], report: Report) -> list[tuple[Line, list[Line]]]:
+    """The `###` subsections of `## Page` that are read. Any other heading (`### vote x`,
+    `###Vote x`, `#### Vote x`) is reported and the lines under it are left out: they never
+    count as lines of the subsection above."""
+    marked = [
+        Line(f"### {line.text.strip()}", line.number)
+        if ANY_HEADING.match(line.text) and not HEADING3.match(line.text)
+        else line
+        for line in body
+    ]
+    found = []
+    for heading, lines in parse_subsections(marked):
+        vote = SUB_VOTE.match(heading.text)
+        if heading.text in PAGE_HEADINGS or (vote and clean(vote.group(1))):
+            found.append((heading, lines))
+        elif not (vote and vote.group(1)):  # `### Vote <id>`, the template's placeholder
+            report.note(
+                heading.number,
+                "a heading of '## Page' that is not read, the lines under it are left out: "
+                "a vote's is '### Vote <id>'",
+            )
+    return found
+
+
+def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     body = parts.get(SECTION_PAGE)
     if body is None:
         raise PageMissing(
@@ -746,7 +794,7 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
     private: tuple[str, ...] = ()
     currency = DEFAULT_CURRENCY
     for line in body:
-        if line.text.startswith("###"):
+        if ANY_HEADING.match(line.text):
             break
         if match := TOTAL.match(line.text):
             total = Line(clean(match.group(1)), line.number)
@@ -762,7 +810,8 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
                     f"line out for {DEFAULT_CURRENCY}"
                 )
             currency = value
-    subs = {heading.text: lines for heading, lines in parse_subsections(body)}
+    subsections = page_subsections(body, report)
+    subs = {heading.text: lines for heading, lines in subsections}
     stops = parse_table(subs.get(SUB_STOPS, []))
     if not stops:
         raise PageMissing(
@@ -771,11 +820,10 @@ def read_page(parts: dict[str, list[Line]]) -> Page:
         )
     # A `### To decide` holding nothing but the template's placeholder counts as absent.
     to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
-    # The template's `### Vote <id>` is a placeholder: `clean` reads it as no id at all.
     votes = [
         (Line(clean(match.group(1)), heading.number), lines)
-        for heading, lines in parse_subsections(body)
-        if (match := SUB_VOTE.match(heading.text)) and clean(match.group(1))
+        for heading, lines in subsections
+        if (match := SUB_VOTE.match(heading.text))
     ]
     return Page(
         total,
@@ -1219,7 +1267,8 @@ NOTE_TEXT_MAX = 500
 
 def screen_copied(raw: str, where: str, what: str, dropped: str, screener: Screener) -> Safe | None:
     """Other people's text from a copy file, screened on a report of its own, so its report
-    lines say which item (`where`) and not "line 0"."""
+    lines say which item (`where`) and not "line 0". Text that is kept is quoted in the report,
+    for the owner to approve: the rules cannot tell everything a person would keep private."""
     own = Report()
     safe = Screener(own, screener.flagged).text(Line(raw, 0), what, dropped)
     report = screener.report
@@ -1232,6 +1281,10 @@ def screen_copied(raw: str, where: str, what: str, dropped: str, screener: Scree
             entry.replace("line 0", where, 1) if entry.startswith("line 0") else f"{where}: {entry}"
             for entry in found
         ]
+    if safe is not None:
+        # Quoted as JSON, so a line break in the text cannot pass for a report line.
+        quoted = json.dumps(safe.text, ensure_ascii=False)
+        report.warnings.append(f"{where}: {what} goes on the public page: {quoted}")
     return safe
 
 
@@ -1240,7 +1293,7 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
 
     Only `stop`, `kind`, `text` and `src` are read. The note's own id is replaced by its place
     in the file, and every other key (an author, a user id, a time) is never read. A report
-    line names a note by its place in the file, never by its text.
+    line names a note by its place in the file, and quotes its text only when it is kept.
     """
     try:
         items = json.loads(text)
@@ -1297,7 +1350,7 @@ def notes_json(text: str, stop_ids: set[str], screener: Screener) -> list[dict]:
 
 NONE_OF_THEM = "ninguna"  # the choice "Ninguna me convence", in every vote
 VOTE_COMMENT_MAX = 200
-VOTE_FIELD = re.compile(r"^- (Question|Detail|Status|Chosen):\s*(.*)$")
+VOTE_FIELD = re.compile(r"^- (Question|Detail|Status|Chosen)\s*:\s*(.*)$", re.IGNORECASE)
 VOTE_OPTION = re.compile(r"^- Option\b\s*(.*)$")
 VOTE_POINT = re.compile(r"^\s{2,}- (pro|con):\s*(.*)$")
 
@@ -1309,6 +1362,7 @@ class VoteDraft:
     id: Line
     fields: dict[str, Line] = field(default_factory=dict)
     options: list[tuple[Line, list[tuple[str, Line]]]] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)  # fields written twice, not the same
 
 
 def read_vote(heading: Line, lines: list[Line], report: Report) -> VoteDraft:
@@ -1317,7 +1371,12 @@ def read_vote(heading: Line, lines: list[Line], report: Report) -> VoteDraft:
         if not line.text.strip():
             continue
         if match := VOTE_FIELD.match(line.text):
-            vote.fields[match.group(1)] = Line(clean(match.group(2)), line.number)
+            name, value = match.group(1).capitalize(), clean(match.group(2))
+            if name in vote.fields:
+                report.note(line.number, f"'{name}' of a vote is written twice")
+                if value != vote.fields[name].text:
+                    vote.conflicts.append(name)
+            vote.fields[name] = Line(value, line.number)
         elif match := VOTE_OPTION.match(line.text):
             vote.options.append((Line(clean(match.group(1)), line.number), []))
         elif (match := VOTE_POINT.match(line.text)) and vote.options:
@@ -1333,14 +1392,23 @@ def votes_json(
     """The open and decided votes, screened. What cannot be read is left out and reported."""
     report = screener.report
     found: list[dict] = []
+    seen: set[str] = set()
     for heading, lines in page_votes:
         draft = read_vote(heading, lines, report)
         where = heading.number
         vote_id = screener.ident(draft.id, "a vote's id", "vote dropped (its id)")
         if vote_id is None:
             continue
-        if any(vote["id"].text == vote_id.text for vote in found):
+        if vote_id.text in seen:
             report.note(where, f"vote dropped: the id {vote_id.text} is used twice")
+            continue
+        seen.add(vote_id.text)
+        if draft.conflicts:
+            report.note(
+                where,
+                f"vote {vote_id.text} held back: {', '.join(dict.fromkeys(draft.conflicts))} "
+                "written twice with different values",
+            )
             continue
         status_text = draft.fields.get("Status", Line("", where)).text.lower()
         if status_text not in {status.value for status in ChoiceStatus}:
@@ -1412,7 +1480,8 @@ def votes_copy_json(text: str, votes: list[dict], screener: Screener) -> date | 
     """Count the votes file's votes into each vote's `copy`, and return its date.
 
     Only `decision`, `choice`, `comment` and `src` are read. A report line names a vote by its
-    place in the file, never by its comment.
+    place in the file, and quotes its comment only when it is kept. With no readable `as_of`
+    nothing is counted: the page could not say how old the counts are.
     """
     try:
         document = json.loads(text)
@@ -1426,7 +1495,10 @@ def votes_copy_json(text: str, votes: list[dict], screener: Screener) -> date | 
     as_of_text = document.get("as_of")
     as_of = parse_iso(as_of_text) if isinstance(as_of_text, str) else None
     if as_of is None:
-        report.notes.append("votes file: as_of is not a yyyy-mm-dd date, the page shows none")
+        report.warnings.append(
+            "votes file: as_of is not a yyyy-mm-dd date: none of its votes is on the page"
+        )
+        return None
     by_id = {vote["id"].text: vote for vote in votes}
     for number, item in enumerate(document["votes"], start=1):
         where = f"votes file, item {number}"
@@ -1626,28 +1698,33 @@ def tips_json(parts: dict[str, list[Line]], stops: list[Stop], screener: Screene
 
 
 SITE_LINK = re.compile(r"^- Link:\s*(.*)$")
-SITE_HOST = "https://claude.ai/"
+SITE_HOST = "claude.ai"
 
 
 def site_link(parts: dict[str, list[Line]], screener: Screener) -> Safe | None:
-    """`## Trip site` Link, for the votes' WhatsApp text: a https://claude.ai/ address only.
-    Nothing else of that section is read."""
+    """`## Trip site` Link, for the votes' WhatsApp text: a https://claude.ai/ address only,
+    checked on the address that is published (a markdown link's target, not the line as
+    written). Nothing else of that section is read."""
     for line in parts.get(SECTION_TRIP_SITE, []):
         match = SITE_LINK.match(line.text)
         if not match or not clean(match.group(1)):
             continue
-        url = clean(match.group(1))
-        if not url.startswith(SITE_HOST):
+        safe, _ = screener.link(
+            Line(clean(match.group(1)), line.number), "Trip site Link left out of the votes"
+        )
+        if safe is None:
+            return None
+        parts_of_url = urlsplit(safe.text)
+        if (parts_of_url.scheme, parts_of_url.netloc) != ("https", SITE_HOST):
             screener.report.note(
-                line.number, f"Trip site Link is not a {SITE_HOST} address: not in the votes"
+                line.number,
+                f"Trip site Link is not a https://{SITE_HOST}/ address: not in the votes",
             )
             return None
-        safe, _ = screener.link(Line(url, line.number), "Trip site Link left out of the votes")
-        if safe is not None:
-            screener.report.warn(
-                line.number,
-                "the votes' WhatsApp text carries Trip site Link: check it is this trip's page",
-            )
+        screener.report.warn(
+            line.number,
+            "the votes' WhatsApp text carries Trip site Link: check it is this trip's page",
+        )
         return safe
     return None
 
@@ -2225,7 +2302,7 @@ def build(
     report = Report()
     lines = text.splitlines()
     parts = sections(lines)
-    page = read_page(parts)
+    page = read_page(parts, report)
     travellers = next(
         (line for line in parts.get("Basics", []) if line.text.startswith("- **Travellers:**")),
         None,
@@ -2381,6 +2458,17 @@ def default_paths(trip: Path) -> tuple[Path, Path, Path, Path, Path]:
     )
 
 
+def replace_file(path: Path, data: bytes) -> None:
+    """Write the file whole or not at all: a run that fails leaves the old one as it was."""
+    path = path.resolve()
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Write a trip file's trip site: the page and its JSON."
@@ -2443,11 +2531,19 @@ def main(argv: list[str] | None = None) -> int:
     ) as error:
         print(f"trip-site: {error}", file=sys.stderr)
         return 2
-    data_path.write_text(document, encoding="utf-8")
-    print(f"trip-site: wrote {data_path}")
-    if page_path:
-        page_path.write_text(render(document), encoding="utf-8")
-        print(f"trip-site: wrote {page_path}")
+    try:
+        outputs = [(data_path, document.encode("utf-8"))]
+        if page_path:
+            outputs.append((page_path, render(document).encode("utf-8")))
+    except UnicodeEncodeError as error:
+        print(
+            f"trip-site: nothing written: the page holds a character UTF-8 cannot ({error.reason})",
+            file=sys.stderr,
+        )
+        return 2
+    for out, data in outputs:
+        replace_file(out, data)
+        print(f"trip-site: wrote {out}")
     if notes is not None:
         print(f"trip-site: read the notes copy {notes_path}")
     if votes is not None:
