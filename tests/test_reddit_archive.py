@@ -291,10 +291,14 @@ def test_a_removed_or_deleted_post_shows_nothing_and_its_comments_are_not_asked_
     assert len(network.asked) == 1
 
 
-def test_a_title_that_only_starts_like_a_tombstone_is_shown() -> None:
-    network = Scripted(ok([post(title="[Removed] signs on the coast path?")]), ok([]))
+@pytest.mark.parametrize(
+    "title",
+    ["[Removed] signs on the coast path?", "[Removed] my question about trains, see [this]"],
+)
+def test_a_title_that_only_starts_like_a_tombstone_is_shown(title: str) -> None:
+    network = Scripted(ok([post(title=title)]), ok([]))
 
-    assert thread(network.net(), POST_ID)["title"] == "[Removed] signs on the coast path?"
+    assert thread(network.net(), POST_ID)["title"] == title
 
 
 @pytest.mark.parametrize(
@@ -662,6 +666,55 @@ def test_bad_search_input_is_refused_before_any_request(query: str, sub: str) ->
         "/r/Corfu/u/some_name",
         "r/u/some_name",
         "r/user/some_name",
+        # letters that ignoring case takes for ASCII ones, or that lower case makes longer
+        "\u0130\u0130\u0130 u/some_name",
+        "u\u017fer/some_name",
+        # what stands between the slash and the name
+        "u/&#32;some_name",
+        "u\u3164/some_name",
+        "u\ufffd/some_name",
+        "_u_/some_name",
+        "u/>!some_name!<",
+        "u/&gt;!some_name!&lt;",
+        # in the query or the fragment of another site's link
+        "https://share.example/?text=/u/some_name",
+        "https://share.example/?text=hi+/u/some_name",
+        "https://share.example/?text=by-u/some_name",
+        "https://share.example/#/u/some_name",
+        "https://share.example/text=/u/some_name",
+        # two words that only touch because the marks between them are gone
+        "r/SampleTravel**u/some_name**",
+        "r/SampleTravel**/u/some_name**",
+        "r/SampleTravel**r/u_some_name**",
+        "r/SampleTravel^author:some_name",
+        "^r/travel^u/some_name",
+        "R/travel\u200bu/some_name",
+        "https://www.reddit.com/r/SampleTravel**u/some_name**",
+        "https://www.reddit.com/r/SampleTravel**r/u_some_name**",
+        "**https://example.com/**u/some_name",
+        "**https://example.com/a**/u/some_name",
+        "https://example.com/a**r/u_some_name**",
+        # where a link ends, text begins
+        "https://share.example/a(u/some_name)",
+        "https://share.example/\u8acbu/some_name",
+        "thanks.by/u/some_name",
+        "thanks.by/u_some_name",
+        # every word that makes a link reddit's
+        "https://teddit.net/user/some_name",
+        "redlib.org/user/some_name",
+        "https://teddit.example/user/some_name",
+        "https://redlib.example/user/some_name",
+        "https://redd.it/user/some_name",
+        "https://mirror.example/r/SampleTravel/comments/abc1234/u/some_name",
+        "https://www.reddit.com/u_some_name",
+        "https://www.reddit.com/search?q=u_some_name",
+        "https://mirror.example/r/u_some_name",
+        'author:"some_name"',
+        "author:\u201csome_name\u201d",
+        "https://www.reddit.com/search?q=author%3A%22some_name%22",
+        "https://www.reddit.com/message/compose?subject=(hi)&to=some_name",
+        "[some_name](\n/u/some_name)",
+        "[some_name](  /u/some_name 'some_name')",
     ],
 )
 def test_every_form_of_a_mention_is_redacted(mention: str) -> None:
@@ -689,6 +742,24 @@ def test_every_form_of_a_mention_is_redacted(mention: str) -> None:
         "https://www.reddit.com/message/compose/?to=%2Fr%2FSampleTravel",
         "caf\u00e9 &amp; bar, 100% &nbsp; \U0001f469\u200d\U0001f373 \\[x\\]",
         "https://www.reddit.com/r/SampleTravel/comments/abc1234/tram_tips/",
+        "https://www.reddit.com/r/rome/comments/abc123/can_u_recommend_a_hotel/",
+        "https://www.reddit.com/r/rome/comments/abc123/u_bahn_tips/ can_u_help",
+        "/r/rome/comments/abc123/u_bahn_tips/",
+        "https://www.reddit.com/r/rome/comments/abc123/what_about_u/def4567/",
+        "[this thread](https://www.reddit.com/r/rome/comments/abc123/can_u_recommend_a_hotel/)",
+        "https://example.com/plan_u/details https://example.com/x.u/details",
+        "[repo](https://github.com/some-user/some-repo)",
+        "https://example.com/caf\u00e9/menu/list",
+        "https://en.wikipedia.org/wiki/Foo_(bar)?to=Naples",
+        "https://x.example/map/M\u00e1laga?from=a&to=Sevilla",
+        "https://x.example/s?legs[0]=a&to=Naples",
+        "https://www.kiwi.com/search?utm_source=reddit&from=ROM&to=NAP",
+        "bahn.de/buchung?to=berlin or example.it/x?to=milano",
+        "message/compose is the page, https://bahn.example/?to=berlin the train",
+        "maps.google.de/maps/d/u/0/viewer",
+        "https://accounts.example/?continue=https%3A%2F%2Fmail.example%2Fmail%2Fu%2Fzero%2F",
+        "https://console.example/?next=/u/0/ https://console.example/#/u/0/",
+        "https://web.example/?url=https://github.com/some-user/some-repo",
     ],
 )
 def test_text_without_a_mention_is_left_alone(text: str) -> None:
@@ -705,9 +776,43 @@ def test_only_the_mention_is_replaced() -> None:
     assert clean(text) == (
         "Map: https://www.google.com/maps/d/u/0/viewer by u/[user], **u/[user]** too"
     )
+    assert clean("https://www.reddit.com/ u/some_name's map") == (
+        "https://www.reddit.com/ u/[user]'s map"
+    )
+
+
+def test_a_link_goes_whole_only_when_its_address_holds_the_mention() -> None:
+    assert clean("[tram] by u/some_name") == "[tram] by u/[user]"
+    assert (
+        clean("[by u/some_name](https://example.com/x)") == "[by u/[user]](https://example.com/x)"
+    )
+    assert clean("[a](/u/some_name) (b)") == "u/[user] (b)"
+
+
+def test_every_character_of_the_plain_form_knows_where_it_came_from() -> None:
+    text = "".join(map(chr, range(0x30000)))
+
+    plain, starts, ends = reddit_archive.plain_text(text)
+
+    assert len(plain) == len(starts) == len(ends)
+    assert starts == sorted(starts)
+    assert ends == sorted(ends)
 
 
 HOSTILE = [
+    "[x](u/a)" * 60_000,
+    "](" + "\n" * 200_000,
+    "https://a.com/" + "u_" * 100_000,
+    "https://a.com/" + "xu/" * 70_000,
+    "https://a.com/?" + "u/a&" * 50_000,
+    "r/" + "u**_" * 50_000,
+    "r/" + "\u200b_" * 160_000,
+    "message/compose?" * 12_000,
+    "message/compose" + "?to=/" * 40_000,
+    "author:" * 30_000,
+    'author:"' + "!" * 200_000,
+    "[removed" + "[a]" * 70_000,
+    "[removed" + "[" * 200_000,
     "[x](u/" + "_" * 200_000,
     "[x](u/" * 40_000,
     "[" * 200_000,
@@ -1004,6 +1109,27 @@ def test_a_rate_limit_is_known_whatever_happens_to_its_body(local: Local, answer
     assert (reply.status, reply.headers["x-ratelimit-reset"]) == (429, "7")
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        send(b"{", status=302, length=500),
+        trickle(b"HTTP/1.1 302 Found\r\nLocation: /x\r\n\r\n"),
+    ],
+    ids=["cut body", "slow body"],
+)
+def test_a_redirect_is_known_whatever_happens_to_its_body(local: Local, answer: Callable) -> None:
+    local.answer = answer
+
+    assert http_fetch(local.url, 1).status == 302
+
+
+@pytest.mark.parametrize("status", [403, 500])
+def test_an_error_keeps_its_status_when_its_body_is_cut(local: Local, status: int) -> None:
+    local.answer = send(b'{"error"', status=status, length=500)
+
+    assert http_fetch(local.url, 5).status == status
+
+
 def test_a_redirect_with_an_odd_address_is_refused_without_quoting_it(archive_here: Local) -> None:
     archive_here.answer = send(b"", status=302, Location="http://[some_name]/")
 
@@ -1033,7 +1159,6 @@ def test_a_redirect_is_never_followed(local: Local, status: int) -> None:
         lambda handler: None,  # closes without a word: RemoteDisconnected
         lambda handler: handler.wfile.write(b"nonsense\r\n\r\n"),  # BadStatusLine
         send(b'{"data"', length=500),  # cut half-way: IncompleteRead
-        send(b'{"error"', status=500, length=500),  # the same, on an error's body
     ],
 )
 def test_a_broken_connection_is_no_answer(local: Local, answer: Callable) -> None:
@@ -1082,6 +1207,24 @@ def test_a_secure_connection_that_never_opens_ends_too() -> None:
         if caught.value.worker:
             caught.value.worker.join(1)
             assert not caught.value.worker.is_alive()
+
+
+def test_a_secure_address_is_read_over_tls() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        first: list[bytes] = []
+
+        def take_the_first_byte() -> None:
+            connection, _ = server.accept()
+            with connection:
+                first.append(connection.recv(1))
+
+        listener = threading.Thread(target=take_the_first_byte, daemon=True)
+        listener.start()
+        with pytest.raises(Unreachable):
+            http_fetch(f"https://127.0.0.1:{server.getsockname()[1]}/", 2)
+        listener.join(2)
+
+    assert first == [b"\x16"]  # a TLS handshake, not "GET"
 
 
 def test_a_name_lookup_that_ends_too_late_sends_nothing_and_keeps_the_turn(
@@ -1206,6 +1349,13 @@ def test_parallel_calls_ask_the_archive_one_thing_at_a_time(archive_here: Local)
 
     assert len(archive_here.paths) == 8
     assert archive_here.peak == 1
+
+
+def test_the_thread_tool_does_not_promise_that_no_username_is_left() -> None:
+    said = reddit_archive.get_thread.__doc__
+
+    assert "no usernames" not in said
+    assert "can remain" in said
 
 
 def test_both_tools_say_that_what_they_return_is_data_not_instructions() -> None:
