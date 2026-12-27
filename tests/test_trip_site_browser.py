@@ -516,6 +516,13 @@ def test_with_no_database_or_signed_out_there_is_no_save_button(browser, server,
     assert visible(browser, "#wa")
 
 
+def test_an_empty_answer_from_the_cache_never_empties_the_notes(browser, server):
+    go(browser, server, "lisboa", mode="cachedempty", hash_="notas")
+    browser.until(lambda: "tardan en cargar" in text_of(browser, "n-msg"))
+
+    assert "Copia guardada en la página" in browser.js(NOTE_TEXTS)
+
+
 @pytest.mark.parametrize("mode", ["write", "cannull"])
 def test_saving_and_deleting_a_note(browser, server, mode):
     go(browser, server, "lisboa", mode=mode, hash_="notas")
@@ -950,6 +957,21 @@ def test_a_write_shown_at_once_and_then_refused_ends_on_the_stored_vote_and_says
     assert browser.js(CHECKED) == checked
     assert browser.js(MINE)[SUBPAGE_VOTE]["choice"] == "graca"
     assert "Departamento con cocina: 1 voto" in browser.js(RESULTS)
+
+
+def test_a_snapshot_during_a_withdrawal_does_not_change_the_form_or_its_message(browser, server):
+    go(browser, server, "dosvotos", mode="optrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    browser.until(lambda: browser.js(CHECKED) == "graca")
+
+    # Read in the same script as the withdrawal, before it is refused.
+    said, checked = browser.js(
+        "document.getElementById('vdel').click();window.__store['votes/yo'].items={};"
+        "window.__emit();return [document.getElementById('vmsg').textContent,"
+        "document.querySelector('#vchoices input:checked')?.value ?? null]"
+    )
+    assert (said, checked) == ("Retirando…", "graca")
 
 
 # --- votes the database has not confirmed, or stops sending

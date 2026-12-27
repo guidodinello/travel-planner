@@ -256,8 +256,8 @@ scripts/trip_page.py tests/fixtures/trip-page/2027-03-lisboa.md --out /tmp/lisbo
 
 `scripts/trip_site.py trips/<trip>.md` writes `trips/<trip>.site.html`: a page with a map of the
 route, the flights on a globe, the day by day, the prices, what is decided and what is not,
-votes on what is still open, and notes the family leaves (`--json` writes only `trips/<trip>.site.json`, the data it is drawn
-from). It reads the trip file's `## Page` section (`trips/_template.md` describes it) and, if
+votes on what is still open, and notes the family leaves (`--json` writes only
+`trips/<trip>.site.json`, the data it is drawn from). It reads the trip file's `## Page` section (`trips/_template.md` describes it) and, if
 they exist, `trips/<trip>.notes.json` and `trips/<trip>.votes.json`, the copies of the family's
 notes and votes. The same privacy rules as the trip page leave things out, and its report flags
 travellers' names and private words that would show, and quotes every copied note and vote comment
