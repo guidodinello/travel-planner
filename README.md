@@ -265,7 +265,9 @@ for you to approve.
 
 It is meant to be published as a claude.ai artifact that anyone with the link can open. In a
 session, ask for the trip site: the `trip-site` skill fills `## Page`, runs the script, goes
-through the report with you, shows you the page, and publishes it only when you say so. Readers
+through the report with you, shows you the page, and publishes it only when you say so, after
+`scripts/trip_site.py trips/<trip>.md --check` confirms that the page matches its sources (a
+comment you turned down stays on the old page until the script runs again). Readers
 signed in with write access can save notes and vote on the page; everyone else sends both by
 WhatsApp. Signed-in readers see who wrote each live note and cast each live vote (the claude.ai
 profile name); signed-out readers see no names, and votes only as counts and comments. A vote is

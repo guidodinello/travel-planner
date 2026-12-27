@@ -692,7 +692,8 @@ cover it.
   votes and rates copies (`trips/<trip>.notes.json`, `.votes.json`, `.rates.json`).
   It may be published as a claude.ai artifact that anyone with the link can open, **only through
   the `trip-site` skill**, only after the owner has approved every line its report flags, which
-  include every note and vote comment copied from someone else, and only when the owner says so.
+  include every note and vote comment copied from someone else, only when the owner says so, and
+  only a page that `scripts/trip_site.py --check` calls up to date.
   Never edit the generated page and never publish any other trip page. The trip file and every generated file stay under
   `trips/`.
 - Wanderlog is a view of the trip, not the store. A confirmed trip file is created there

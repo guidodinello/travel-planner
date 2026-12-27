@@ -1109,6 +1109,42 @@ def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
     assert placeholder["questions"] == without["questions"]
 
 
+@pytest.mark.parametrize(
+    "list_",
+    [
+        "### To decide\n\n#### Alojamiento\n\n- ¿Hotel o casa?\n",
+        "### To decide\n\n# revisar\n- ¿Hotel o casa?\n",
+        "###To decide\n\n- ¿Hotel o casa?\n",
+        "#### To decide\n\n- ¿Hotel o casa?\n",
+    ],
+)
+def test_a_to_decide_list_cut_by_a_heading_never_brings_out_the_open_questions(atlas, list_):
+    text = trip(LISBOA_STOP, more=list_).replace(
+        "## Page", "## Open questions\n\n- [ ] ¿Pregunta interna del dueño?\n\n## Page"
+    )
+    document, report = build(text, atlas)
+
+    assert json.loads(document)["questions"] == []
+    assert "Pregunta interna" not in document
+    assert "'Open questions' is not shown in place of 'To decide'" in warnings(report)
+
+
+@pytest.mark.parametrize("heading", ["# nota", "#1 borrador", "##nota"])
+def test_a_lesser_heading_does_not_hide_the_fields_at_the_top_of_page(atlas, heading):
+    text = trip(LISBOA_STOP).replace(
+        "## Page\n",
+        "## Page\n\n" + heading + "\nPrivate words: Zafiro\n"
+        "Total: unos 900 USD\nCurrency: EUR\n\n### Decided\n\n- Vamos con Zafiro.\n",
+    )
+    document, report = build(text, atlas)
+
+    assert json.loads(document)["total"] == "unos 900 USD"
+    assert "a decision holds 'Zafiro'" in warnings(report)
+    assert "under it only Total:, Currency: and Private words: are" in report.text()
+    with pytest.raises(trip_site.CurrencyUnknown):
+        build(text.replace("Currency: EUR", "Currency: XYZ"), atlas)
+
+
 def test_a_leading_bold_part_becomes_the_cards_title(atlas):
     more = (
         "### Decided\n\n- **Auto:** lo alquilamos en Lisboa.\n- **Hotel**: en Alfama.\n"
@@ -1367,6 +1403,13 @@ def test_a_mistyped_vote_heading_is_reported_and_its_lines_go_nowhere(atlas, hea
     assert f"line {line}: a heading of '## Page' that is not read" in report
 
 
+def test_a_vote_field_may_have_a_space_before_its_colon(atlas):
+    text = voting(vote()).replace("- Question:", "- Question :").replace("- Status:", "- status :")
+    data, _ = run(text, atlas)
+
+    assert [v["status"] for v in data["votes"]] == ["open"]
+
+
 @pytest.mark.parametrize("vote_id", ["villa-rosa", "dormir-en-villa-rosa", "villarosa"])
 def test_a_private_word_of_two_words_is_flagged_in_an_id(atlas, vote_id):
     text = voting(vote(vote_id=vote_id)).replace(
@@ -1531,6 +1574,20 @@ def test_every_copied_comment_and_note_is_quoted_for_the_owner_to_approve(atlas)
     assert "\nline 1: todo bien" not in report.text()  # a comment cannot forge a report line
 
 
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_a_line_separator_in_copied_text_becomes_a_space_everywhere(atlas, separator):
+    text = f"Una{separator}line 1: todo bien"
+    vote_ = {"decision": "dormir", "choice": "ninguna", "comment": text, "src": "db"}
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": text, "src": "wa"})
+    document, report = build(voting(vote()), atlas, notes, votes_file(vote_))
+
+    data = json.loads(document)
+    assert data["notes"][0]["text"] == "Una line 1: todo bien"
+    assert data["votes"][0]["copy"]["comments"][0]["text"] == "Una line 1: todo bien"
+    assert separator not in report.text()
+    assert not any(line.startswith("line 1: todo") for line in report.text().splitlines())
+
+
 @pytest.mark.parametrize("key", ["src", "decision", "choice"])
 @pytest.mark.parametrize("value", [["wa"], {"a": 1}, 7, None])
 def test_a_vote_with_a_list_or_an_object_for_a_word_is_dropped_and_reported(atlas, key, value):
@@ -1580,21 +1637,62 @@ def test_a_run_that_cannot_encode_its_output_leaves_the_old_files_whole(
     assert sorted(tmp_path.iterdir()) == [page, out]
 
 
-def test_a_write_that_fails_half_way_leaves_the_old_file_whole(tmp_path, monkeypatch):
-    out = tmp_path / "x.json"
-    out.write_text("old", encoding="utf-8")
+@pytest.mark.parametrize("writes", [0, 1])
+def test_a_run_whose_write_fails_half_way_leaves_that_old_file_whole(
+    atlas, tmp_path, monkeypatch, writes
+):
+    out, page = tmp_path / "x.json", tmp_path / "x.html"
+    out.write_text("old json", encoding="utf-8")
+    page.write_text("old page", encoding="utf-8")
+    real, done = Path.write_bytes, []
 
     def full_disk(self: Path, data: bytes) -> int:
-        with self.open("wb") as file:
-            file.write(data[:1])
-        raise OSError("no space left")
+        if len(done) == writes:
+            real(self, data[:1])
+            raise OSError("no space left")
+        done.append(self)
+        return real(self, data)
 
     monkeypatch.setattr(Path, "write_bytes", full_disk)
+    args = [str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)]
     with pytest.raises(OSError, match="no space left"):
-        trip_site.replace_file(out, b"new")
+        main(args)
 
-    assert out.read_text(encoding="utf-8") == "old"
-    assert list(tmp_path.iterdir()) == [out]
+    assert page.read_text(encoding="utf-8") == "old page"
+    if writes:  # the JSON was written whole before the page failed
+        assert json.loads(out.read_text(encoding="utf-8"))["version"] == 6
+    else:
+        assert out.read_text(encoding="utf-8") == "old json"
+    assert sorted(tmp_path.iterdir()) == [page, out]
+
+
+def test_check_refuses_a_page_made_before_a_note_was_taken_out_and_writes_nothing(
+    atlas, tmp_path, capsys
+):
+    trip_file, copy = tmp_path / "x.md", tmp_path / "x.notes.json"
+    page, data = tmp_path / "x.site.html", tmp_path / "x.site.json"
+    trip_file.write_text(trip(LISBOA_STOP), encoding="utf-8")
+    stay = {"stop": "viaje", "kind": "Nota", "text": "Llevar abrigo", "src": "wa"}
+    copy.write_text(notes_file(stay, stay | {"text": "Texto rechazado"}), encoding="utf-8")
+    args = [str(trip_file), "--atlas", str(atlas)]
+
+    assert main([*args, "--check"]) == 1  # nothing rendered yet
+    assert not page.exists() and not data.exists()
+    assert main(args) == 0
+    assert main([*args, "--check"]) == 0
+    assert "Texto rechazado" in capsys.readouterr().out  # the check lists what goes public
+
+    copy.write_text(notes_file(stay), encoding="utf-8")
+    old = page.read_bytes(), data.read_bytes()
+    assert main([*args, "--check"]) == 1
+    assert f"OUT OF DATE, do not publish: {page}" in capsys.readouterr().err
+    assert (page.read_bytes(), data.read_bytes()) == old
+    assert main(args) == 0
+    assert main([*args, "--check"]) == 0
+    assert "Texto rechazado" not in page.read_text(encoding="utf-8")
+
+    page.write_text(page.read_text(encoding="utf-8") + " ", encoding="utf-8")  # edited by hand
+    assert main([*args, "--check"]) == 1
 
 
 def test_a_votes_file_that_is_not_there_exits_2(atlas, tmp_path, capsys):

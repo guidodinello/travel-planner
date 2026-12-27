@@ -5,6 +5,8 @@
                                                      and trips/2027-03-lisboa.site.html
     scripts/trip_site.py <trip.md> --json             writes the JSON only
     scripts/trip_site.py <trip.md> --out x.json --html-out x.html   writes there instead
+    scripts/trip_site.py <trip.md> --check            writes nothing; exits 1 unless the files
+                                                     there are what a run would write now
     scripts/trip_site.py <trip.md> --notes <file>     the notes copy, instead of
                                                      trips/<trip>.notes.json (read if it exists)
     scripts/trip_site.py <trip.md> --votes <file>     the votes copy, instead of
@@ -36,6 +38,8 @@ Steps:
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
            Both are made before either is written, and each replaces its old file whole.
+           `--check`, run right before publishing, fails when a source changed after them: a
+           note taken out of its copy is on the old page until the next run.
 
 Only `Safe` text, enum values, dates, numbers and `Geo` paths can be written: `encode`
 refuses a plain string, so a field added as a plain string fails loudly. `encode` checks the
@@ -183,7 +187,8 @@ a comment goes with a "ninguna" vote only, goes through the same screen as a not
 in the report like one. Without a readable `as_of` none of its votes is counted.
 
 A vote of the trip file whose field is written twice with different values is held back, and so
-is one whose heading is mistyped (`### vote x`, `###Vote x`): both are reported.
+is one whose heading is mistyped (`### vote x`, `###Vote x`): both are reported. While a
+heading of `## Page` is not read, "Open questions" never stands in for an empty "To decide".
 
 The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"source": str,
 "base": str, "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
@@ -289,6 +294,7 @@ NIGHTS = re.compile(r"^\d{1,3}$")
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
 ID_CODE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9]{5,}$")
 # JSON can carry half of a surrogate pair ("\ud83d"), which no UTF-8 file can hold.
+LINE_BREAKS = re.compile("[\x85\u2028\u2029]")
 LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
 
@@ -759,10 +765,12 @@ ANY_HEADING = re.compile(r"^\s{0,3}#+\s*(.*?)\s*$")
 PAGE_HEADINGS = frozenset({SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE})
 
 
-def page_subsections(body: list[Line], report: Report) -> list[tuple[Line, list[Line]]]:
-    """The `###` subsections of `## Page` that are read. Any other heading (`### vote x`,
-    `###Vote x`, `#### Vote x`) is reported and the lines under it are left out: they never
-    count as lines of the subsection above."""
+def page_subsections(
+    body: list[Line], report: Report
+) -> tuple[list[tuple[Line, list[Line]]], list[int]]:
+    """The `###` subsections of `## Page` that are read, and the line of every other heading
+    (`### vote x`, `###Vote x`, `#### Vote x`): those are reported and the lines under them are
+    left out, never counted as lines of the subsection above."""
     marked = [
         Line(f"### {line.text.strip()}", line.number)
         if ANY_HEADING.match(line.text) and not HEADING3.match(line.text)
@@ -770,17 +778,19 @@ def page_subsections(body: list[Line], report: Report) -> list[tuple[Line, list[
         for line in body
     ]
     found = []
+    unread = []
     for heading, lines in parse_subsections(marked):
         vote = SUB_VOTE.match(heading.text)
         if heading.text in PAGE_HEADINGS or (vote and clean(vote.group(1))):
             found.append((heading, lines))
         elif not (vote and vote.group(1)):  # `### Vote <id>`, the template's placeholder
+            unread.append(heading.number)
             report.note(
                 heading.number,
                 "a heading of '## Page' that is not read, the lines under it are left out: "
                 "a vote's is '### Vote <id>'",
             )
-    return found
+    return found, unread
 
 
 def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
@@ -793,10 +803,19 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     total = Line("", 0)
     private: tuple[str, ...] = ()
     currency = DEFAULT_CURRENCY
-    for line in body:
+    # The fields at the top end at the first `###`. A lesser heading among them (`# nota`) does
+    # not end them: a private word or a wrong currency below it would go unnoticed.
+    top = next((i for i, line in enumerate(body) if line.text.startswith("###")), len(body))
+    unread = []
+    for line in body[:top]:
         if ANY_HEADING.match(line.text):
-            break
-        if match := TOTAL.match(line.text):
+            unread.append(line.number)
+            report.note(
+                line.number,
+                "a heading of '## Page' that is not read: under it only Total:, Currency: and "
+                "Private words: are",
+            )
+        elif match := TOTAL.match(line.text):
             total = Line(clean(match.group(1)), line.number)
         elif match := PRIVATE_WORDS.match(line.text):
             private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
@@ -810,7 +829,8 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
                     f"line out for {DEFAULT_CURRENCY}"
                 )
             currency = value
-    subsections = page_subsections(body, report)
+    subsections, others = page_subsections(body[top:], report)
+    unread += others
     subs = {heading.text: lines for heading, lines in subsections}
     stops = parse_table(subs.get(SUB_STOPS, []))
     if not stops:
@@ -820,6 +840,15 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         )
     # A `### To decide` holding nothing but the template's placeholder counts as absent.
     to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
+    if to_decide is None and unread:
+        # The heading not read can be the list's own, mistyped, or have cut it short: the
+        # owner's notes in "Open questions" never go out in its place.
+        to_decide = []
+        report.warn(
+            unread[0],
+            "'Open questions' is not shown in place of 'To decide', which has no bullet: this "
+            "heading of '## Page' is not read, and the list may be under it",
+        )
     votes = [
         (Line(clean(match.group(1)), heading.number), lines)
         for heading, lines in subsections
@@ -1269,6 +1298,8 @@ def screen_copied(raw: str, where: str, what: str, dropped: str, screener: Scree
     """Other people's text from a copy file, screened on a report of its own, so its report
     lines say which item (`where`) and not "line 0". Text that is kept is quoted in the report,
     for the owner to approve: the rules cannot tell everything a person would keep private."""
+    # Line breaks JSON does not escape: raw, they would split the report line that quotes them.
+    raw = LINE_BREAKS.sub(" ", raw)
     own = Report()
     safe = Screener(own, screener.flagged).text(Line(raw, 0), what, dropped)
     report = screener.report
@@ -2478,6 +2509,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--html-out", type=Path, help="write the page here instead of <trip>.site.html"
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing: exit 1 unless the files already there are what a run would write now",
+    )
     parser.add_argument("--json", action="store_true", help="write the JSON only, not the page")
     parser.add_argument("--notes", type=Path, help="the notes copy, instead of <trip>.notes.json")
     parser.add_argument("--votes", type=Path, help="the votes copy, instead of <trip>.votes.json")
@@ -2541,9 +2577,16 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    stale = []
     for out, data in outputs:
-        replace_file(out, data)
-        print(f"trip-site: wrote {out}")
+        if not args.check:
+            replace_file(out, data)
+            print(f"trip-site: wrote {out}")
+        elif not out.is_file() or out.read_bytes() != data:
+            stale.append(out)
+            print(f"trip-site: OUT OF DATE, do not publish: {out}", file=sys.stderr)
+        else:
+            print(f"trip-site: up to date: {out}")
     if notes is not None:
         print(f"trip-site: read the notes copy {notes_path}")
     if votes is not None:
@@ -2551,7 +2594,7 @@ def main(argv: list[str] | None = None) -> int:
     if rates is not None:
         print(f"trip-site: read the rates copy {rates_path}")
     print(report.text())
-    return 0
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":

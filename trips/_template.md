@@ -166,7 +166,8 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
 - To decide: optional, the questions for the family, bullets like Decided. When this subsection
   has a bullet, the site shows these and not "Open questions", which can stay notes for the
-  owner. Left as the placeholder, the site shows the unchecked "Open questions".
+  owner. Left as the placeholder, the site shows the unchecked "Open questions". Put no other
+  heading inside it: the lines under one are left out.
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
   (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.

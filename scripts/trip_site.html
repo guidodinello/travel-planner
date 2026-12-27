@@ -404,7 +404,7 @@ const items=d=>{const i=d&&d.items;return i&&typeof i==='object'&&!Array.isArray
 const read=(v,i)=>{const x=Object.hasOwn(i,v.id)?i[v.id]:null;if(!x||typeof x!=='object'||!choices(v).includes(x.choice))return null;
  return{choice:x.choice,comment:x.choice===NONE&&typeof x.comment==='string'&&x.comment.length<=COMMENT_MAX?x.comment.trim():''}};
 // touched: the reader changed the form since it was opened or last saved; shown: the stored
-// vote the form was last set to. A later snapshot fills the form only when it is untouched.
+// vote the form was last set to, and whether its option is gone. A later snapshot fills the form only when it is untouched.
 // ballots: the live votes, null until the database confirmed them; vlive: the last snapshot was
 // a confirmed one; vlate: none has come yet. vjob: the write in flight, {v,vote}, vote null for
 // a withdrawal; vfails: vote id to {v,vote,msg}, writes that failed after the reader left.
@@ -439,9 +439,12 @@ const drawResults=v=>{const t=tally(v),box=$('vres');box.replaceChildren();$('vs
  const com=$('vcom');com.replaceChildren();if(t.notes.length){com.append(el('h3','','Por qué ninguna convence'));for(const x of t.notes){const d=el('div','note'),c=el('div');c.append(el('p','',x.text));if(x.by&&who(x.by))c.append(el('small','',who(x.by)));d.append(c);com.append(d)}}};
 const vsay=m=>$('vmsg').textContent=m;
 const picked=()=>{const r=$('vchoices').querySelector('input:checked');return r?r.value:null};
+// A stored vote this reader cannot change here: the WhatsApp text says so, as the vote stored
+// on the page counts until the owner takes it out.
+const locked=v=>!canWrite&&!!myVote(v);
 const vwa=()=>{const v=openV,k=picked();if(!v)return;const c=k===NONE?$('vc').value.trim():'';
- $('vwa').href='https://wa.me/?text='+encodeURIComponent(`🗳️ ${v.question} → ${k?optTitle(k):''}${c?` (${c})`:''}${D.site_link?'\n'+D.site_link+'#votar-'+v.id:''}`)};
-const vstate=v=>{const m=myVote(v);$('vsave').hidden=!canWrite;$('vdel').hidden=!canWrite||!m};
+ $('vwa').href='https://wa.me/?text='+encodeURIComponent(`🗳️ ${v.question} → ${k?optTitle(k):''}${c?` (${c})`:''}${locked(v)?'\n(Ya voté en la página y no puedo cambiarlo ahí.)':''}${D.site_link?'\n'+D.site_link+'#votar-'+v.id:''}`)};
+const vstate=v=>{const m=myVote(v);$('vsave').hidden=!canWrite;$('vdel').hidden=!canWrite||!m;vwa()};
 const vhello=v=>{const m=myVote(v);
  if(m)return vsay(`Votaste por ${optTitle(m.choice)}. `+(canWrite?'Podés cambiarlo o retirarlo.':'Desde acá no se puede cambiar: avisá por WhatsApp.'));
  if(stale(v))return vsay('Tu voto era por una opción que ya no está. '+(canWrite?'Votá de nuevo.':'Votá de nuevo por WhatsApp.'));
@@ -464,22 +467,36 @@ const openVote=v=>{openV=v;$('vote-index').hidden=!!v;$('vote-page').hidden=!v;i
  if(fail){vfails.delete(v.id);drawFails()}};
 // The form set to a vote (null: empty), and to the reader's stored one, without moving the focus.
 const vput=m=>{for(const r of $('vchoices').querySelectorAll('input'))r.checked=!!m&&m.choice===r.value;$('vc').value=m?m.comment:'';vwa()};
-const vfill=v=>{const m=myVote(v);shown=JSON.stringify(m);vput(m);vlock();vhello(v)};
+const vstored=v=>JSON.stringify([myVote(v),stale(v)]);
+const vfill=v=>{shown=vstored(v);vput(myVote(v));vlock();vhello(v)};
 const drawVotes=()=>{if(!VOTES.length)return;drawIndex();if(!openV)return;vstate(openV);drawResults(openV);
  if(vjob&&vjob.v===openV)return;
- if(JSON.stringify(myVote(openV))!==shown){if(touched)shown=JSON.stringify(myVote(openV));else vfill(openV)}};
+ if(vstored(openV)!==shown){if(touched)shown=vstored(openV);else vfill(openV)}};
 // Failed writes whose subpage is not open, said above every tab until the vote is opened.
 const drawFails=()=>{const box=$('vfail');box.replaceChildren();box.hidden=!vfails.size;
  for(const f of vfails.values()){const p=el('p','w',`${f.vote?'No se guardó':'No se retiró'} tu voto en «${f.v.question}». `),a=el('a','','Ver la votación');a.href='#votar-'+f.v.id;p.append(a);box.append(p)}};
-// Writes one vote (null withdraws it). `update` merges, so only this vote's entry changes and a
-// vote saved on another device meanwhile stays. Only the very first save creates the document
-// whole: two devices doing that at the same moment still lose one, as the database has no
-// create-if-absent. A success is said only on the vote's own subpage, a failure always.
+// The reader's document, only as the database confirms it. `update` merges, so a vote saved on
+// another device meanwhile stays; but it needs the document, and `set` replaces it whole. With no
+// create-if-absent, a missing document is created holding the database's lease on it, so that of
+// two devices saving their reader's first votes one waits for the other. The holder is this page
+// load, not the reader, who is the same on both. If no lease can be had, the vote is still saved.
+const TAB=Math.random().toString(36).slice(2),LEASE=10000;
+const confirmed=async d=>{const s=await d.get();if(s.metadata&&s.metadata.fromCache)throw new Error('not confirmed by the database');return s};
+const vdoc=async d=>{let s=await confirmed(d);
+ for(let i=0;!s.exists;i++){let lease;try{lease=await d.acquire({holder:TAB,ttlMs:LEASE})}catch{return s}
+  s=await confirmed(d);if(lease.acquired||s.exists)return s;
+  if(i>LEASE/1000)throw new Error('another device holds the lease');await new Promise(r=>setTimeout(r,1000))}
+ return s};
+// An `update` refused because the document was deleted since it was read creates it again.
+const vstore=async(d,s,data)=>{if(!s.exists)return d.set(data);
+ try{await d.update(data)}catch(e){if(!e||e.code!=='invalid_argument'||(await confirmed(d)).exists)throw e;await d.set(data)}};
+// Writes one vote (null withdraws it). A success is said only on the vote's own subpage, a
+// failure always. was: what the reader had stored, null until the write starts.
 const vchange=async(v,vote,ok)=>{if(vjob||!DB||!uid)return;vjob={v,vote,msg:vote?'Guardando…':'Retirando…'};vfails.delete(v.id);drawFails();vlock();vsay(vjob.msg);
- let was=mine,fail='';
- try{const d=DB.doc('votes/'+uid),s=await d.get();if(s.metadata&&s.metadata.fromCache)throw new Error('not confirmed by the database');
-  if(!ballots)mine=items(s.data());was=mine;const data={items:{[v.id]:vote}};await(s.exists?d.update(data):d.set(data));mine={...mine,[v.id]:vote}}
- catch(e){mine={...mine,[v.id]:Object.hasOwn(was,v.id)?was[v.id]:null};const refused=e&&e.code==='invalid_argument',again=canWrite&&!refused;
+ let was=null,fail='';
+ try{const d=DB.doc('votes/'+uid),s=await vdoc(d);
+  if(!ballots)mine=items(s.data());was=mine;const data={items:{[v.id]:vote}};await vstore(d,s,data);mine={...mine,[v.id]:vote}}
+ catch(e){if(was)mine={...mine,[v.id]:Object.hasOwn(was,v.id)?was[v.id]:null};const refused=e&&e.code==='invalid_argument',again=canWrite&&!refused;
   fail=vote?(refused?'Tu invitación no permite votar acá. ':'No se pudo guardar el voto. ')+(again?'Probá de nuevo o votá por WhatsApp':'Votá por WhatsApp')+'; tu elección sigue marcada.'
    :'No se pudo retirar el voto. '+(again?'Probá de nuevo o avisá por WhatsApp.':'Avisá por WhatsApp.')}
  vjob=null;const here=openV===v;
