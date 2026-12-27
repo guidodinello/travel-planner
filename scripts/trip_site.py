@@ -293,8 +293,9 @@ FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NIGHTS = re.compile(r"^\d{1,3}$")
 ID = re.compile(r"^[a-z0-9-]{1,40}$")
 ID_CODE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9]{5,}$")
-# JSON can carry half of a surrogate pair ("\ud83d"), which no UTF-8 file can hold.
+# Line breaks that json.dumps leaves raw with ensure_ascii off.
 LINE_BREAKS = re.compile("[\x85\u2028\u2029]")
+# JSON can carry half of a surrogate pair ("\ud83d"), which no UTF-8 file can hold.
 LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 COORDINATE_DECIMALS = 2  # about 1 km: never more precise than a neighbourhood
 

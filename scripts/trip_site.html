@@ -404,7 +404,8 @@ const items=d=>{const i=d&&d.items;return i&&typeof i==='object'&&!Array.isArray
 const read=(v,i)=>{const x=Object.hasOwn(i,v.id)?i[v.id]:null;if(!x||typeof x!=='object'||!choices(v).includes(x.choice))return null;
  return{choice:x.choice,comment:x.choice===NONE&&typeof x.comment==='string'&&x.comment.length<=COMMENT_MAX?x.comment.trim():''}};
 // touched: the reader changed the form since it was opened or last saved; shown: the stored
-// vote the form was last set to, and whether its option is gone. A later snapshot fills the form only when it is untouched.
+// vote the form was last set to, and whether its option is gone. A later snapshot fills the
+// form only when it is untouched.
 // ballots: the live votes, null until the database confirmed them; vlive: the last snapshot was
 // a confirmed one; vlate: none has come yet. vjob: the write in flight, {v,vote}, vote null for
 // a withdrawal; vfails: vote id to {v,vote,msg}, writes that failed after the reader left.
