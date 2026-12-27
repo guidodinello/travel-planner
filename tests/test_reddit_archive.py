@@ -18,7 +18,6 @@ from fastmcp.exceptions import ToolError
 from reddit_archive import (
     ARCHIVE,
     BUDGET_S,
-    FETCH_THREAD,
     Net,
     RateLimited,
     Reply,
@@ -262,6 +261,8 @@ def test_no_username_and_no_score_get_out_of_a_thread() -> None:
         {"selftext": "\\[deleted\\]"},
         {"selftext": "[ Removed by Reddit for breaking the [content policy](/help/policy). ]"},
         {"author": "[deleted]"},
+        {"author": "[removed]"},
+        {"author": "[ Deleted ]"},
     ],
 )
 def test_a_removed_or_deleted_post_shows_nothing_and_its_comments_are_not_asked_for(
@@ -530,13 +531,13 @@ def test_a_search_with_results_carries_no_note() -> None:
 
 
 def test_rows_a_search_cannot_read_are_counted_and_said() -> None:
-    network = Scripted(ok(["odd", None, post(id=None), post(id="BAD!"), post()]))
+    network = Scripted(ok(["odd", None, post(id=None), post(id="BAD!"), post(title=None), post()]))
 
     answer = search(network.net(), "tram", "SampleTravel")
 
     assert [r["id"] for r in answer["results"]] == [POST_ID]
-    assert answer["dropped_unreadable"] == 4
-    assert "4 of the archive's 5 rows could not be read" in " ".join(answer["notes"])
+    assert answer["dropped_unreadable"] == 5
+    assert "5 of the archive's 6 rows could not be read" in " ".join(answer["notes"])
 
 
 def test_unreadable_rows_count_towards_a_full_page() -> None:
@@ -620,12 +621,52 @@ def test_bad_search_input_is_refused_before_any_request(query: str, sub: str) ->
         "[some_name](https://www.reddit.com/user/some_name)",
         r"[Some\_Name](/u/some_name)",
         "[some_name](https://www.reddit.com/r/u_some_name/)",
+        "[some_name [OP]](https://www.reddit.com/user/some_name)",
+        "[[some_name]](/u/some_name)",
+        r"[some\]name](/u/some_name)",
+        f"[{'some_name ' * 60}](/u/some_name)",
+        "[![some_name](https://i.example/a.png)](/u/some_name)",
+        "https://www.reddit.com/message/compose?to=some_name",
+        "https://www.reddit.com/message/compose/?to=some_name&subject=some_name",
+        "https://www.reddit.com/message/compose/?subject=hi&amp;to=%2Fu%2Fsome_name",
+        "[write to some_name](/message/compose/?to=some_name)",
+        "https://www.reddit.com/search?q=author%3Asome_name",
+        "byu/some_name",
+        "7u/some_name",
+        "\u8acbu/some_name",
+        "\u8acbu/some_name\u3002",
+        "\u00e9u/some_name",
+        "\u8acbu_some_name",
+        "u/&amp;#x200B;some_name",
+        "u/&amp;amp;#8203;some_name",
+        "u/&nbsp;some_name",
+        "u/&amp;nbsp;some_name",
+        "u/\u00a0some_name",
+        "u/\u2066some_name",
+        "u/\ufe0fsome_name",
+        "u/\u034fsome_name",
+        "u/so\u2066me_na\u200dme",
+        r"u**\_**some_name",
+        "u%5Fsome_name",
+        "r/u&#95;some_name",
+        "u&#47;some_name",
+        "u&sol;some&lowbar;name",
+        "u%252Fsome_name",
+        "u/%E2%80%8Bsome_name",
+        "\uff55\uff0fsome_name",
+        "https://share.example/?text=by%20u/some_name",
+        "https://share.example/?text=u%2Fsome_name",
+        "https://archive.example/web/2020/https://www.reddit.com/user/some_name",
+        "trip.thanks/u/some_name",
+        "/r/Corfu/u/some_name",
+        "r/u/some_name",
+        "r/user/some_name",
     ],
 )
 def test_every_form_of_a_mention_is_redacted(mention: str) -> None:
     shown = clean(f"Ask {mention} about the tram")
 
-    assert "u/[user]" in shown
+    assert "[user]" in shown
     assert "name" not in shown.lower()
     assert shown.startswith("Ask ")
     assert shown.endswith(" about the tram")
@@ -635,7 +676,17 @@ def test_every_form_of_a_mention_is_redacted(mention: str) -> None:
     "text",
     [
         "Take the bus/tram; see r/SampleTravel and https://example.com/route/12 [map](https://x.example/a)",
-        "A menu/list, 20 km/h, the U-Bahn and U2, _u_ and *u*",
+        "A bus/list, 20 km/h, the U-Bahn and U2, _u_ and *u*, corfu_tips",
+        "https://www.google.com/maps/d/u/0/viewer?mid=abc",
+        "google.com/maps/d/u/0/viewer?mid=abc and //www.google.com/maps/d/u/0/viewer",
+        "[our map](https://www.google.com/maps/d/u/0/viewer?mid=abc&usp=sharing)",
+        "https://docs.google.com/document/u/0/d/some_id/edit",
+        "https://maps.example/Old%20town%20%28map%29/caf%C3%A9/u/0/",
+        "https://europa.eu/youreurope europa.eu/youreurope https://x.edu/menu/list",
+        "https://www.reddit.com/r/Corfu/comments/abc1234/corfu_tips/ /r/Corfu/comments/abc1234/",
+        "/r/Peru/wiki and r/byu/new",
+        "https://www.reddit.com/message/compose/?to=%2Fr%2FSampleTravel",
+        "caf\u00e9 &amp; bar, 100% &nbsp; \U0001f469\u200d\U0001f373 \\[x\\]",
         "https://www.reddit.com/r/SampleTravel/comments/abc1234/tram_tips/",
     ],
 )
@@ -643,13 +694,75 @@ def test_text_without_a_mention_is_left_alone(text: str) -> None:
     assert clean(text) == text
 
 
-def test_redaction_of_a_hostile_text_does_not_hang() -> None:
+def test_a_word_that_ends_in_u_before_a_slash_loses_what_follows() -> None:
+    assert clean("Corfu/Paxos by boat") == "Corfu/[user] by boat"
+
+
+def test_only_the_mention_is_replaced() -> None:
+    text = "Map: https://www.google.com/maps/d/u/0/viewer by u/some_name, **u/other_name** too"
+
+    assert clean(text) == (
+        "Map: https://www.google.com/maps/d/u/0/viewer by u/[user], **u/[user]** too"
+    )
+
+
+HOSTILE = [
+    "[x](u/" + "_" * 200_000,
+    "[x](u/" * 40_000,
+    "[" * 200_000,
+    "[x]" * 60_000 + "(u/a)",
+    "](" * 100_000 + "/u/a",
+    "\\[" * 100_000,
+    "u/" * 100_000,
+    "u_" * 100_000,
+    "u" * 200_000,
+    "u/a&" * 50_000,
+    "u/a " * 50_000,
+    "&amp;" * 40_000 + "#x200B",
+    "&" + "amp;" * 50_000,
+    "%25" * 70_000,
+    "%2F" * 70_000,
+    "a." * 100_000,
+    "a.com/" * 33_000,
+    "u_--a.com/" * 80_000,
+    "u/a/" * 50_000,
+    "r/ab/" * 40_000,
+    "www." * 50_000,
+    "https://" * 25_000,
+    "https://a.com/u/" * 12_000,
+    "https://reddit.com/" * 10_000,
+    "?to=" * 50_000,
+    "\u200b" * 200_000,
+    "\u8acb" * 200_000,
+    "[removed" + "]_" * 100_000,
+]
+
+
+@pytest.mark.parametrize("text", HOSTILE, ids=[repr(t[:12]) for t in HOSTILE])
+def test_a_large_hostile_text_is_read_in_a_moment(text: str) -> None:
     started = time.monotonic()
 
-    for piece in ("[", "\\[", "u/", "[a](", "u\\", "*", "u/a&", "%2F"):
-        clean(piece * 20_000)
+    clean(text)
+    reddit_archive.is_gone({"title": text})
 
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < 3  # 0.4 s at most here; in quadratic time, far more
+
+
+def test_redaction_stops_when_the_call_is_out_of_time() -> None:
+    rows = [comment(f"c{n}", f"t3_{POST_ID}", n) for n in range(5)]
+    network = Scripted(ok([post()]), ok(rows))
+    ticks = iter(range(10_000))
+    net = network.net()
+
+    def slow_clock() -> float:  # 0 until the comments are here, then 40 s a look
+        return 40.0 * next(ticks) if len(network.asked) == 2 else 0.0
+
+    net.clock = slow_clock
+    answer = thread(net, POST_ID)
+
+    assert answer["post_status"] == "ok"
+    assert answer["comments"] is None
+    assert "out of time" in " ".join(answer["notes"])
 
 
 def test_the_title_and_the_text_of_a_post_are_redacted() -> None:
@@ -661,7 +774,7 @@ def test_the_title_and_the_text_of_a_post_are_redacted() -> None:
     answer = thread(network.net(), POST_ID)
 
     assert answer["title"] == "Thanks u/[user]"
-    assert answer["text"] == "r/u/[user] knows"
+    assert answer["text"] == "r/u_[user] knows"
 
 
 @pytest.mark.parametrize("given", [POST_ID, thread_url(POST_ID, sub=f"u_{USER}")])
@@ -739,6 +852,12 @@ def test_a_post_row_without_a_title_is_unknown_not_ok() -> None:
     assert "format may have changed" in " ".join(answer["notes"])
 
 
+def test_a_post_row_without_a_text_field_says_so() -> None:
+    network = Scripted(ok([post(selftext=None)]), ok([]))
+
+    assert "no text field" in " ".join(thread(network.net(), POST_ID)["notes"])
+
+
 def test_comment_rows_that_cannot_be_placed_are_counted_and_said() -> None:
     top = f"t3_{POST_ID}"
     network = Scripted(
@@ -752,6 +871,7 @@ def test_comment_rows_that_cannot_be_placed_are_counted_and_said() -> None:
                 comment("c4", top, 400, id=None),
                 "odd",
                 comment("c5", top, 500, body="[removed]"),
+                comment("c6", top, 600, body=None),
             ]
         ),
     )
@@ -759,8 +879,8 @@ def test_comment_rows_that_cannot_be_placed_are_counted_and_said() -> None:
     answer = thread(network.net(), POST_ID)
 
     assert [c["id"] for c in answer["comments"]] == ["c1"]
-    assert answer["dropped_comments"] == 6
-    assert "5 of the archive's 7 comment rows" in " ".join(answer["notes"])
+    assert answer["dropped_comments"] == 7
+    assert "6 of the archive's 8 comment rows" in " ".join(answer["notes"])
 
 
 def test_an_impossible_date_is_no_date() -> None:
@@ -859,12 +979,43 @@ def test_an_answer_comes_back_whole_and_the_reader_names_nobody(local: Local) ->
 
 
 def test_an_http_error_comes_back_with_its_status_headers_and_body(local: Local) -> None:
-    local.answer = send(b'{"error": "slow down"}', status=429, X_RateLimit_Reset="7")
+    local.answer = send(b'{"error": "no"}', status=403, X_RateLimit_Reset="7")
 
     reply = http_fetch(local.url, 5)
 
-    assert (reply.status, reply.body) == (429, b'{"error": "slow down"}')
+    assert (reply.status, reply.body) == (403, b'{"error": "no"}')
     assert reply.headers["x-ratelimit-reset"] == "7"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        send(b"{", status=429, length=500, X_RateLimit_Reset="7"),
+        trickle(b"HTTP/1.1 429 Slow\r\nX-RateLimit-Reset: 7\r\n\r\n"),
+    ],
+    ids=["cut body", "slow body"],
+)
+def test_a_rate_limit_is_known_whatever_happens_to_its_body(local: Local, answer: Callable) -> None:
+    local.answer = answer
+
+    reply = http_fetch(local.url, 1)
+
+    assert (reply.status, reply.headers["x-ratelimit-reset"]) == (429, "7")
+
+
+def test_a_redirect_with_an_odd_address_is_refused_without_quoting_it(archive_here: Local) -> None:
+    archive_here.answer = send(b"", status=302, Location="http://[some_name]/")
+
+    with pytest.raises(SourceError, match="^HTTP 302: a redirect, which is not followed$"):
+        archive(Net().start(), "posts/ids", {"ids": POST_ID})
+
+
+def test_a_name_in_a_malformed_answer_does_not_reach_the_error(local: Local) -> None:
+    local.answer = lambda handler: handler.wfile.write(b"nonsense u/some_name\r\n\r\n")
+
+    with pytest.raises(Unreachable, match=r"nonsense u/\[user\]") as caught:
+        http_fetch(local.url, 5)
+    assert "some_name" not in str(caught.value)
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
@@ -907,33 +1058,45 @@ def test_a_refused_connection_is_no_answer(local: Local) -> None:
         trickle(b"HTTP/1.1 200 OK\r\n\r\n"),
         trickle(b"HTTP/1.1 500 Oops\r\n\r\n"),
         trickle(b"HTTP/1.1 200 OK\r\nX-Slow: "),
+        trickle(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;"),
     ],
-    ids=["silent", "slow body", "slow error body", "slow headers"],
+    ids=["silent", "slow body", "slow error body", "slow headers", "slow chunk size"],
 )
 def test_no_answer_outlasts_its_time_limit(local: Local, answer: Callable) -> None:
     local.answer = answer
     started = time.monotonic()
 
-    with pytest.raises(Unreachable, match="timed out"):
+    with pytest.raises(Unreachable, match="timed out") as caught:
         http_fetch(local.url, 0.3)
 
     assert time.monotonic() - started < 1.5
+    caught.value.worker.join(0.5)
+    assert not caught.value.worker.is_alive(), "the request given up is still open"
 
 
-@pytest.mark.parametrize(
-    "answer", [lambda handler: time.sleep(3), trickle(b"HTTP/1.1 200 OK\r\n\r\n")]
-)
-def test_a_request_given_up_does_not_stay_open(local: Local, answer: Callable) -> None:
-    local.answer = answer
-    before = set(threading.enumerate())
+def test_a_name_lookup_that_ends_too_late_sends_nothing_and_keeps_the_turn(
+    local: Local, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked_up = threading.Event()
+    connect = reddit_archive.http.client.HTTPConnection.connect
 
-    with pytest.raises(Unreachable):
-        http_fetch(local.url, 0.3)
+    def slow_connect(connection: object) -> None:
+        looked_up.wait(5)
+        connect(connection)
 
-    limit = time.monotonic() + 1.5
-    while any(t.name == FETCH_THREAD for t in set(threading.enumerate()) - before):
-        assert time.monotonic() < limit, "the request is still open"
-        time.sleep(0.02)
+    monkeypatch.setattr(reddit_archive.http.client.HTTPConnection, "connect", slow_connect)
+    monkeypatch.setattr(reddit_archive, "REQUEST_TIMEOUT_S", 0.2)
+    net = Net().start()
+
+    with pytest.raises(Unreachable) as caught:
+        net.request(local.url)
+
+    assert reddit_archive.ONE_REQUEST.locked()
+    looked_up.set()
+    caught.value.worker.join(2)
+    assert reddit_archive.ONE_REQUEST.acquire(timeout=2)
+    reddit_archive.ONE_REQUEST.release()
+    assert local.paths == []
 
 
 def test_a_dropped_comments_request_keeps_the_post_already_read() -> None:
@@ -962,7 +1125,10 @@ def test_a_call_that_cannot_get_its_turn_ends_with_an_error() -> None:
     net = network.net().start()
     network.now = BUDGET_S - 0.05
 
-    with reddit_archive.ONE_REQUEST, pytest.raises(SourceError, match="waiting for another"):
+    with (
+        reddit_archive.ONE_REQUEST,
+        pytest.raises(SourceError, match="waiting for another request"),
+    ):
         net.request("https://archive.example/")
     assert network.asked == []
 

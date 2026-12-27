@@ -293,18 +293,23 @@ Notes from the last check:
     shows its status and a permalink made of the id alone: no date, no subreddit. It cannot catch what
     was deleted on Reddit after the archive last looked (see [reddit.md](reddit.md)).
   - No author and no scores in any answer. Mentions in the text are replaced, matched widely
-    on purpose: `u/name` with Markdown escapes or emphasis, profile links, and `u_name`, the
-    subreddit of a profile, which is also kept out of permalinks and refused by the search. A
-    name written as an ordinary word, or as the text of a reference-style link, cannot be
-    told apart. The archive's scores are a creation-time snapshot.
-  - One request at a time, across parallel calls too (a lock), and at most one retry after
-    25 s. A 429 ends the requests of that call, and the answer passes on the wait from
+    on purpose: `u/name` in Markdown, encoded or stuck to a word, profile and message links,
+    and `u_name`, the subreddit of a profile, which is also kept out of permalinks and refused
+    by the search. The price: "Corfu/Paxos" comes back as "Corfu/[user]". Not found: a name
+    written as an ordinary word, the text of a reference-style link, and a profile on a site
+    without "reddit", "teddit" or "redlib" in its address. The exact rules are above `redact`
+    in the code. The archive's scores are a creation-time snapshot.
+  - One request at a time, across parallel calls too (a lock). A request given up at its time
+    limit has its connection cut and keeps the turn until it has ended; one stuck in a name
+    lookup can so make the next ones wait, and fail with an error that says it. At most one
+    retry after 25 s. A 429 ends the requests of that call, and the answer passes on the wait from
     `X-RateLimit-Reset`. A redirect is an error, never followed. At most 100 s per call, however
     slowly the archive sends (`"timeout": 120000` in `.mcp.json`; the repo's own MCP client
     waits 150 s). Nothing cached or written. A
     generic User-Agent, `reddit-thread-reader/1.0`; queries carry the topic and the place.
   - A failure is an error or a line in `notes`, never a bare empty list: rows that cannot be
-    read are counted, and an empty search says it proves nothing about Reddit.
+    read (no id, no title or text) are counted, and an empty search says it proves nothing
+    about Reddit.
   - robots.txt: `arctic-shift.photon-reddit.com` disallows nothing.
   - Terms of use: none found on 2026-12-27. Looked in the
     [repository](https://github.com/ArthurHeitmann/arctic_shift) (its README, its file list and

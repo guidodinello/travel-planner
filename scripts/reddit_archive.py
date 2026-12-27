@@ -4,28 +4,32 @@ anonymous readers (docs/reddit.md). Read-only, no key, nothing kept.
 
 One host and no other: the Arctic Shift API (https://arctic-shift.photon-reddit.com) finds
 threads in a subreddit and gives a post and its comments. No request goes to reddit.com, and a
-redirect is an error, never followed. One request at a time, across every call of this process.
+redirect is an error, never followed. One request at a time, across every call of this process:
+one that was given up counts until it has really ended.
 Anything the archive marks as removed or deleted is dropped (fail closed), and no answer
-carries an author field or a score. A mention of a user in a text is replaced, and when a text
-might be one it is replaced too. What it cannot tell apart is a name written as an ordinary
-word, which includes the text of a reference-style link ("[name][1]").
+carries an author field or a score. Mentions of a user in a text are replaced; how they are
+found, and what is not, is said above `redact`.
 
     uv run --frozen python scripts/reddit_archive.py      started by .mcp.json as `reddit-archive`
 """
 
+import html
 import http.client
 import json
 import math
 import queue
 import re
+import socket
 import threading
 import time
-import urllib.error
+import unicodedata
 import urllib.parse
-import urllib.request
+from bisect import bisect_left
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from fastmcp import FastMCP
@@ -59,26 +63,6 @@ GONE_TEXT = re.compile(
 )
 GONE_FIELDS = ("removed_by_category", "removed_by", "banned_by", "removal_reason")
 
-# Mentions of a user, matched widely on purpose: when in doubt, it is one. Markdown escapes,
-# emphasis and invisible characters may sit anywhere inside.
-_INVISIBLE = "\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\ufeff"
-_NOISE = rf"(?:[\\*_~`^{_INVISIBLE}]|&#x200[B-F];|&#820[3-7];)*"
-_SLASH = r"(?:/|%2F|&#x2F;|&#47;)"
-_UNDERSCORE = r"(?:_|%5F|&#95;)"
-_NAME = rf"{_NOISE}[\w%&-](?:[\w\\*~`^%{_INVISIBLE}-]|&#\w+;)*"
-_START = r"(?:(?<![^\W_])|(?<=%2F))"
-_USER = (
-    rf"{_START}(?:"
-    rf"(?:u|user){_NOISE}{_SLASH}+{_NAME}"  # u/name, /u/name, reddit.com/user/name
-    rf"|u\\?{_UNDERSCORE}{_NAME}"  # u_name, the subreddit of a profile
-    rf")(?:{_SLASH}[^\s()\[\]]*)?"  # the rest of a link to one of their posts
-)
-USER_MENTION = re.compile(
-    # A Markdown link to a profile goes whole: its text is usually the name.
-    rf"\[(?:\\.|[^\[\]\\]){{0,300}}\]\([^)\n]{{0,300}}?{_USER}[^)\n]{{0,300}}\)|{_USER}",
-    re.IGNORECASE,
-)
-
 
 class SourceError(Exception):
     """A source failed: never to be read as "no results"."""
@@ -89,7 +73,14 @@ class RateLimited(SourceError):
 
 
 class Unreachable(Exception):
-    """No complete HTTP answer (timeout, refused or dropped connection, DNS, a cut body)."""
+    """No complete HTTP answer (timeout, refused or dropped connection, DNS, a cut body).
+
+    `worker` is the thread of a request given up before it ended.
+    """
+
+    def __init__(self, reason: str, worker: threading.Thread | None = None) -> None:
+        super().__init__(reason)
+        self.worker = worker
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,65 +90,69 @@ class Reply:
     body: bytes
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A 3xx stays an answer: following it could reach another host."""
-
-    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
-        return None
-
-
-OPENER = urllib.request.build_opener(NoRedirect)
 FETCH_THREAD = "reddit-archive-fetch"
 
 
-def read_body(response: Any, until: float) -> bytes:
-    """The body, read as it comes, so a trickle meets the time limit too."""
-    parts = []
-    while part := response.read1(65536):
-        parts.append(part)
-        if time.monotonic() > until:
-            raise TimeoutError("timed out")
-    if response.length:  # read1 ends quietly when the connection drops half-way
-        raise http.client.IncompleteRead(b"", response.length)
-    return b"".join(parts)
+class Fetch:
+    """One GET, made in its own thread so that it can be given up. Never follows a redirect."""
 
+    def __init__(self, url: str, timeout: float) -> None:
+        parts = urllib.parse.urlsplit(url)
+        secure = parts.scheme == "https"
+        kind = http.client.HTTPSConnection if secure else http.client.HTTPConnection
+        self.connection = kind(parts.netloc, timeout=timeout)
+        self.target = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
+        self.outcome: queue.Queue[Reply | Exception] = queue.Queue()
+        self.given_up = threading.Event()
+        self.socket: socket.socket | None = None
 
-def read_reply(url: str, timeout: float) -> Reply:
-    until = time.monotonic() + timeout
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
+    def run(self) -> None:
         try:
-            response = OPENER.open(request, timeout=timeout)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            headers = {k.lower(): v for k, v in response.headers.items()}
-            return Reply(response.status, headers, read_body(response, until))
-    except (OSError, http.client.HTTPException) as error:
-        reason = getattr(error, "reason", None) or error
-        raise Unreachable(upstream_text(str(reason)) or type(error).__name__) from error
+            self.outcome.put(self.read())
+        except Exception as error:
+            self.outcome.put(error)
+        finally:
+            self.connection.close()
+
+    def read(self) -> Reply:
+        self.connection.connect()
+        self.socket = self.connection.sock
+        if self.given_up.is_set():  # a slow name lookup: nothing is sent any more
+            raise TimeoutError("timed out")
+        headers = {"User-Agent": USER_AGENT, "Connection": "close"}
+        self.connection.request("GET", self.target, headers=headers)
+        with self.connection.getresponse() as response:
+            # A rate limit or a redirect is known from its headers: its body may never end.
+            known = response.status == 429 or 300 <= response.status < 400
+            body = b"" if known else response.read()
+            return Reply(response.status, {k.lower(): v for k, v in response.headers.items()}, body)
+
+    def give_up(self) -> None:
+        """Cut the connection, which ends a read in progress."""
+        self.given_up.set()
+        if self.socket:
+            with suppress(OSError):
+                socket.socket.shutdown(self.socket, socket.SHUT_RDWR)
 
 
 def http_fetch(url: str, timeout: float) -> Reply:
-    """One GET that ends within `timeout`, whatever the server does.
+    """One GET that returns or raises within `timeout`, whatever the server does.
 
-    A socket's timeout covers one operation, not the whole answer (slow headers, a slow name
-    lookup), so the request runs in a thread and is given up when the time is over. A given-up
-    request ends on its own soon after; only one still sending headers can stay open longer.
+    A socket's timeout covers one operation, not the whole answer, so the request runs in a
+    thread. When the time is over its connection is cut, which ends it at once unless it is
+    still looking up the name or connecting: the error carries the thread, to wait for it.
     """
-    done: queue.Queue[Reply | Exception] = queue.Queue()
-
-    def work() -> None:
-        try:
-            done.put(read_reply(url, timeout))
-        except Exception as error:
-            done.put(error)
-
-    threading.Thread(target=work, name=FETCH_THREAD, daemon=True).start()
+    fetch = Fetch(url, timeout)
+    worker = threading.Thread(target=fetch.run, name=FETCH_THREAD, daemon=True)
+    worker.start()
     try:
-        outcome = done.get(timeout=timeout)
+        outcome = fetch.outcome.get(timeout=timeout)
     except queue.Empty:
-        raise Unreachable("timed out") from None
+        fetch.give_up()
+        raise Unreachable("timed out", worker) from None
+    if isinstance(outcome, OSError | http.client.HTTPException):
+        reason = upstream_text(str(outcome)) or type(outcome).__name__
+        raise Unreachable(reason) from outcome
     if isinstance(outcome, Exception):
         raise outcome
     return outcome
@@ -185,14 +180,33 @@ class Net:
 
     def request(self, url: str) -> Reply:
         if not ONE_REQUEST.acquire(timeout=max(0.0, self.deadline - self.clock())):
-            raise SourceError("out of time for this call, waiting for another one to finish")
+            raise SourceError("out of time for this call, waiting for another request to end")
+        still_open = None
         try:
             left = self.deadline - self.clock()
             if left < 1:
                 raise SourceError("out of time for this call")
             return self.fetch(url, min(REQUEST_TIMEOUT_S, left))
+        except Unreachable as error:
+            still_open = error.worker
+            raise
         finally:
-            ONE_REQUEST.release()
+            if still_open is None:
+                ONE_REQUEST.release()
+            else:
+                threading.Thread(target=release_after, args=(still_open,), daemon=True).start()
+
+    def clean(self, text: Any) -> str | None:
+        """`clean`, inside the call's time limit."""
+        if self.clock() > self.deadline:
+            raise SourceError("out of time for this call")
+        return clean(text)
+
+
+def release_after(worker: threading.Thread) -> None:
+    """The archive's turn passes on only when the given-up request has ended."""
+    worker.join()
+    ONE_REQUEST.release()
 
 
 # --- the archive ------------------------------------------------------------------------------
@@ -203,7 +217,7 @@ def upstream_text(text: str) -> str:
     plain = "".join(
         c if c.isprintable() else " " if c.isspace() else "" for c in text[: MAX_SAID * 5]
     )
-    plain = USER_MENTION.sub("u/[user]", " ".join(plain.split()))
+    plain = redact(" ".join(plain.split()))
     return plain if len(plain) <= MAX_SAID else plain[:MAX_SAID] + "..."
 
 
@@ -309,7 +323,171 @@ def clean(text: Any) -> str | None:
     """Text as shown: usernames mentioned in it replaced."""
     if not isinstance(text, str) or not text.strip():
         return None
-    return USER_MENTION.sub("u/[user]", text)
+    return redact(text)
+
+
+# --- usernames --------------------------------------------------------------------------------
+#
+# A mention is looked for in a plain form of the text: lower case, HTML entities and percent
+# codes decoded, Markdown marks (\\ * ~ ` ^) and invisible characters gone. Every character of it
+# knows where it came from, so what is replaced is a piece of the original.
+#
+# In text: "u/" or "user/" and a name, whatever stands before ("byu/name"; so "Corfu/Paxos" loses
+# "Paxos": when in doubt, it is a name), "u_name" (the subreddit of a profile), "?to=name" (a
+# link to write to someone) and "author:name". In a link, from the word "reddit" on: the same
+# as whole parts of the address, and the rest of the link goes too. In the rest of any link:
+# only a "u/name" that is not a part of the path or of a word, as in "?text=u/name", so
+# google.com/maps/d/u/0/ stays whole. A Markdown link that holds a mention goes whole, as its
+# text is usually the name.
+#
+# Not found: a name written as an ordinary word, the text of a reference-style link
+# ("[name][1]"), and a profile on a site without "reddit", "teddit" or "redlib" in its address.
+#
+# Every step takes time in proportion to the text: strangers write it.
+
+ENCODED_SPACE = "\ue000"  # a private character: from the text itself it would be dropped
+MARKS = frozenset("\\*~`^\u115f\u1160\u3164\uffa0\ufffd")  # and letters that show as nothing
+HIDDEN = frozenset({"Cc", "Cf", "Cn", "Co", "Cs", "Me", "Mn"})
+SPECIAL = re.compile(
+    r"(?P<bracket>\\[\[\]()])"
+    r"|(?P<percent>(?:%(?:25)*[0-9a-f]{2})+)"
+    r"|(?P<entity>&(?:amp;)*(?:#[0-9]{1,12}|#x[0-9a-f]{1,12}|[a-z][a-z0-9]{1,30});)"
+    r"|[^\x20-\x7e\n]|[\\*~`^]",
+    re.IGNORECASE,
+)
+_BODY = r"\ue000!#-'*-;=?-Z\\^-{}~"  # what a link is made of: no space, quote or bracket
+_NAME = r"(?P<name>[a-z0-9_-]++)"
+_REST = rf"(?:[/&][{_BODY}]*+)?"
+_OTHER = r"[?&]to=(?!/?r/)/*+|author[:=]|(?<![a-z0-9])u_"
+MENTION = re.compile(
+    r"(?<![a-z0-9])r/(?!u(?:ser)?/|u_)[a-z0-9_]++/?"  # r/Corfu/wiki: no name, only to step over it
+    rf"|(?:u(?:ser)?_{{0,3}}/[/\xa0\ue000]*+|{_OTHER}){_NAME}{_REST}"
+)
+PROFILE_LINK = re.compile(rf"(?:(?<![a-z0-9_-])u(?:ser)?/[/\ue000]*+|{_OTHER}){_NAME}")
+SHARED_MENTION = re.compile(rf"(?<![a-z0-9/])u(?:ser)?/[/\ue000]*+{_NAME}")
+# Without https:// or www. only these endings count: "the trip.thanks/u/name" is no link.
+LINK = re.compile(
+    r"(?:https?://|(?<![a-z0-9.-])(?:www\.[a-z0-9.-]++|[a-z0-9-]++(?:\.[a-z0-9-]++)++"
+    r"(?:(?<=\.(?:com|org|net|gov|edu))|(?<=\.(?:eu|au|ru|hu|uk))))"
+    r"(?::[0-9]+)?/)"
+)
+LINK_BODY = re.compile(f"[{_BODY}]*+")
+REDDIT = re.compile(r"reddit|teddit|redlib|redd\.it")
+
+
+@lru_cache(maxsize=4096)
+def plain_form(char: str) -> str:
+    if char.isspace():
+        return "\n" if char in "\n\r\v\f\x85\u2028\u2029" else " " if char in " \t" else "\xa0"
+    if char in MARKS or unicodedata.category(char) in HIDDEN:
+        return ""
+    return unicodedata.normalize("NFKC", char).lower()
+
+
+def decoded(found: re.Match[str]) -> str:
+    token = found.group()
+    if found["bracket"]:
+        return "|"  # an escaped bracket makes no link
+    if found["percent"]:
+        once = re.sub(r"%(?:25)+(?=[0-9a-f]{2})", "%", token, flags=re.IGNORECASE)
+        chars = (plain_form(c) for c in urllib.parse.unquote(once, errors="replace"))
+        return "".join(
+            ENCODED_SPACE if c.isspace() else c if IN_LINK.fullmatch(c) else "!" for c in chars if c
+        )
+    if found["entity"]:
+        return "".join(
+            "\xa0" if c == " " else plain_form(c)
+            for c in html.unescape(f"&{token[1:-1].rpartition(';')[2]};")
+        )
+    return plain_form(token)
+
+
+IN_LINK = re.compile(f"[{_BODY}]")
+
+
+def plain_text(text: str) -> tuple[str, list[int], list[int]]:
+    """The plain form of a text, and where each of its characters starts and ends in it."""
+    parts: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+
+    def ordinary(start: int, end: int) -> None:
+        parts.append(text[start:end].lower())
+        starts.extend(range(start, end))
+        ends.extend(range(start + 1, end + 1))
+
+    at = 0
+    for found in SPECIAL.finditer(text):
+        ordinary(at, found.start())
+        at = found.end()
+        plain = decoded(found)
+        parts.append(plain)
+        starts.extend([found.start()] * len(plain))
+        ends.extend([found.end()] * len(plain))
+    ordinary(at, len(text))
+    return "".join(parts), starts, ends
+
+
+def mentions(plain: str) -> list[tuple[int, int]]:
+    """Where a name starts and ends, with the rest of a link to a profile."""
+    found: list[tuple[int, int]] = []
+    at = 0
+    link, mention = LINK.search(plain), MENTION.search(plain)
+    while mention or link:
+        if link and (not mention or link.start() <= mention.start()):
+            start = link.start()
+            # Measured only now: with every search, the same text would be read again and again.
+            at = LINK_BODY.match(plain, link.end()).end()
+            reddit = REDDIT.search(plain, start, at)
+            found += [m.span("name") for m in SHARED_MENTION.finditer(plain, start, at)]
+            profile = reddit and PROFILE_LINK.search(plain, reddit.start(), at)
+            if profile:
+                found.append((profile.start("name"), at))
+        elif mention:
+            at = mention.end()
+            if mention["name"]:
+                found.append((mention.start("name"), at))
+        if link and link.start() < at:
+            link = LINK.search(plain, at)
+        if mention and mention.start() < at:
+            mention = MENTION.search(plain, at)
+    return found
+
+
+def links_around(plain: str, found: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The Markdown links, "[text](address)", whose address holds one of the mentions."""
+    names = [start for start, _ in found]
+    closers = [m.start() for m in re.finditer(r"[)\n]", plain)]
+    around, opened = [], []
+    for bracket in re.finditer(r"[\[\]]", plain):
+        at = bracket.start()
+        if bracket.group() == "[":
+            opened.append(at)
+        elif opened:
+            start = opened.pop()
+            if plain.startswith("(", at + 1):
+                name = bisect_left(names, at)
+                closer = bisect_left(closers, at)
+                end = closers[closer] if closer < len(closers) else len(plain)
+                if name < len(names) and names[name] < end:
+                    around.append((start, end + plain.startswith(")", end)))
+    return around
+
+
+def redact(text: str) -> str:
+    plain, starts, ends = plain_text(text)
+    found = mentions(plain)
+    if not found:
+        return text
+    pieces = [(start, end, "[user]") for start, end in found]
+    pieces += [(start, end, "u/[user]") for start, end in links_around(plain, sorted(found))]
+    shown, at = [], 0
+    for start, end, instead in sorted(pieces, key=lambda piece: (piece[0], -piece[1])):
+        first, last = starts[start], ends[end - 1]
+        if first >= at:
+            shown += [text[at:first], instead]
+        at = max(at, last)
+    return "".join(shown) + text[at:]
 
 
 def day(stamp: Any) -> str | None:
@@ -387,7 +565,8 @@ def search(net: Net, query: str, subreddit: str) -> dict[str, Any]:
     results, dropped, unreadable = [], 0, rows.unreadable
     for row in rows.items:
         post_id = row.get("id")
-        if not (isinstance(post_id, str) and POST_ID.fullmatch(post_id)):
+        readable = isinstance(post_id, str) and POST_ID.fullmatch(post_id)
+        if not readable or not isinstance(row.get("title"), str):
             unreadable += 1
             continue
         if is_gone(row) or row.get("over_18"):
@@ -398,7 +577,7 @@ def search(net: Net, query: str, subreddit: str) -> dict[str, Any]:
                 "url": permalink(subreddit, post_id),
                 "id": post_id,
                 "subreddit": subreddit,
-                "title": clean(row.get("title")),
+                "title": net.clean(row.get("title")),
                 "date": day(row.get("created_utc")),
             }
         )
@@ -428,6 +607,7 @@ def search(net: Net, query: str, subreddit: str) -> dict[str, Any]:
 
 
 def conversation(
+    net: Net,
     comments: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Comments in reading order, rebuilt from parent_id, and the ids that lost their parent."""
@@ -456,7 +636,7 @@ def conversation(
                 "reply_to": parent_field[3:] if parent_field.startswith("t1_") else None,
                 "depth": depth,
                 "date": day(comment.get("created_utc")),
-                "text": clean(comment.get("body")),
+                "text": net.clean(comment.get("body")),
             }
             if "_missing_parent" in comment:
                 shown["parent_missing"] = True
@@ -514,8 +694,10 @@ def thread(net: Net, url_or_id: str, max_comments: int = 50) -> dict[str, Any]:
         answer["post_date"] = day(post.get("created_utc"))
         answer["archived_on"] = day(post.get("retrieved_on"))
         answer["post_status"] = "ok"
-        answer["title"] = clean(post.get("title"))
-        answer["text"] = clean(post.get("selftext"))
+        answer["title"] = net.clean(post.get("title"))
+        answer["text"] = net.clean(post.get("selftext"))
+        if not isinstance(post.get("selftext"), str):
+            notes.append("the post's row has no text field; the archive's format may have changed")
     else:
         notes.append(
             f"the post could not be read ({post_error}): its removal status is unknown, "
@@ -525,6 +707,15 @@ def thread(net: Net, url_or_id: str, max_comments: int = 50) -> dict[str, Any]:
         raw = archive(
             net, "comments/search", {"link_id": post_id, "limit": max_comments, "sort": "asc"}
         )
+        present = [c for c in raw.items if not is_gone(c)]
+        kept = [
+            c
+            for c in present
+            if isinstance(c.get("id"), str)
+            and isinstance(c.get("body"), str)
+            and c.get("link_id") in (post_id, f"t3_{post_id}")
+        ]
+        shown, orphans = conversation(net, kept)
     except SourceError as error:
         if answer["post_status"] != "ok":
             raise type(error)(
@@ -532,20 +723,14 @@ def thread(net: Net, url_or_id: str, max_comments: int = 50) -> dict[str, Any]:
             ) from error
         notes.append(f"the comments could not be read ({error})")
         return answer
-    present = [c for c in raw.items if not is_gone(c)]
-    kept = [
-        c
-        for c in present
-        if isinstance(c.get("id"), str) and c.get("link_id") in (post_id, f"t3_{post_id}")
-    ]
-    shown, answer["orphans"] = conversation(kept)
+    answer["orphans"] = orphans
     answer["comments"] = shown
     answer["dropped_comments"] = raw.total - len(shown)
     unreadable = raw.unreadable + len(present) - len(shown)
     if unreadable:
         notes.append(
-            f"{unreadable} of the archive's {raw.total} comment rows could not be placed in "
-            "this thread and are not shown; its format may have changed"
+            f"{unreadable} of the archive's {raw.total} comment rows have no text or no place "
+            "in this thread and are not shown; its format may have changed"
         )
     answer["cut_at_limit"] = raw.total >= max_comments
     if answer["cut_at_limit"]:
