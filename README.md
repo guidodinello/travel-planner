@@ -255,20 +255,22 @@ scripts/trip_page.py tests/fixtures/trip-page/2027-03-lisboa.md --out /tmp/lisbo
 ## Trip site
 
 `scripts/trip_site.py trips/<trip>.md` writes `trips/<trip>.site.html`: a page with a map of the
-route, the flights on a globe, the day by day, the prices, what is decided and what is not, and
-notes the family leaves (`--json` writes only `trips/<trip>.site.json`, the data it is drawn
-from). It reads the trip file's `## Page` section (`trips/_template.md` describes it) and, if it
-exists, `trips/<trip>.notes.json`, the copy of the family's notes. The same privacy rules as the
-trip page leave things out, and its report flags travellers' names and private words that would
-show.
+route, the flights on a globe, the day by day, the prices, what is decided and what is not,
+votes on what is still open, and notes the family leaves (`--json` writes only `trips/<trip>.site.json`, the data it is drawn
+from). It reads the trip file's `## Page` section (`trips/_template.md` describes it) and, if
+they exist, `trips/<trip>.notes.json` and `trips/<trip>.votes.json`, the copies of the family's
+notes and votes. The same privacy rules as the trip page leave things out, and its report flags
+travellers' names and private words that would show, and quotes every copied note and vote comment
+for you to approve.
 
 It is meant to be published as a claude.ai artifact that anyone with the link can open. In a
 session, ask for the trip site: the `trip-site` skill fills `## Page`, runs the script, goes
 through the report with you, shows you the page, and publishes it only when you say so. Readers
-signed in with write access can save notes on the page; everyone else sends them by WhatsApp.
-Signed-in readers see who wrote each live note (the writer's claude.ai profile name); signed-out
-readers see no names. Live notes are shown as written: only the copy built into the page is
-screened. To see one without a trip of your own:
+signed in with write access can save notes and vote on the page; everyone else sends both by
+WhatsApp. Signed-in readers see who wrote each live note and cast each live vote (the claude.ai
+profile name); signed-out readers see no names, and votes only as counts and comments. A vote is
+an opinion: it books and decides nothing. Live notes and vote comments are shown as written: only
+the copies built into the page are screened. To see one without a trip of your own:
 
 ```bash
 scripts/trip_site.py tests/fixtures/trip-page/2027-03-lisboa-site.md \
