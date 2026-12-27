@@ -34,7 +34,7 @@ To add a source or re-check one, use the `add-tool` skill (`.claude/skills/add-t
 | `fli` | Flights, Google Flights (unofficial) | PyPI `flights[mcp]` 0.11.1 (latest) in `uv.lock` | [MCP guide](https://punitarani.github.io/fli/guides/mcp/), [repo](https://github.com/punitarani/fli) | 2026-12-14 | verified, `get_booking_options` fails | pass, with two settings | no | on | [Flights](eval/flights.md): 3rd of 3, kept on as the independent cross-check |
 | `tavily` | Web research | npm `tavily-mcp` 0.2.22 (latest) in `package-lock.json` | [Tavily MCP docs](https://docs.tavily.com/documentation/mcp), [repo](https://github.com/tavily-ai/tavily-mcp) | 2026-12-09 | unverified | pass, with one condition | no | on | not compared |
 | `wanderlog` | Itinerary view, read and written (unofficial) | npm `wanderlog-mcp` 0.3.1 (latest, published 2026-06-07) in `package-lock.json` | [repo README](https://github.com/shaikhspeare/wanderlog-mcp) | 2026-12-10 | verified | pass, signed-out path only | no | on | not compared: the only source |
-| `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (latest, published 2026-12-08) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
+| `airbnb` | Homes and apartments (unofficial) | npm `@openbnb/mcp-server-airbnb` 0.4.0 (published 2026-12-08; 0.5.0 of 2026-12-27 is not reviewed) in `package-lock.json` | [repo README](https://github.com/openbnb-org/mcp-server-airbnb) | 2026-12-09 | verified | pass, with one setting | yes: it answers nothing otherwise | on | [Homes](eval/homes.md): only source, answered 5 of 5. On by the owner's decision |
 | `osm` | Travel times by car, foot and bike, place lookup, nearby places (unofficial, OpenStreetMap data) | npm `osm-mcp` 0.3.2 (latest, published 2026-10-15) in `package-lock.json` | [repo README](https://github.com/ni-c/osm-mcp) | 2026-12-09 | verified | pass | no | on | [Maps](eval/maps.md): 2nd of 3; routed although it did not rank first, see the notes |
 | `ferryhopper` | Ferries | Vendor-hosted at `https://mcp.ferryhopper.com/mcp`, server 1.0.0 | None found beyond the live tool list | 2026-12-09 | verified | vendor-hosted | no | on | [Ferries](eval/ferries.md): only source, answered 5 of 5, sailings on 2 of 5 |
 | `mozio` | Transfers between an airport and the city: shuttle, taxi, private car | Vendor-hosted at `https://mcp.mozio.com/mcp`, server `mozio-search` 1.30.0 | [server page](https://mcp.mozio.com/), [terms of service](https://www.mozio.com/terms-of-service) | 2026-12-14 | verified | vendor-hosted | no | on | not compared: only source |
@@ -954,23 +954,49 @@ Static review, same dates:
 | `@mozilla/firefox-mcp` 0.11.1 | npm, Mozilla's account (21 maintainers), first release 2026-11-19, this version 2026-11-27 | Provenance attestation present; all 147 packages in its tree have valid registry signatures. One bundled file of 30,954 lines; the 11 long lines are validation regexes and type lists, not minified code. Searched for hosts, environment variables, child processes and dynamic code. | `new Function` is the JSON-schema validator's; `execFileSync` runs `reg` on Windows only. It starts geckodriver and Firefox, and Selenium Manager (a compiled binary, read with `strings`). Its dependency `geckodriver` has an install script that does nothing unless `GECKODRIVER_AUTO_INSTALL` is set. The `npx` tree that runs differs from the judged one only in patch versions of `express-rate-limit`, `hono`, `jose`, `qs` (its HTTP mode, not used) and `@zip.js/zip.js` (the download the settings switch off); Selenium Manager is the same file. `ENABLE_SCRIPT`, `ENABLE_PRIVILEGED_CONTEXT`, `UNRESTRICTED_SAVE_PATHS` and `CONNECT_EXISTING` stay unset. |
 | `@mozilla/firefox-mcp` 0.11.2 | Same account, published 2026-12-04 | Provenance attestation present; all 147 packages have valid signatures. Its tree is the same as 0.11.1's but for the package itself, and the `npx` tree installed for the owner is identical to it. Read as a diff against 0.11.1 (162 changed lines). | No new host, environment variable, child process or dynamic code. It handles dialogs inside frames, waits 30 s instead of 5 s for its websocket, refuses Firefox older than 153, and `type_text` now answers with the focused field's value, up to 500 characters (password fields left out). |
 
-All 208 Node packages in `package-lock.json` have valid registry signatures (`npm audit
-signatures`, 2026-12-15); no package in the tree has an install script, and installs run with
+All 207 Node packages in `package-lock.json` have valid registry signatures (`npm audit
+signatures`, 2026-12-27); no package in the tree has an install script, and installs run with
 `--ignore-scripts` anyway.
 
 ### Dependency overrides
 
 `package.json` has npm `overrides` for four servers whose own releases hold an old, vulnerable
-dependency (Dependabot alerts, 2026-12-15). No parent had a newer release, and none of the old
+dependency (Dependabot alerts, 2026-12-15 and 2026-12-27). No parent had a newer release with the fix, and none of the old
 ranges admitted a patched version, so each override is scoped to its parent. Each one goes when
 that parent publishes a release that allows a patched version: delete the entry, then
-`npm install --package-lock-only --ignore-scripts`.
+`npm install --package-lock-only --ignore-scripts`. The `@openbnb/mcp-server-airbnb` rows need more:
+see "Removing the airbnb overrides" below.
+
+After adding or updating a Node server, run `npm ls --all`: it must exit 0 with no `invalid`. npm 10
+(Node 22 can ship it) may give a new package that asks for `domutils ^3` the overridden 4.1.2: the install
+exits 0, but the tree is invalid and `npm ci` then fails. Seen with npm 10.9.9; npm 11.19.1 installs a
+separate 3.x copy instead, which `npm audit` then reports.
 
 | Parent | Override | Why | Remove when |
 |---|---|---|---|
 | `tavily-mcp` 0.2.22 | `@modelcontextprotocol/sdk` 1.26.0 → 1.32.2 (it pins exactly 1.26.0) | Six SDK advisories, fixed in 1.30.1 to 1.32.0, and with it `@hono/node-server` 1.19.19 → 2.1.11 (fixed in 2.1.3). The server uses only the stdio server transport, so the HTTP and OAuth paths they describe are not reached. | `tavily-mcp` depends on sdk ≥1.32.0 |
 | `frankfurter-mcp` 1.0.2, `wanderlog-mcp` 0.3.1 | `zod` 3.25.76 → 4.6.7 | GHSA-mrhx-c7xc-m3w5, fixed only in 4.6.6; no zod 3 release has the fix. Both use only builders that zod 4 keeps (`object`, `string`, `number`, `enum`, `array`, `min`, `max`, `int`, `default`, `optional`, `describe`). | each depends on zod ≥4.6.6 |
 | `@openbnb/mcp-server-airbnb` 0.4.0 | `css-what` 6.2.2 → 8.1.0, under cheerio 1.2.0 and css-select 5.2.2 | Three css-what advisories, fixed in 8.1.0. 8.x only became ESM-only, and the chain from airbnb down is loaded as ESM. The server only passes a constant selector. | cheerio depends on a css-select whose range allows css-what ≥8.1.0 (css-select 7) |
+| `@openbnb/mcp-server-airbnb` 0.4.0 | `parse5` 7.3.0 → 8.1.1, with `parse5-htmlparser2-tree-adapter` 8.0.2 and `parse5-parser-stream` 8.1.1, which are made for it | GHSA-wp8c-jm64-5g84, fixed in 8.1.1. The server parses Airbnb's page with it, so the code is reached. cheerio's own move to parse5 8 changed no source. | the same release as the next row |
+| `@openbnb/mcp-server-airbnb` 0.4.0 | `domutils` 3.2.2 → 4.1.2 through `vendor/domutils-compat` (below), with `domhandler` 6.0.1, `domelementtype` 3.0.0 and `dom-serializer` 3.2.0, so the tree has one copy of each | Six domutils advisories, fixed in 4.1.0. Three are in functions the server's one selector and its `.text()` reach (`removeSubsets`, `find`, text extraction). | cheerio **and** cheerio-select have both released on domutils ≥4.1.0, and cheerio on parse5 ≥8.1.1, **and** the range `airbnb` declares for cheerio (`^1.0.0` in 0.4.0) admits that release: a cheerio 2.x would need a new `airbnb` first. Both already have it on their main branch (2026-12-27) |
+
+**`vendor/domutils-compat`** is a local package of two lines: all of domutils 4.1.2, plus `isTag` from
+domhandler. domutils 4 no longer exports `isTag`, and css-select 5 and cheerio-select 2.1.0 call it:
+with a plain override the server fails with `adapter.isTag is not a function`. css-select 7 does
+not need it, but cheerio-select 2.1.0 does not load with css-select 7. The root `package.json` depends on
+the folder because npm documents the `$name` form for an override that has to match a direct
+dependency, which avoids guessing where a nested `file:` path starts. `airbnb` 0.5.0 still depends on `cheerio ^1.0.0`, so it does not change this.
+
+**Removing the airbnb overrides**, once the conditions in the table are met:
+
+1. In `package.json`, delete the `@openbnb/mcp-server-airbnb` overrides and the root `domutils`
+   dependency. Delete `vendor/domutils-compat`, and the sentence about it in the README's "Setup".
+2. `npm install --package-lock-only --ignore-scripts`
+3. `npm update cheerio cheerio-select --package-lock-only --ignore-scripts`. Without it npm keeps the
+   locked cheerio 1.2.0, which still fits airbnb's range, and brings back domutils 3.2.2 and parse5
+   7.3.0 with exit 0.
+4. `npm ls domutils parse5 css-what --all` must show domutils ≥4.1.0, parse5 ≥8.1.1 and css-what ≥8.1.0
+   everywhere, with no `invalid`, and `npm audit --omit=dev` must report 0. If not, put the overrides back.
 
 Checked on 2026-12-15 against the old and the new lockfile, each installed in the sandbox with
 `npm ci --ignore-scripts`. `tools/list` of the four servers was the same in both, apart from
@@ -981,6 +1007,17 @@ on the new tree reached the same hosts as the verdicts above: `frankfurter` pass
 converted; `wanderlog`, with a made-up cookie, passed and answered that a sign-in is needed;
 `tavily` had only its known `.env` lookup, and with no key Tavily answered that keyless
 requests from this address were rate limited; `airbnb` passed, and one Lisbon search returned listings parsed through cheerio on css-what 8.1.0.
+
+The parse5 and domutils rows were checked on 2026-12-27 in the sandbox, on three trees: before, with a
+plain domutils override, and with the shim. Of 42 cheerio operations (selectors, traversal, text,
+serializing, changes), the plain override failed 37, the server's own included. The shim failed none
+and gave the same output as before, with two exceptions. Where dom-serializer writes the output
+(`$.xml()`, and `.html()` or `prop('outerHTML')` with the `xml` option or from `cheerio/slim`), every
+non-ASCII character is now a decimal reference (`&#252;`) and no longer a hexadecimal one (`&#xfc;`);
+the default `.html()` is unchanged, and the server never serializes. And two inputs that used to throw
+now work: two low surrogates in a row (one alone never threw), and 3,000 nested elements. The gate passed and reached Airbnb only. A gate pass does not
+prove the parsing, because the server catches its own parse errors, so the Lisbon answer was also read
+in full: 18 listings, each with an id, a link and a price.
 
 ## Failing or dropped
 
