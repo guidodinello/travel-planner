@@ -6,6 +6,7 @@ The fixtures are invented: names, ids, subreddits and text do not come from Redd
 
 import asyncio
 import json
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -1072,6 +1073,15 @@ def test_no_answer_outlasts_its_time_limit(local: Local, answer: Callable) -> No
     assert time.monotonic() - started < 1.5
     caught.value.worker.join(0.5)
     assert not caught.value.worker.is_alive(), "the request given up is still open"
+
+
+def test_a_secure_connection_that_never_opens_ends_too() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # accepts, then says nothing
+        with pytest.raises(Unreachable) as caught:
+            http_fetch(f"https://127.0.0.1:{silent.getsockname()[1]}/", 0.3)
+        if caught.value.worker:
+            caught.value.worker.join(1)
+            assert not caught.value.worker.is_alive()
 
 
 def test_a_name_lookup_that_ends_too_late_sends_nothing_and_keeps_the_turn(
