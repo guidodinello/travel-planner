@@ -288,9 +288,14 @@ def rate_reset(headers: dict[str, str]) -> float | None:
     return reset if 0 < reset <= MAX_RATE_WAIT_S else None  # also refuses nan and inf
 
 
+# Half of a character pair, which JSON can hold ("\\ud83d") and an answer in UTF-8 cannot.
+SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
 def data_rows(body: bytes) -> Rows:
     try:
-        parsed = json.loads(body)
+        whole = json.dumps(json.loads(body), ensure_ascii=False)
+        parsed = json.loads(SURROGATE.sub("\ufffd", whole))
     except ValueError as error:
         raise SourceError(
             "the archive's answer is not JSON; its format may have changed"
@@ -564,11 +569,23 @@ def redact(text: str) -> str:
     return "".join(shown) + text[at:]
 
 
-def day(stamp: Any) -> str | None:
-    if not isinstance(stamp, int | float) or isinstance(stamp, bool):
+def seconds(stamp: Any) -> float | None:
+    """A time as the archive gives it, a number or a number in a string; None for the rest."""
+    if not isinstance(stamp, int | float | str) or isinstance(stamp, bool):
         return None
     try:
-        return datetime.fromtimestamp(stamp, UTC).date().isoformat()
+        value = float(stamp)
+    except (ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def day(stamp: Any) -> str | None:
+    value = seconds(stamp)
+    if value is None:
+        return None
+    try:
+        return datetime.fromtimestamp(value, UTC).date().isoformat()
     except (ValueError, OverflowError, OSError):
         return None
 
@@ -700,7 +717,9 @@ def conversation(
     seen: set[str] = set()
 
     def walk(parent: str | None, depth: int) -> None:
-        for comment in sorted(children.get(parent, []), key=lambda c: c.get("created_utc") or 0):
+        for comment in sorted(
+            children.get(parent, []), key=lambda c: seconds(c.get("created_utc")) or 0
+        ):
             if comment["id"] in seen:
                 continue
             seen.add(comment["id"])

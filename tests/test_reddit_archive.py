@@ -995,6 +995,27 @@ def test_an_impossible_date_is_no_date() -> None:
     assert thread(network.net(), POST_ID)["post_date"] is None
 
 
+def test_dates_of_mixed_types_are_read_and_keep_the_comments_in_order() -> None:
+    top = f"t3_{POST_ID}"
+    rows = [
+        comment("late", top, 0, created_utc=1_700_200_000),
+        comment("early", top, 0, created_utc="1700000000"),
+        comment("list", top, 0, created_utc=[1]),
+        comment("word", top, 0, created_utc="soon"),
+        comment("huge", top, 0, created_utc=10**400),
+    ]
+
+    shown = thread(Scripted(ok([post()]), ok(rows)).net(), POST_ID)["comments"]
+
+    assert [(c["id"], c["date"]) for c in shown] == [
+        ("list", None),
+        ("word", None),
+        ("huge", None),
+        ("early", "2023-11-14"),
+        ("late", "2023-11-17"),
+    ]
+
+
 # --- the network, against a server on this machine --------------------------------------------
 
 
@@ -1310,6 +1331,23 @@ def by_path(handler: BaseHTTPRequestHandler) -> None:
     time.sleep(0.05)
     rows = [comment("c1", f"t3_{POST_ID}", 100)] if "comments" in handler.path else [post()]
     send(json.dumps({"data": rows}).encode())(handler)
+
+
+def test_half_a_character_does_not_break_the_answer(archive_here: Local) -> None:
+    def answer(handler: BaseHTTPRequestHandler) -> None:
+        rows = [post(title="Tram \ud83d", selftext="u/\ud83dsome_name \U0001f68b")]
+        if "comments" in handler.path:
+            rows = [comment("c\ud83d", "t1_\ude8b", 100, body="By \ude8b tram")]
+        send(json.dumps({"data": rows}).encode())(handler)
+
+    archive_here.answer = answer
+
+    [read] = call(("get_thread", {"url_or_id": POST_ID}))
+
+    assert read["title"] == "Tram \ufffd"
+    assert "some_name" not in read["text"]
+    assert read["text"].endswith(" \U0001f68b")
+    assert [c["text"] for c in read["comments"]] == ["By \ufffd tram"]
 
 
 def test_the_tools_answer_a_client(archive_here: Local) -> None:
