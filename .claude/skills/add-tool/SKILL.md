@@ -105,6 +105,7 @@ with the wiring; the source is recorded as `unverified`.
 
 - Node: `npm install --ignore-scripts --save-exact <pkg>@<version>`, started in `.mcp.json` as
   `node ${CLAUDE_PROJECT_DIR:-.}/node_modules/<pkg>/<entry file>`.
+  Then `npm ls --all` must exit 0 with no `invalid` (why: `docs/tools.md`, "Dependency overrides").
 - Python: add `<pkg>==<version>` to `pyproject.toml`, `uv lock`, started as
   `uv run --frozen --project ${CLAUDE_PROJECT_DIR:-.} <command>`.
 - A vendor-hosted server needs no install: `"type": "http"` and its URL.
