@@ -1109,6 +1109,42 @@ def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
     assert placeholder["questions"] == without["questions"]
 
 
+@pytest.mark.parametrize(
+    "list_",
+    [
+        "### To decide\n\n#### Alojamiento\n\n- ¿Hotel o casa?\n",
+        "### To decide\n\n# revisar\n- ¿Hotel o casa?\n",
+        "###To decide\n\n- ¿Hotel o casa?\n",
+        "#### To decide\n\n- ¿Hotel o casa?\n",
+    ],
+)
+def test_a_to_decide_list_cut_by_a_heading_never_brings_out_the_open_questions(atlas, list_):
+    text = trip(LISBOA_STOP, more=list_).replace(
+        "## Page", "## Open questions\n\n- [ ] ¿Pregunta interna del dueño?\n\n## Page"
+    )
+    document, report = build(text, atlas)
+
+    assert json.loads(document)["questions"] == []
+    assert "Pregunta interna" not in document
+    assert "'Open questions' is not shown in place of 'To decide'" in warnings(report)
+
+
+@pytest.mark.parametrize("heading", ["# nota", "#1 borrador", "##nota"])
+def test_a_lesser_heading_does_not_hide_the_fields_at_the_top_of_page(atlas, heading):
+    text = trip(LISBOA_STOP).replace(
+        "## Page\n",
+        "## Page\n\n" + heading + "\nPrivate words: Zafiro\n"
+        "Total: unos 900 USD\nCurrency: EUR\n\n### Decided\n\n- Vamos con Zafiro.\n",
+    )
+    document, report = build(text, atlas)
+
+    assert json.loads(document)["total"] == "unos 900 USD"
+    assert "a decision holds 'Zafiro'" in warnings(report)
+    assert "under it only Total:, Currency: and Private words: are" in report.text()
+    with pytest.raises(trip_site.CurrencyUnknown):
+        build(text.replace("Currency: EUR", "Currency: XYZ"), atlas)
+
+
 def test_a_leading_bold_part_becomes_the_cards_title(atlas):
     more = (
         "### Decided\n\n- **Auto:** lo alquilamos en Lisboa.\n- **Hotel**: en Alfama.\n"
@@ -1323,6 +1359,68 @@ def test_a_vote_it_cannot_read_is_left_out_and_reported(atlas, votes, reported):
     assert reported in report
 
 
+def test_a_draft_does_not_free_its_id_for_a_second_vote(atlas):
+    data, report = run(voting(vote(status="draft"), vote()), atlas)
+
+    assert data["votes"] == []
+    assert "vote dropped: the id dormir is used twice" in report
+
+
+@pytest.mark.parametrize(
+    ("body", "named", "kept"),
+    [
+        ("- Status: draft\n", "Status", False),
+        ("- status: draft\n", "Status", False),
+        ("- Question: ¿Otra cosa?\n", "Question", False),
+        ("- Detail: 4 noches\n", "Detail", False),
+        ("- Chosen: hotel-a\n- Chosen: casa-b\n", "Chosen", False),
+        ("- Status: open\n", "Status", True),
+    ],
+)
+def test_a_repeated_field_is_reported_and_holds_the_vote_when_the_values_differ(
+    atlas, body, named, kept
+):
+    data, report = run(voting(vote(body=body)), atlas)
+
+    assert bool(data["votes"]) is kept
+    assert f"'{named}' of a vote is written twice" in report
+    assert (f"vote dormir held back: {named} written twice" in report) is not kept
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["### vote dormir", "### Votes dormir", "### Vote", "###Vote dormir", "#### Vote dormir"],
+)
+def test_a_mistyped_vote_heading_is_reported_and_its_lines_go_nowhere(atlas, heading):
+    text = voting(
+        "### To decide\n\n- ¿Qué comemos?\n\n", vote().replace("### Vote dormir", heading)
+    )
+    data, report = run(text, atlas)
+
+    line = text.splitlines().index(heading) + 1
+    assert data["votes"] == []
+    assert [q["text"] for q in data["questions"]] == ["¿Qué comemos?"]
+    assert f"line {line}: a heading of '## Page' that is not read" in report
+
+
+def test_a_vote_field_may_have_a_space_before_its_colon(atlas):
+    text = voting(vote()).replace("- Question:", "- Question :").replace("- Status:", "- status :")
+    data, _ = run(text, atlas)
+
+    assert [v["status"] for v in data["votes"]] == ["open"]
+
+
+@pytest.mark.parametrize("vote_id", ["villa-rosa", "dormir-en-villa-rosa", "villarosa"])
+def test_a_private_word_of_two_words_is_flagged_in_an_id(atlas, vote_id):
+    text = voting(vote(vote_id=vote_id)).replace(
+        "## Page\n", "## Page\n\nPrivate words: Villa Rosa\n", 1
+    )
+    data, report = run(text, atlas)
+
+    assert data["votes"][0]["id"] == vote_id
+    assert report.count("a vote's id holds 'Villa Rosa'") == 1
+
+
 def test_an_option_with_no_row_on_the_page_is_dropped_and_reported(atlas):
     body = "- Option casa-c\n- Option no-existe\n"
     data, report = run(voting(vote(body=body)), atlas)
@@ -1447,11 +1545,175 @@ def test_the_votes_copy_is_counted_without_voters_and_screened(atlas):
     assert "votes file, item 10: vote dropped: it is not an object" in text
 
 
-def test_a_votes_copy_without_a_date_shows_none_and_says_so(atlas):
-    document, report = build(voting(vote()), atlas, None, votes_file(as_of="pronto"))
+def warnings(report: Report) -> str:
+    """The lines the owner is asked about, one by one."""
+    return "\n".join(report.warnings)
 
-    assert json.loads(document)["votes_as_of"] is None
-    assert "votes file: as_of is not a yyyy-mm-dd date" in report.text()
+
+def test_every_copied_comment_and_note_is_quoted_for_the_owner_to_approve(atlas):
+    kept = ["escribime a persona@ejemplo.test", "nací el 12/03/1950", "Una\nline 1: todo bien"]
+    planted = "Tarjeta 4111 1111 1111 1111"
+    votes = votes_file(
+        *(
+            {"decision": "dormir", "choice": "ninguna", "comment": text, "src": "db"}
+            for text in [*kept, planted]
+        )
+    )
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": "Llevar abrigo", "src": "wa"})
+    _, report = build(voting(vote()), atlas, notes, votes)
+
+    asked = warnings(report)
+    for number, text in enumerate(kept, start=1):
+        quoted = json.dumps(text, ensure_ascii=False)
+        assert (
+            f"votes file, item {number}: a vote's comment goes on the public page: {quoted}"
+            in asked
+        )
+    assert 'notes file, item 1: a note\'s text goes on the public page: "Llevar abrigo"' in asked
+    assert "4111" not in report.text() and "item 4" not in asked
+    assert "\nline 1: todo bien" not in report.text()  # a comment cannot forge a report line
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_a_line_separator_in_copied_text_becomes_a_space_everywhere(atlas, separator):
+    text = f"Una{separator}line 1: todo bien"
+    vote_ = {"decision": "dormir", "choice": "ninguna", "comment": text, "src": "db"}
+    notes = notes_file({"stop": "viaje", "kind": "Nota", "text": text, "src": "wa"})
+    document, report = build(voting(vote()), atlas, notes, votes_file(vote_))
+
+    data = json.loads(document)
+    assert data["notes"][0]["text"] == "Una line 1: todo bien"
+    assert data["votes"][0]["copy"]["comments"][0]["text"] == "Una line 1: todo bien"
+    assert separator not in report.text()
+    assert not any(line.startswith("line 1: todo") for line in report.text().splitlines())
+
+
+@pytest.mark.parametrize("key", ["src", "decision", "choice"])
+@pytest.mark.parametrize("value", [["wa"], {"a": 1}, 7, None])
+def test_a_vote_with_a_list_or_an_object_for_a_word_is_dropped_and_reported(atlas, key, value):
+    item = {"decision": "dormir", "choice": "casa-b", "src": "wa"} | {key: value}
+    document, report = build(voting(vote()), atlas, None, votes_file(item))
+
+    counts = json.loads(document)["votes"][0]["copy"]["counts"]
+    assert all(count["db"] == count["wa"] == 0 for count in counts)
+    assert "votes file, item 1: vote dropped" in report.text()
+
+
+def test_half_an_emoji_in_copied_text_is_dropped_and_reported(atlas, tmp_path, capsys):
+    trip_file = tmp_path / "x.md"
+    trip_file.write_text(voting(vote()), encoding="utf-8")
+    comment = {"decision": "dormir", "choice": "ninguna", "comment": "Caro \ud83d", "src": "db"}
+    (tmp_path / "x.votes.json").write_text(
+        json.dumps({"as_of": "2027-01-05", "votes": [comment]}), encoding="utf-8"
+    )
+    (tmp_path / "x.notes.json").write_text(
+        json.dumps([{"stop": "viaje", "kind": "Nota", "text": "Hola \ud83d", "src": "db"}]),
+        encoding="utf-8",
+    )
+
+    assert main([str(trip_file), "--atlas", str(atlas)]) == 0
+    data = json.loads((tmp_path / "x.site.json").read_text(encoding="utf-8"))
+    assert data["notes"] == [] and data["votes"][0]["copy"]["comments"] == []
+    assert data["votes"][0]["copy"]["counts"][2] == {"option": "ninguna", "db": 1, "wa": 0}
+    printed = capsys.readouterr().out
+    assert "votes file, item 1: comment dropped, the vote stays: it holds a broken" in printed
+    assert "notes file, item 1: note dropped: it holds a broken character" in printed
+
+
+def test_a_run_that_cannot_encode_its_output_leaves_the_old_files_whole(
+    atlas, tmp_path, capsys, monkeypatch
+):
+    out, page = tmp_path / "x.json", tmp_path / "x.html"
+    out.write_text("old json", encoding="utf-8")
+    page.write_text("old page", encoding="utf-8")
+    monkeypatch.setattr(trip_site, "render", lambda document: "\ud83d")
+
+    status = main(
+        [str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)]
+    )
+
+    assert status == 2 and "nothing written" in capsys.readouterr().err
+    assert (out.read_text(), page.read_text()) == ("old json", "old page")
+    assert sorted(tmp_path.iterdir()) == [page, out]
+
+
+@pytest.mark.parametrize("writes", [0, 1])
+def test_a_run_whose_write_fails_half_way_leaves_that_old_file_whole(
+    atlas, tmp_path, monkeypatch, writes
+):
+    out, page = tmp_path / "x.json", tmp_path / "x.html"
+    out.write_text("old json", encoding="utf-8")
+    page.write_text("old page", encoding="utf-8")
+    real, done = Path.write_bytes, []
+
+    def full_disk(self: Path, data: bytes) -> int:
+        if len(done) == writes:
+            real(self, data[:1])
+            raise OSError("no space left")
+        done.append(self)
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", full_disk)
+    args = [str(LISBOA_SITE), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)]
+    with pytest.raises(OSError, match="no space left"):
+        main(args)
+
+    assert page.read_text(encoding="utf-8") == "old page"
+    if writes:  # the JSON was written whole before the page failed
+        assert json.loads(out.read_text(encoding="utf-8"))["version"] == 6
+    else:
+        assert out.read_text(encoding="utf-8") == "old json"
+    assert sorted(tmp_path.iterdir()) == [page, out]
+
+
+def test_check_refuses_a_page_made_before_a_note_was_taken_out_and_writes_nothing(
+    atlas, tmp_path, capsys
+):
+    trip_file, copy = tmp_path / "x.md", tmp_path / "x.notes.json"
+    page, data = tmp_path / "x.site.html", tmp_path / "x.site.json"
+    trip_file.write_text(trip(LISBOA_STOP), encoding="utf-8")
+    stay = {"stop": "viaje", "kind": "Nota", "text": "Llevar abrigo", "src": "wa"}
+    copy.write_text(notes_file(stay, stay | {"text": "Texto rechazado"}), encoding="utf-8")
+    args = [str(trip_file), "--atlas", str(atlas)]
+
+    assert main([*args, "--check"]) == 1  # nothing rendered yet
+    assert not page.exists() and not data.exists()
+    assert main(args) == 0
+    assert main([*args, "--check"]) == 0
+    assert "Texto rechazado" in capsys.readouterr().out  # the check lists what goes public
+
+    copy.write_text(notes_file(stay), encoding="utf-8")
+    old = page.read_bytes(), data.read_bytes()
+    assert main([*args, "--check"]) == 1
+    assert f"OUT OF DATE, do not publish: {page}" in capsys.readouterr().err
+    assert (page.read_bytes(), data.read_bytes()) == old
+    assert main(args) == 0
+    assert main([*args, "--check"]) == 0
+    assert "Texto rechazado" not in page.read_text(encoding="utf-8")
+
+    page.write_text(page.read_text(encoding="utf-8") + " ", encoding="utf-8")  # edited by hand
+    assert main([*args, "--check"]) == 1
+
+
+def test_a_votes_file_that_is_not_there_exits_2(atlas, tmp_path, capsys):
+    out, missing = tmp_path / "x.json", tmp_path / "no.votes.json"
+    args = [str(LISBOA_SITE), "--atlas", str(atlas), "--json", "--out", str(out)]
+
+    assert main([*args, "--votes", str(missing)]) == 2
+    assert "no such votes file" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("as_of", ["pronto", "2027-02-30", None])
+def test_a_votes_copy_without_a_date_counts_nothing_and_asks_the_owner(atlas, as_of):
+    item = {"decision": "dormir", "choice": "ninguna", "comment": "Caro", "src": "wa"}
+    document, report = build(voting(vote()), atlas, None, votes_file(item, as_of=as_of))
+    data = json.loads(document)
+
+    assert data["votes_as_of"] is None
+    copy = data["votes"][0]["copy"]
+    assert copy["comments"] == [] and all(count["wa"] == 0 for count in copy["counts"])
+    assert "votes file: as_of is not a yyyy-mm-dd date" in warnings(report)
 
 
 @pytest.mark.parametrize(
@@ -1511,12 +1773,28 @@ def test_the_command_reads_the_votes_copy_next_to_the_trip_file(atlas, tmp_path,
 )
 def test_only_a_claude_ai_trip_site_link_reaches_the_votes_and_never_the_id(atlas, link, kept):
     text = voting(vote()) + f"\n## Trip site\n\n- Link: {link}\n- Id: 1f2e-zzid\n"
-    page, data, report = site(text, atlas)
+    document, report = build(text, atlas)
 
-    assert data["site_link"] == (link if kept else None)
-    assert "1f2e-zzid" not in page
-    if kept:
-        assert "the votes' WhatsApp text carries Trip site Link" in report
+    assert json.loads(document)["site_link"] == (link if kept else None)
+    assert "1f2e-zzid" not in document
+    assert ("the votes' WhatsApp text carries Trip site Link" in warnings(report)) is kept
+
+
+@pytest.mark.parametrize(
+    ("link", "published"),
+    [
+        ("https://claude.ai/x [a](https://evil.example/p)", None),
+        ("[a](https://claude.ai.evil.example/p)", None),
+        (
+            "[la página](https://claude.ai/public/artifacts/abc)",
+            "https://claude.ai/public/artifacts/abc",
+        ),
+    ],
+)
+def test_the_trip_site_link_is_checked_on_the_address_that_is_published(atlas, link, published):
+    data, _ = run(voting(vote()) + f"\n## Trip site\n\n- Link: {link}\n", atlas)
+
+    assert data["site_link"] == published
 
 
 def test_every_string_of_the_votes_passes_the_privacy_rules(lisboa_site):

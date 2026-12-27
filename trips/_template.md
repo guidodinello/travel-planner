@@ -166,7 +166,8 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
 - To decide: optional, the questions for the family, bullets like Decided. When this subsection
   has a bullet, the site shows these and not "Open questions", which can stay notes for the
-  owner. Left as the placeholder, the site shows the unchecked "Open questions".
+  owner. Left as the placeholder, the site shows the unchecked "Open questions". Put no other
+  heading inside it: the lines under one are left out.
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
   (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.
@@ -176,7 +177,8 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   (`a-z`, `0-9`, `-`, at most 40) is what readers' votes are stored under: once the page is
   published, never change it; edit the question instead. `Question:` is required, `Detail:`
   optional (dates, how many people). `Status:` is `open`, `decided` (with `Chosen:` naming one
-  of its options) or `draft` (not on the page). Each `Option <Page id>` points at a row of
+  of its options) or `draft` (not on the page). Write each field once: two different values hold
+  the vote back. Each `Option <Page id>` points at a row of
   "Flights", "Lodging" or "Transport" with that `Page id` and a `Page` cell: its title, price
   and link come from there. Under it, `pro:` and `con:` sub-bullets in Spanish. A vote needs 2
   options; "Ninguna me convence" is added to every vote. A vote stored for an option no longer

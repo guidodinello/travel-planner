@@ -108,6 +108,29 @@ VOTES_COPY = json.dumps(
 )
 
 
+# Two open votes, and a copy holding a comment saved on the page and one sent by WhatsApp.
+DOS_VOTOS = (
+    (FIXTURES / "2027-03-lisboa-site.md")
+    .read_text(encoding="utf-8")
+    .replace("- Status: decided", "- Status: open")
+    .replace("- Chosen: tren-sintra\n", "")
+)
+DOS_VOTOS_COPY = json.dumps(
+    {
+        "as_of": "2027-01-05",
+        "votes": [
+            {
+                "decision": "alojamiento-lisboa",
+                "choice": "ninguna",
+                "comment": f"Comentario {source}",
+                "src": source,
+            }
+            for source in ("db", "wa")
+        ],
+    }
+)
+
+
 def generated_trip(count: int, radius: float = 7.0) -> str:
     """An invented trip of `count` stops round a ring, in the invented world's big country."""
     rows = "".join(
@@ -172,6 +195,7 @@ def server(tmp_path_factory):
             VOTES_COPY,
             RATES,
         ),
+        "dosvotos": (DOS_VOTOS, NOTES, DOS_VOTOS_COPY),
         "pacifico": ((FIXTURES / "2027-07-pacifico-site.md").read_text(encoding="utf-8"),),
         "costa": (COSTA, None, None, RATES),
         # The same invented trip, priced for a family that pays in euros.
@@ -492,6 +516,13 @@ def test_with_no_database_or_signed_out_there_is_no_save_button(browser, server,
     assert visible(browser, "#wa")
 
 
+def test_an_empty_answer_from_the_cache_never_empties_the_notes(browser, server):
+    go(browser, server, "lisboa", mode="cachedempty", hash_="notas")
+    browser.until(lambda: "tardan en cargar" in text_of(browser, "n-msg"))
+
+    assert "Copia guardada en la página" in browser.js(NOTE_TEXTS)
+
+
 @pytest.mark.parametrize("mode", ["write", "cannull"])
 def test_saving_and_deleting_a_note(browser, server, mode):
     go(browser, server, "lisboa", mode=mode, hash_="notas")
@@ -542,7 +573,8 @@ RESULTS = (
     "return [...document.querySelectorAll('#vres>div>p')]"
     ".map(p=>[...p.children].map(c=>c.textContent).join(': '))"
 )
-SUBPAGE = "votar-alojamiento-lisboa"
+SUBPAGE_VOTE = "alojamiento-lisboa"
+SUBPAGE = f"votar-{SUBPAGE_VOTE}"
 
 
 def text_of(b: webdriver.Firefox, element_id: str) -> str:
@@ -636,7 +668,9 @@ def test_voting_changing_and_withdrawing_a_vote(browser, server, mode):
     browser.until(lambda: "Prefiero Belém" in text_of(browser, "vcom"))
 
     browser.click("#vdel")
-    browser.until(lambda: browser.js("return window.__store['votes/yo'].items") == {})
+    browser.until(
+        lambda: browser.js("return window.__store['votes/yo'].items") == {SUBPAGE_VOTE: None}
+    )
     assert text_of(browser, "vmsg") == "Voto retirado."
     assert browser.js("return !!document.querySelector('#vchoices input:checked')") is False
     browser.click(".back")
@@ -734,6 +768,468 @@ def test_a_stored_vote_for_an_option_not_on_the_page_is_not_counted(browser, ser
         "Auto por un día: 0 votos",
         "Ninguna me convence: 0 votos",
     ]
+    browser.click(".back")
+    browser.until(lambda: visible(browser, "#vote-index"))
+    assert browser.js(CARDS)[1][1] == "2 opciones · 0 votos"
+
+
+# --- a write in flight, a write that fails, and other people's or devices' writes meanwhile
+
+OTHER = "votar-ir-a-sintra"  # an open vote on the "dosvotos" page
+MINE = "return window.__store['votes/yo']?.items ?? null"
+LOCKED = (
+    "return ['#vc','#vsave','#vdel','#vchoices input'].map(q=>document.querySelector(q).disabled)"
+)
+
+
+def pick(b: webdriver.Firefox, option: str) -> None:
+    b.click(f'#vchoices input[value="{option}"]')
+
+
+def store_mine(b: webdriver.Firefox, votes: dict) -> None:
+    """Votes this reader saved before, on another device."""
+    b.js(
+        "window.__store['votes/yo']={items:Object.fromEntries(Object.entries(arguments[0])"
+        ".map(([k,c])=>[k,{choice:c,comment:''}]))};window.__emit()",
+        votes,
+    )
+
+
+def leave(b: webdriver.Firefox, hash_: str, shown: str) -> None:
+    b.js("location.hash=arguments[0]", hash_)
+    b.until(lambda: visible(b, shown))
+
+
+def test_saving_and_withdrawing_one_vote_leaves_the_readers_other_votes_as_they_were(
+    browser, server
+):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {"ir-a-sintra": "auto-dia"})
+    other = {"choice": "auto-dia", "comment": ""}
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    assert browser.js(MINE) == {
+        "ir-a-sintra": other,
+        SUBPAGE_VOTE: {"choice": "graca", "comment": ""},
+    }
+    browser.click("#vdel")
+    browser.until(lambda: text_of(browser, "vmsg") == "Voto retirado.")
+    assert browser.js(MINE) == {"ir-a-sintra": other, SUBPAGE_VOTE: None}
+
+
+def test_a_vote_saved_on_another_device_during_a_save_is_not_lost(browser, server):
+    go(browser, server, "dosvotos", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "miradouro"})
+    browser.until(lambda: browser.js(CHECKED) == "miradouro")
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.js("window.__store['votes/yo'].items['ir-a-sintra']={choice:'auto-dia',comment:''}")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    assert {k: v["choice"] for k, v in browser.js(MINE).items()} == {
+        SUBPAGE_VOTE: "graca",
+        "ir-a-sintra": "auto-dia",
+    }
+
+
+def test_a_withdrawn_vote_reads_as_no_vote_after_a_reload_of_the_votes(browser, server):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    browser.js("window.__store['votes/yo']={items:{'alojamiento-lisboa':null}};window.__emit()")
+
+    leave(browser, "votar", "#vote-index")
+    leave(browser, SUBPAGE, "#vote-page")
+    assert text_of(browser, "vmsg").startswith("Elegí una opción y guardala")
+
+
+def test_a_vote_reopened_during_its_save_shows_the_choice_being_saved(browser, server):
+    go(browser, server, "dosvotos", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "miradouro"})
+    browser.until(lambda: browser.js(CHECKED) == "miradouro")
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    leave(browser, "votar", "#vote-index")
+    leave(browser, SUBPAGE, "#vote-page")
+    assert browser.js(CHECKED) == "graca"
+    assert text_of(browser, "vmsg") == "Guardando…"
+    assert browser.js(LOCKED) == [True] * 4
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado: Departamento"))
+    assert browser.js(CHECKED) == "graca"
+    assert "Departamento%20con%20cocina" in browser.js("return document.getElementById('vwa').href")
+    assert browser.js(LOCKED) == [True, False, False, False]  # the comment goes with "ninguna"
+
+
+@pytest.mark.parametrize("button", ["#vsave", "#vdel"])
+def test_the_form_is_locked_while_its_vote_is_written_and_then_shows_what_is_stored(
+    browser, server, button
+):
+    go(browser, server, "dosvotos", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "ninguna"})
+    browser.until(lambda: browser.js(CHECKED) == "ninguna")
+
+    browser.click(button)
+    assert browser.js(LOCKED) == [True] * 4
+    browser.js("document.querySelector('#vchoices input[value=graca]').click()")  # does nothing
+    browser.until(lambda: not browser.js("return document.getElementById('vsave').disabled"))
+    stored = "ninguna" if button == "#vsave" else None
+    assert browser.js(CHECKED) == stored
+    assert browser.js(LOCKED) == [stored is None, False, False, False]
+
+
+def test_another_votes_choices_stay_free_during_a_save_but_not_its_buttons(browser, server):
+    go(browser, server, "dosvotos", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    leave(browser, OTHER, "#vote-page")
+    browser.until(lambda: text_of(browser, "vq") == "¿Cómo vamos a Sintra?")
+    assert browser.js(LOCKED) == [True, True, True, False]
+    pick(browser, "auto-dia")
+    browser.until(lambda: not browser.js("return document.getElementById('vsave').disabled"))
+    assert browser.js(CHECKED) == "auto-dia"
+    assert not visible(browser, "#vfail")
+
+
+@pytest.mark.parametrize(("hash_", "shown"), [("votar", "#vote-index"), ("mapa", "#v-mapa")])
+def test_a_save_that_fails_after_leaving_is_said_on_any_tab_and_keeps_the_choice(
+    browser, server, hash_, shown
+):
+    go(browser, server, "dosvotos", mode="slowrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    leave(browser, hash_, shown)
+    browser.until(lambda: visible(browser, "#vfail"))
+    assert "No se guardó tu voto en «¿Dónde dormimos en Lisboa?»" in text_of(browser, "vfail")
+    browser.click("#vfail a")
+    browser.until(lambda: visible(browser, "#vote-page"))
+    assert browser.js(CHECKED) == "graca"
+    assert "invitación" in text_of(browser, "vmsg")
+    assert not visible(browser, "#vfail")
+    assert browser.js(MINE) is None
+
+
+def test_a_withdrawal_that_fails_after_leaving_is_said_and_the_stored_vote_stays(browser, server):
+    go(browser, server, "dosvotos", mode="slowrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    browser.until(lambda: visible(browser, "#vdel"))
+
+    browser.click("#vdel")
+    leave(browser, "votar", "#vote-index")
+    browser.until(lambda: visible(browser, "#vfail"))
+    assert "No se retiró tu voto" in text_of(browser, "vfail")
+    browser.click("#vfail a")
+    browser.until(lambda: visible(browser, "#vote-page"))
+    assert browser.js(CHECKED) == "graca"
+    assert text_of(browser, "vmsg").startswith("No se pudo retirar el voto.")
+
+
+@pytest.mark.parametrize(
+    ("button", "checked", "said"),
+    [
+        ("#vsave", "miradouro", "No se pudo guardar el voto."),
+        ("#vdel", "graca", "No se pudo retirar el voto."),
+    ],
+)
+def test_a_write_shown_at_once_and_then_refused_ends_on_the_stored_vote_and_says_so(
+    browser, server, button, checked, said
+):
+    go(browser, server, "dosvotos", mode="optrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    browser.until(lambda: browser.js(CHECKED) == "graca")
+
+    pick(browser, "miradouro")
+    browser.click(button)
+    browser.until(lambda: text_of(browser, "vmsg").startswith(said))
+    browser.js("window.__emit()")  # the host's own correction
+    assert text_of(browser, "vmsg").startswith(said)
+    assert browser.js(CHECKED) == checked
+    assert browser.js(MINE)[SUBPAGE_VOTE]["choice"] == "graca"
+    assert "Departamento con cocina: 1 voto" in browser.js(RESULTS)
+
+
+def test_a_snapshot_during_a_withdrawal_does_not_change_the_form_or_its_message(browser, server):
+    go(browser, server, "dosvotos", mode="optrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    browser.until(lambda: browser.js(CHECKED) == "graca")
+
+    # Read in the same script as the withdrawal, before it is refused.
+    said, checked = browser.js(
+        "document.getElementById('vdel').click();window.__store['votes/yo'].items={};"
+        "window.__emit();return [document.getElementById('vmsg').textContent,"
+        "document.querySelector('#vchoices input:checked')?.value ?? null]"
+    )
+    assert (said, checked) == ("Retirando…", "graca")
+
+
+def test_a_first_save_waits_for_another_devices_and_both_votes_stay(browser, server):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    # The other device is this same reader ("yo"), half way through its own first save, which
+    # replaces the document whole.
+    browser.js("window.__leases['votes/yo']={holder:'yo',until:Date.now()+60000}")
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.js(
+        "setTimeout(()=>{window.__store['votes/yo']="
+        "{items:{'ir-a-sintra':{choice:'auto-dia',comment:''}}};window.__emit()},300)"
+    )
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    assert browser.js(MINE) == {
+        SUBPAGE_VOTE: {"choice": "graca", "comment": ""},
+        "ir-a-sintra": {"choice": "auto-dia", "comment": ""},
+    }
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "",
+        "window.__nolease=true",
+        "window.__leasemakes=true",
+        # Left behind by a device that never finished: it ends in half a second.
+        "window.__leases['votes/yo']={holder:'otro',until:Date.now()+500}",
+    ],
+)
+def test_a_first_save_works_with_a_lease_without_one_and_after_an_abandoned_one(
+    browser, server, setup
+):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    browser.js(setup)
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    assert browser.js(MINE) == {SUBPAGE_VOTE: {"choice": "graca", "comment": ""}}
+    if "nolease" not in setup:
+        lease = browser.js("return window.__leases['votes/yo']")
+        assert lease["holder"] not in ("yo", "otro")  # this page load, not the reader
+
+
+def test_a_vote_is_saved_when_its_document_is_deleted_during_the_write(browser, server):
+    go(browser, server, "dosvotos", mode="slow", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {"ir-a-sintra": "auto-dia"})
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.js("setTimeout(()=>{delete window.__store['votes/yo']},200)")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    assert browser.js(MINE) == {SUBPAGE_VOTE: {"choice": "graca", "comment": ""}}
+
+
+def test_a_save_that_never_started_does_not_take_back_a_vote_that_arrived_meanwhile(
+    browser, server
+):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    # While the document is read, the votes of another device arrive; then the read fails.
+    browser.js(
+        "window.__onget=async()=>{window.__store['votes/yo']="
+        "{items:{'alojamiento-lisboa':{choice:'graca',comment:''}}};window.__emit();"
+        "throw Object.assign(new Error('x'),{code:'unavailable'})}"
+    )
+
+    pick(browser, "miradouro")
+    browser.click("#vsave")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("No se pudo guardar el voto."))
+    assert visible(browser, "#vdel")
+    leave(browser, "votar", "#vote-index")
+    assert "Todavía no votaste" not in browser.js(CARDS)[0]
+
+
+def test_a_failed_vote_opened_again_can_be_edited_and_a_later_snapshot_does_not_wipe_it(
+    browser, server
+):
+    go(browser, server, "dosvotos", mode="slowrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+
+    pick(browser, "ninguna")
+    browser.type("#vc", "Muy caro")
+    browser.click("#vsave")
+    leave(browser, "votar", "#vote-index")
+    browser.until(lambda: visible(browser, "#vfail"))
+    browser.click("#vfail a")
+    browser.until(lambda: visible(browser, "#vote-page"))
+    assert browser.js(LOCKED) == [False, False, False, False]
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    assert browser.js(CHECKED) == "ninguna"
+    assert browser.js("return document.getElementById('vc').value") == "Muy caro"
+
+
+def test_a_save_before_the_first_snapshot_shows_the_readers_other_stored_vote(browser, server):
+    go(browser, server, "dosvotos", mode="votedheld", hash_=OTHER)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    pick(browser, "auto-dia")
+    browser.click("#vsave")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Voto guardado"))
+    leave(browser, SUBPAGE, "#vote-page")
+    browser.until(lambda: text_of(browser, "vq") == "¿Dónde dormimos en Lisboa?")
+    assert "en vivo" not in text_of(browser, "vsrc")
+    assert browser.js(CHECKED) == "graca"
+
+
+def test_a_save_that_fails_once_votes_cannot_be_written_only_offers_whatsapp(browser, server):
+    go(browser, server, "dosvotos", mode="optrefused", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.js("window.__fail('votes')")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("No se pudo guardar el voto."))
+    assert "Votá por WhatsApp" in text_of(browser, "vmsg")
+    assert "Probá de nuevo" not in text_of(browser, "vmsg")
+
+
+# --- votes the database has not confirmed, or stops sending
+
+
+@pytest.mark.parametrize("mode", ["cached", "cachedempty"])
+def test_votes_not_confirmed_by_the_database_never_replace_the_copy(browser, server, mode):
+    go(browser, server, "dosvotos", mode=mode, hash_=SUBPAGE)
+    browser.until(lambda: "tardan en cargar" in text_of(browser, "vsrc"))
+
+    assert "Votos copiados en la página el 5 de enero de 2027" in text_of(browser, "vsrc")
+    assert browser.js(RESULTS)[2] == "Ninguna me convence: 2 votos"
+    leave(browser, "votar", "#vote-index")
+    assert "Todavía no votaste" not in browser.js(CARDS)[0]  # not known yet
+    browser.js("window.__cached=false;window.__emit()")
+    browser.until(lambda: "en vivo" in text_of(browser, "vasof"))
+    assert "Todavía no votaste" in browser.js(CARDS)[0]
+    assert "tardan" not in text_of(browser, "vasof")
+
+
+def test_a_cached_snapshot_after_a_live_one_is_not_called_live(browser, server):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    before = browser.js(RESULTS)
+
+    browser.js("window.__cached=true;delete window.__store['votes/otra'];window.__emit()")
+    assert "en vivo" not in text_of(browser, "vsrc")
+    assert "puede faltar algún voto" in text_of(browser, "vsrc")
+    assert browser.js(RESULTS) == before
+
+
+def test_nothing_is_written_over_a_document_the_database_has_not_confirmed(browser, server):
+    go(browser, server, "dosvotos", mode="cached", hash_=SUBPAGE)
+    browser.until(lambda: visible(browser, "#vsave"))
+
+    pick(browser, "graca")
+    browser.click("#vsave")
+    browser.until(lambda: text_of(browser, "vmsg").startswith("No se pudo guardar el voto."))
+    leave(browser, "notas", "#v-notas")
+    browser.type("#n-text", "Una nota")
+    browser.click("#save")
+    browser.until(lambda: text_of(browser, "n-msg").startswith("No se pudo guardar."))
+    assert browser.js("return window.__writes") == 0
+
+
+def test_when_the_live_votes_end_the_copy_comes_back_and_voting_is_by_whatsapp(browser, server):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    browser.until(lambda: visible(browser, "#vdel"))
+
+    browser.js("window.__fail('votes')")
+    assert text_of(browser, "vmsg").startswith("No se pudieron cargar los votos.")
+    assert "Votos copiados en la página" in text_of(browser, "vsrc")
+    assert browser.js(RESULTS)[2] == "Ninguna me convence: 2 votos"
+    assert not visible(browser, "#vsave") and not visible(browser, "#vdel")
+    leave(browser, "votar", "#vote-index")
+    leave(browser, SUBPAGE, "#vote-page")
+    assert text_of(browser, "vmsg") == (
+        "Votaste por Departamento con cocina. Desde acá no se puede cambiar: avisá por WhatsApp."
+    )
+
+
+def test_a_voter_with_no_write_access_is_not_offered_to_change_the_vote(browser, server):
+    go(browser, server, "dosvotos", mode="nowrite", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+
+    browser.until(lambda: text_of(browser, "vmsg").startswith("Votaste por"))
+    assert "Podés cambiarlo" not in text_of(browser, "vmsg")
+    assert not visible(browser, "#vsave") and not visible(browser, "#vdel")
+
+
+LOCKED_OUT = "Ya voté en la página y no puedo cambiarlo ahí."
+SENT = "return decodeURIComponent(document.getElementById('vwa').href)"
+
+
+def test_the_whatsapp_text_says_when_a_stored_vote_cannot_be_changed_on_the_page(browser, server):
+    go(browser, server, "dosvotos", mode="nowrite", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    assert LOCKED_OUT not in browser.js(SENT)  # nothing stored
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    assert LOCKED_OUT in browser.js(SENT)
+
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "graca"})
+    assert LOCKED_OUT not in browser.js(SENT)
+    browser.js("window.__fail('votes')")  # it can no longer be written
+    assert LOCKED_OUT in browser.js(SENT)
+
+
+def test_a_voter_with_no_write_access_whose_option_is_gone_votes_again_by_whatsapp(browser, server):
+    go(browser, server, "dosvotos", mode="nowrite", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    store_mine(browser, {SUBPAGE_VOTE: "no-existe"})
+
+    assert text_of(browser, "vmsg").endswith("Votá de nuevo por WhatsApp.")
+    assert LOCKED_OUT not in browser.js(SENT)  # that stored vote is not counted
+
+
+COMMENTS = "return [...document.querySelectorAll('#vcom .note p')].map(p=>p.textContent)"
+
+
+def test_live_votes_replace_the_copied_comments_saved_on_the_page(browser, server):
+    go(browser, server, "dosvotos", hash_=SUBPAGE)
+    assert browser.js(COMMENTS) == ["Comentario db", "Comentario wa"]
+
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+    assert browser.js(COMMENTS) == ["Comentario wa"]
+
+
+@pytest.mark.parametrize("comment", [{"a": 1}, ["x"], 7, "x" * 201])
+def test_a_stored_comment_that_is_not_short_text_is_not_shown_and_the_vote_counts(
+    browser, server, comment
+):
+    go(browser, server, "dosvotos", mode="write", hash_=SUBPAGE)
+    browser.until(lambda: "en vivo" in text_of(browser, "vsrc"))
+
+    browser.js(
+        "window.__store['votes/otra'].items['alojamiento-lisboa']="
+        "{choice:'ninguna',comment:arguments[0]};window.__emit()",
+        comment,
+    )
+    assert browser.js(RESULTS)[2] == "Ninguna me convence: 2 votos"
+    assert browser.js(COMMENTS) == ["Comentario wa"]
+
+
+def test_the_vote_form_says_who_sees_the_vote(browser, server):
+    go(browser, server, "dosvotos", hash_=SUBPAGE)
+
+    assert visible(browser, "#vwho")
+    saved, copied, _ = text_of(browser, "vwho").split(".")
+    assert saved.startswith("Si guardás acá") and "tu nombre, tu voto y tu comentario" in saved
+    assert "sin nombre" in copied and "cualquiera con el enlace" in copied
 
 
 def test_a_trip_with_no_vote_has_no_votar_tab(browser, server):
