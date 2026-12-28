@@ -162,8 +162,9 @@ absent are null.
 
 The trip's currency is `Currency:` in `## Page`, one of PAGE_CURRENCIES' codes; with no such
 line, or the template's placeholder, it is USD. Any other value stops the run, and so do the
-line written another way (`- Currency: EUR`, `currency: EUR`) and two lines that differ: a typo
-never becomes USD unnoticed. One below a `###` heading is read, and reported.
+line written another way (`- Currency: EUR`, `currency: EUR`, `Currency EUR`) and two lines that
+differ: a typo never becomes USD unnoticed. One below a `###` heading is read, and reported. Any
+other line that starts with the word and has no `:` ("Currency GBP") is reported.
 
 A `converted` value is a price converted to the trip's currency at the rates copy's rate, as the
 page shows it: "≈ 354 USD", whole units, or two decimals below 10 ("≈ 2,58 USD"); a point between
@@ -212,8 +213,8 @@ out and reported. Sources follow each other, with a space, a comma or "y" betwee
 tip goes through the screen as the page shows it, its links replaced by their labels, so a value
 split by a link is caught; then each piece does; then the text and the sources' labels and dates
 read together, with a space and with nothing between them. There a source's date ("mayo de
-2024") does not count as a house number or part of an id; a year in a label ("casa 1950") that
-could be one is flagged for the owner. A tip with no
+2024") counts only as a date of birth, never as a house number or part of an id, a code or a long
+number; a year in a label ("casa 1950") that could be one is flagged for the owner. A tip with no
 source that has an https link is left out and reported with the reason: no link, no tip (the
 owner's rule). A tip that still holds a template placeholder is left out and reported, unless
 nothing in it was filled in. A heading that names no stop is reported; the lines under a mistyped
@@ -249,6 +250,7 @@ from trip_page import (
     COL_PRICE,
     COL_SEARCHED,
     COL_SOURCE,
+    CURRENCIES,
     HEADING3,
     ISO_DATE,
     LINK_PARAMETER_WORDS,
@@ -262,6 +264,7 @@ from trip_page import (
     Line,
     Option,
     Report,
+    Rule,
     clean,
     link_label,
     output_refusal,
@@ -826,22 +829,33 @@ CURRENCY_LOOSE = re.compile(
     r"^\s*(?:(?:[->*+]|\d+[.)])\s*)*[*_`]*\s*currency\s*[*_`]*\s*[:=]\s*[*_`]*\s*(.*)$",
     re.IGNORECASE,
 )
-CURRENCY_VALUE_WORDS = 4  # the template's "`Currency:` optional, the currency ..." is longer
+# The same line with no `:`, as "Currency EUR" or "Currency - EUR".
+CURRENCY_NO_COLON = re.compile(
+    r"^\s*(?:(?:[->*+]|\d+[.)])\s*)*[*_`]*\s*currency(?![^\W_])(?!\s*[*_`]*\s*[:=])[\W_]*(.*)$",
+    re.IGNORECASE,
+)
+# The template's own explanation of the line, the one such line that is skipped. A test compares it
+# with trips/_template.md.
+CURRENCY_EXPLAINED = (
+    "- `Currency:` optional, the currency the site converts prices to and opens in: `USD`, `EUR` or"
+)
 
 
 def read_currency(line: Line) -> str | None:
     """The code on a `Currency:` line, or None if it is another line, or one left empty or as
     the template's placeholder. Anything else stops the run: a typo never falls back to USD
     unnoticed."""
+    if line.text.strip() == CURRENCY_EXPLAINED:
+        return None
     match = CURRENCY_LOOSE.match(line.text)
     value = match.group(1).strip() if match else ""
+    if bare := CURRENCY_NO_COLON.match(line.text):
+        code = re.match(r"\w*", bare.group(1)).group()
+        value = code if code.upper() in PAGE_CURRENCIES else ""
     # Only a `<...>` that lists currencies to pick from is the template's: `<EUR>` is a choice.
     choices = sum(code in value for code in PAGE_CURRENCIES)
     if not value or (re.fullmatch(r"<[^<>]*>", value) and choices > 1):
         return None
-    chosen = value.startswith(tuple(PAGE_CURRENCIES))
-    if "`" in line.text and not chosen and len(value.split()) > CURRENCY_VALUE_WORDS:
-        return None  # the template's own explanation of the line
     if not CURRENCY_LINE.match(line.text):
         raise CurrencyUnknown(
             f"line {line.number}: this currency line is not written as it is read. Write "
@@ -873,6 +887,12 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     unread = []
     for number, line in enumerate(body):
         value = read_currency(line)
+        if CURRENCY_NO_COLON.match(line.text):
+            report.note(
+                line.number,
+                "a line that starts with 'Currency' and is not read as the trip's currency: "
+                "that is written 'Currency: <code>'",
+            )
         if value:
             if currency not in (None, value):
                 raise CurrencyUnknown(
@@ -1848,7 +1868,8 @@ _MONTH = (
     r"|january|february|march|april|may|june|july|august|september|october|november|december)"
 )
 SOURCE_DATE = re.compile(
-    rf"(?:\b\d{{1,2}}\s+(?:de\s+)?)?\b{_MONTH}\b|(?:\b\d{{1,2}}/)*\b(?:19|20)\d{{2}}\b(?:-\d{{2}})*",
+    rf"(?:\b\d{{1,2}}\s+(?:de\s+)?)?\b{_MONTH}\b"
+    rf"|(?:\b\d{{1,2}}[/.-])*\b(?:19|20)\d{{2}}\b(?:[/-]\d{{1,2}}\b)*",
     re.IGNORECASE,
 )
 # The rules for a value on its own. The others pair a word with a number near it ("tarjeta",
@@ -1856,6 +1877,14 @@ SOURCE_DATE = re.compile(
 # Looked up by name, so that a rule renamed in trip_page.py stops the script here, never the check.
 _RULES = {rule.name: rule for rule in TEXT_RULES}
 VALUE_RULES = (_RULES["long-number"], _RULES["booking-code"])
+
+
+BIRTH_RULE = _RULES["birth"]
+# Stands for a source's date where codes and long numbers are looked for: whatever is next to it is
+# never read as one value with it.
+BARRIER = " | "
+# A price that ends a text: its "EUR" and the label after it ("EAV") are not one code.
+PRICE_AT_END = re.compile(rf"\d\s*(?:{'|'.join(CURRENCIES)})$")
 
 
 def undated(label: str) -> str:
@@ -1870,9 +1899,9 @@ def joined_reason(parts: list[str]) -> str | None:
     return next(filter(None, map(text_reason, joins(parts))), None)
 
 
-def value_reason(parts: list[str]) -> str | None:
-    """The same by VALUE_RULES alone, for parts with their dates."""
-    return next((r.reason for text in joins(parts) for r in VALUE_RULES if r.hit(text)), None)
+def rule_reason(parts: list[str], rules: tuple[Rule, ...]) -> str | None:
+    """The same by these rules alone."""
+    return next((r.reason for text in joins(parts) for r in rules if r.hit(text)), None)
 
 
 def tip_json(line: Line, screener: Screener) -> dict | None:
@@ -1957,16 +1986,27 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
     ]
     labels_undated = [undated(text) for text in shown_after[0]]
     dates_undated = [SOURCE_DATE.sub(" ", text) for day in dates for text in day]
+    # A date is no piece of a value, but any other digits before the labels can be.
+    dates_apart = [
+        text
+        for day, group in zip(dates, labels, strict=True)
+        for text in [*(SOURCE_DATE.sub(BARRIER, d) for d in day), *group]
+    ]
+    own_text = written + BARRIER if PRICE_AT_END.search(written) else written
+    all_labels, in_order = shown_after
     if reason := (
-        value_reason([written, *shown_after[0]])
-        or value_reason([written, *shown_after[1]])
-        or joined_reason([written, *labels_undated])
-        or joined_reason([written, *dates_undated, *labels_undated])
+        rule_reason([own_text, *all_labels], VALUE_RULES)
+        or rule_reason([own_text, *dates_apart], VALUE_RULES)
+        # With the dates in their place, and last: one can sit between the halves of "nació".
+        or rule_reason([own_text, *in_order], (BIRTH_RULE,))
+        or rule_reason([own_text, *all_labels, *(d for day in dates for d in day)], (BIRTH_RULE,))
+        or joined_reason([own_text, *labels_undated])
+        or joined_reason([own_text, *dates_undated, *labels_undated])
     ):
         report.omit(line.number, "tip dropped (its text and its sources, read together)", reason)
         return None
     # A label's year ("horarios 2026") drops no tip, but it can be a house number: the owner says.
-    if reason := joined_reason([written, *shown_after[0]]):
+    if reason := joined_reason([own_text, *all_labels]):
         report.warn(line.number, f"a tip, read with its sources' labels: {reason}")
     across = [shown, *(text for after in shown_after for text in joins([written, *after]))]
     alone = [lead.text, *(p["text"].text for p in pieces)]

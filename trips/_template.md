@@ -148,7 +148,7 @@ the offline page; a traveller's name or a private word is flagged in the run rep
 - `Total:` one line of text for the price header, written by hand.
 - `Currency:` optional, the currency the site converts prices to and opens in: `USD`, `EUR` or
   `UYU`. Left out, or as the placeholder, it is USD. Any other value stops the script, and so do
-  two lines that differ and one with a bullet, bold or lowercase (`- Currency: EUR`). Write it
+  two lines that differ and one with a bullet, bold, lowercase or no `:` (`- Currency: EUR`). Write it
   above the first `###`. The rates
   copy must be made against it (`scripts/fx_rates.py <trip> --base EUR ...`).
 - `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the

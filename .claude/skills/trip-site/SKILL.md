@@ -160,7 +160,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    - Each run replaces the whole copy with the codes given: always pass every code, never only
      the missing one.
    - A `Currency:` other than USD, EUR or UYU stops `trip_site.py` with the line: ask the owner
-     which currency was meant. A rates copy against another currency than the trip's also
+     which currency was meant. So does `Currency EUR`, with no `:`. A line such as `Currency GBP`
+     is only reported, and the page stays in USD: ask the owner too. A rates copy against another currency than the trip's also
      stops it ("the rates copy is against USD, the trip's currency is EUR"): run `fx_rates.py`
      again with the right `--base`, never edit the copy.
    - `scripts/trip_site.py trips/<trip>.md`. It refuses to write anywhere git does not ignore,

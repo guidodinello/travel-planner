@@ -2469,6 +2469,15 @@ def test_a_value_split_among_the_text_and_the_sources_drops_the_tip(atlas, tip):
         "Llevar el pasaporte. (Oficial, 2026-12-16: [requisitos 2026](https://example.org/1), "
         "[web](https://example.org/2))",
         "Comer lejos de la avenida. (Viajeros, 12 de mayo de 2024: [foro](https://example.org/1))",
+        "Vale 1,50 EUR. (Oficial, 2026-12-16: [ATAC](https://example.org/1))",
+        "Vale 1,50 EUR (Oficial, 2026-12-16: [EAV](https://example.org/1))",
+        "Vale 1,50 EUR (Oficial: [ANM](https://example.org/1))",
+        "El museo abre desde 1998. (Guía, 2025: [blog](https://example.org/1))",
+        "El museo abre desde 1998 (Guía, 2025: [blog](https://example.org/1))",
+        "Abre desde 1998. (Guía, 12/03/2025: [blog](https://example.org/1))",
+        "Vale poco. (Oficial, 2024/25: [ATAC](https://example.org/1))",
+        "Vale poco. (Oficial, 16 dic 2026: [ATAC](https://example.org/1))",
+        "Vale poco. (Oficial: [ATAC](https://example.org/1)) (Guía, 2025: [EAV](https://example.org/2))",
         "Paseo por la rambla. (Guía, 2025: [blog](https://example.org/1))",
         "La tarjeta sale menos. (Guía, 2025: [blog](https://example.org/1))",
         "Paseo por la rambla. (Guía, 12/2025: [horarios 2026](https://example.org/1))",
@@ -2524,6 +2533,23 @@ def test_a_year_in_a_label_that_could_be_part_of_an_address_is_for_the_owner_to_
     assert tips
     warned = report.partition("Check before sharing")[2]
     assert "read with its sources' labels" in warned and "street address" in warned
+
+
+@pytest.mark.parametrize("when", ["12/03/1950", "1950", "12 de marzo de 1950"])
+def test_a_birth_date_split_between_the_text_and_a_source_date_drops_the_tip(atlas, when):
+    tip = f"**Gaudí** Na[ció](https://example.org/a) (Guía, {when}: [blog](https://example.org/b))"
+    tips, report = tips_of(f"### Lisboa\n\n- {tip}\n", atlas)
+
+    assert tips == []
+    assert "looks like a date of birth" in report
+
+
+def test_a_birth_word_split_round_a_source_date_drops_the_tip(atlas):
+    tip = "**Gaudí** Na (Guía, 12/03/1950: [ció](https://example.org/a))"
+    tips, report = tips_of(f"### Lisboa\n\n- {tip}\n", atlas)
+
+    assert tips == []
+    assert "looks like a date of birth" in report
 
 
 def test_a_private_word_split_by_a_link_is_flagged_once(atlas):
@@ -2741,6 +2767,15 @@ def test_a_currency_line_it_does_not_know_stops_the_render(atlas, tmp_path, caps
         "`Currency:` EUR",
         "- `Currency:` EUR",
         "`Currency:` EUR, la moneda en la que gastamos",
+        "Currency: GBP (see `notes` in the file)",
+        "Currency: `euros` for the whole trip please",
+        "- `Currency:` optional, but we spend in euros",
+        "Currency EUR",
+        "Currency - EUR",
+        "- **Currency** EUR",
+        "_Currency_ EUR",
+        "__Currency__ EUR",
+        "currency (eur)",
         "Currency: EUR\nCurrency: USD",
     ],
 )
@@ -2749,6 +2784,14 @@ def test_a_currency_line_that_would_be_ignored_stops_the_render(atlas, line):
 
     with pytest.raises(CurrencyUnknown, match=r"line \d+: .*[Cc]urrency"):
         build(text, atlas, rates=rates_file())
+
+
+@pytest.mark.parametrize("line", ["Currency GBP", "Currency is EUR", "- Currency - euros"])
+def test_a_line_that_starts_as_a_currency_line_and_is_not_one_is_reported(atlas, line):
+    data, report = run(in_currency(COSTA_SITE.read_text(encoding="utf-8"), line), atlas)
+
+    assert data
+    assert "starts with 'Currency' and is not read as the trip's currency" in report
 
 
 def below_stops(line: str) -> str:
@@ -2780,4 +2823,5 @@ def test_the_same_currency_written_twice_is_used_and_reported(atlas):
 def test_the_trip_template_itself_has_no_currency_line_that_stops_the_run():
     template = (FIXTURES.parents[2] / "trips" / "_template.md").read_text(encoding="utf-8")
 
+    assert trip_site.CURRENCY_EXPLAINED in template.splitlines()
     assert not any(trip_site.read_currency(Line(text, 1)) for text in template.splitlines())
