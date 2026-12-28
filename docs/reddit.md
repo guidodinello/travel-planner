@@ -13,7 +13,9 @@ available; the owner approved the archive route the same day (see "Decision").
   `search_threads` (the archive's keyword search in one subreddit, which is required).
   On 2026-12-16 `get_thread` worked (smoke case passed; a later run read 5 comments in 32 s,
   one retry included) and `search_threads` failed: the archive answered 422 "Timeout. Maybe
-  slow down a bit" to every keyword search tried that day.
+  slow down a bit" to every keyword search tried that day. On 2026-12-27 one more search
+  failed (HTTP 500, "Technical difficulties", the archive was down): no live keyword search has
+  worked yet.
 - Not used: DuckDuckGo. It was the first discovery path and was removed the same day (see
   "Decision").
 - Not wired: live Reddit, the official API, Devvit, PullPush, paid scrapers, any proxy.

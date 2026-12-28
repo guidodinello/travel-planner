@@ -535,8 +535,16 @@
     },
     "expect": [
       {
-        "path": "source",
+        "path": "post_status",
+        "equals": "ok"
+      },
+      {
+        "path": "title",
         "min_length": 1
+      },
+      {
+        "path": "post_date",
+        "min_length": 10
       },
       {
         "path": "comments",
