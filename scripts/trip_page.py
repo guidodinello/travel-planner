@@ -301,7 +301,9 @@ DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
-MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
+# A markdown link's address may hold one level of parentheses: .../wiki/Sintra_(Portugal).
+LINK_TARGET = r"(?:\([^()\s]*\)|[^)\s])+"
+MD_LINK = re.compile(rf"\[([^\]]*)\]\(({LINK_TARGET})\)")
 
 
 def clean(text: str) -> str:

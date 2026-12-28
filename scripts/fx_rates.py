@@ -8,7 +8,7 @@
 The base is the trip's currency, the `Currency:` line of its `## Page` (USD when there is
 none); trip_site.py refuses a copy made against another base. The codes are the currencies of
 the trip's prices other than the base; trip_site.py's report names any price whose currency has
-no rate in the copy.
+no rate in the copy. Each run replaces the whole copy: pass every code again, not only a new one.
 
 The trip site converts its prices to the base at these rates (scripts/trip_site.py, "The rates
 file"). The page cannot ask a rates service and trip_site.py reads no network, so the rates are
@@ -16,7 +16,7 @@ a copy, made here before each render.
 
 One request to Frankfurter's v2 API, `https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,UYU`:
 each currency's rate against the base, with that rate's own date. The request carries the currency
-codes and nothing else; the trip file is not read. Frankfurter blends the rates that
+codes and nothing else; the trip file must exist but is not read. Frankfurter blends the rates that
 central banks publish (https://frankfurter.dev): a reference rate, not what a bank or a card
 charges. Its v1 API, and the `frankfurter` MCP server, which reads it, have no UYU.
 
@@ -30,6 +30,7 @@ Every rate asked for must be in the answer. A code Frankfurter does not know is 
 """
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -144,6 +145,9 @@ def main(argv: list[str] | None = None, get: Callable[[str], bytes] = fetch) -> 
         print(f"fx-rates: not a currency code other than {base}: {', '.join(bad)}", file=sys.stderr)
         return 2
 
+    if not args.trip.is_file():
+        print(f"fx-rates: no such trip file: {args.trip}", file=sys.stderr)
+        return 2
     stem = args.trip.with_suffix("")
     out = args.out or stem.with_name(stem.name + SUFFIX)
     if refusal := output_refusal(out):
@@ -151,7 +155,8 @@ def main(argv: list[str] | None = None, get: Callable[[str], bytes] = fetch) -> 
         return 2
     try:
         rates = parse_answer(get(url(codes, base)), codes, base)
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    # A cut or garbled answer is an HTTPException, which is not an OSError.
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
         print(
             f"fx-rates: Frankfurter could not be read ({error}); {out} unchanged", file=sys.stderr
         )

@@ -47,12 +47,12 @@ type, not where the text came from: `Safe` is made by `Screener`, or here from t
 through it (a slug of a screened name, a part of a screened price line) or from a constant.
 The tests re-check every string of the output against the rules.
 
-The JSON document (`version` 6). Dates are `yyyy-mm-dd`; x and y are in the view's own units
+The JSON document (`version` 7). Dates are `yyyy-mm-dd`; x and y are in the view's own units
 (map: 0..width by 0..height; globe: 0..size); paths are SVG path data. Fields that may be
 absent are null.
 
     {
-      "version": 6,
+      "version": 7,
       "attribution": str,               # the map data's credit, the same for every trip
       "title": str,                     # the trip file's "# " heading, before the comma
       "updated": date,                  # "Last updated:"
@@ -138,7 +138,9 @@ absent are null.
       "rates": null | {                 # the rates copy, when a price was converted with it
         "source": str,                  # "Frankfurter"
         "to": {"code": str, "name": str},   # the trip's currency: "EUR", "euros"
-        "currencies": [{"code": str, "date": date}]   # the ones used, each with its rate's date
+        "currencies": [{"code": str, "date": date, "rate": str}]   # the ones used, each with its
+                                        # rate and that rate's date: "0,92987" is how many units
+                                        # of it one unit of the trip's currency bought
       },
       "tips": [{                        # `## Tips`, one group per `###`: the route's stops in
                                         # order, then the headings that name no stop, in file order
@@ -159,8 +161,9 @@ absent are null.
     }
 
 The trip's currency is `Currency:` in `## Page`, one of PAGE_CURRENCIES' codes; with no such
-line, or the template's placeholder, it is USD. Any other value stops the run: a typo never
-becomes USD unnoticed.
+line, or the template's placeholder, it is USD. Any other value stops the run, and so do the
+line written another way (`- Currency: EUR`, `currency: EUR`) and two lines that differ: a typo
+never becomes USD unnoticed.
 
 A `converted` value is a price converted to the trip's currency at the rates copy's rate, as the
 page shows it: "≈ 354 USD", whole units, or two decimals below 10 ("≈ 2,58 USD"); a point between
@@ -168,9 +171,10 @@ thousands from 10.000 on ("≈ 29.677 USD"). It is null when the price is alread
 currency, and when it cannot be converted
 with certainty: no three-letter currency right after the leading amount, no rate for that
 currency, or a number not clearly written the trip file's way (`.` for thousands, `,` for at
-most two decimals: "14.714" is fourteen thousand, "59.63" and "1,500" are not clear). Each of
-those is listed in the run report. Only the leading amount is converted; a second amount in the
-line ("(7.357 cada una)") stays as written.
+most two decimals: "14.714" is fourteen thousand, "59.63", "0.750" and "1,500" are not clear). Nor
+is a price per litre, kg or km converted, or a number with a `.` priced per a unit not known here:
+"1.879 EUR per litre" is one euro and a bit. Each of those is listed in the run report. Only the
+leading amount is converted; a second amount in the line ("(7.357 cada una)") stays as written.
 
 A card is {"title": str | null, "text": str}: a bullet's leading bold part (`**Auto:** ...`)
 is its title. Free text carries no inline markdown: emphasis and code marks are taken out.
@@ -196,16 +200,19 @@ currency one unit of the base bought, and the date of that rate, which can diffe
 currencies. A base other than the trip's currency stops the run, since every conversion would be
 wrong. A currency with a bad entry is left out and reported. With no rates file, no usable rate,
 or no price to convert, `rates` is null, every `converted` is null and the page has no currency
-switch.
+switch. The page shows each rate next to its source and date.
 
 A tip is one bullet, `- **Lead.** Text. (Oficial: [label](https://...), [label](https://...))`:
 a bold lead, optional text, then one or more sources at the end of the line, each in brackets,
 `(Oficial: ...)`, `(Viajeros, <date or "sin fecha a la vista">: ...)` or `(Guía: ...)` (a guide, a
 blog or a company's page; a date is optional), each with markdown links. Any other label is left
-out and reported. The whole line goes through the screen first, then each piece. A tip with no
+out and reported. Sources follow each other, with a space, a comma or "y" between them. The whole
+tip goes through the screen as the page shows it, its links replaced by their labels, so a value
+split by a link is caught; then each piece does. A tip with no
 source that has an https link is left out and reported with the reason: no link, no tip (the
-owner's rule). A heading that names
-no stop is reported.
+owner's rule). A tip that still holds a template placeholder is left out and reported, unless
+nothing in it was filled in. A heading that names no stop is reported; the lines under a mistyped
+one (`###Sintra`, `#### Sintra`) are left out and reported, never read as the stop's above.
 
 Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
 Basics "Travellers".
@@ -224,7 +231,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
@@ -240,7 +247,9 @@ from trip_page import (
     HEADING3,
     ISO_DATE,
     LINK_PARAMETER_WORDS,
+    LINK_TARGET,
     MD_LINK,
+    PLACEHOLDER,
     PRICE_LINE,
     URL,
     Kind,
@@ -263,7 +272,7 @@ from trip_page import (
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "trip_site.html"
 SLOT = "__TRIP__"
-VERSION = 6
+VERSION = 7
 SITE_SUFFIX, DATA_SUFFIX, NOTES_SUFFIX = ".site.html", ".site.json", ".notes.json"
 VOTES_SUFFIX, RATES_SUFFIX = ".votes.json", ".rates.json"
 ATLAS = REPO / "node_modules" / "world-atlas"
@@ -485,13 +494,13 @@ class Screener:
                 joined = r"[\W_]*".join(words) or re.escape(key)
                 self._patterns.append((word.strip(), re.compile(rf"(?<!\w){joined}(?!\w)")))
 
-    def _check_names(self, text: str, line: int, what: str) -> None:
+    def names_in(self, text: str) -> list[str]:
         folded = fold(text)
-        for word, pattern in self._patterns:
-            if pattern.search(folded):
-                self.report.warn(
-                    line, f"{what} holds '{word}' (a traveller's name or private word)"
-                )
+        return [word for word, pattern in self._patterns if pattern.search(folded)]
+
+    def _check_names(self, text: str, line: int, what: str) -> None:
+        for word in self.names_in(text):
+            self.report.warn(line, f"{what} holds '{word}' (a traveller's name or private word)")
 
     def text(self, value: Line, what: str, dropped: str) -> Safe | None:
         """The text if it passes; `dropped` says in the report what was left out if not."""
@@ -766,18 +775,28 @@ ANY_HEADING = re.compile(r"^\s{0,3}#+\s*(.*?)\s*$")
 PAGE_HEADINGS = frozenset({SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE})
 
 
+def mark_headings(body: list[Line]) -> tuple[list[Line], set[int]]:
+    """The body with every mistyped heading (`###Sintra`, `#### Sintra`) written as a `###`, so
+    that it ends the subsection above it, and the lines those headings are on."""
+    mistyped = {
+        line.number
+        for line in body
+        if ANY_HEADING.match(line.text) and not HEADING3.match(line.text)
+    }
+    marked = [
+        Line(f"### {line.text.strip()}", line.number) if line.number in mistyped else line
+        for line in body
+    ]
+    return marked, mistyped
+
+
 def page_subsections(
     body: list[Line], report: Report
 ) -> tuple[list[tuple[Line, list[Line]]], list[int]]:
     """The `###` subsections of `## Page` that are read, and the line of every other heading
     (`### vote x`, `###Vote x`, `#### Vote x`): those are reported and the lines under them are
     left out, never counted as lines of the subsection above."""
-    marked = [
-        Line(f"### {line.text.strip()}", line.number)
-        if ANY_HEADING.match(line.text) and not HEADING3.match(line.text)
-        else line
-        for line in body
-    ]
+    marked, _ = mark_headings(body)
     found = []
     unread = []
     for heading, lines in parse_subsections(marked):
@@ -794,6 +813,37 @@ def page_subsections(
     return found, unread
 
 
+# `Currency:` as someone could write it by mistake: a bullet, bold, lowercase, indented.
+CURRENCY_LOOSE = re.compile(
+    r"^\s*(?:[-*+]\s+)?[*_]*\s*currency\s*[*_]*\s*:\s*[*_]*\s*(.*)$", re.IGNORECASE
+)
+
+
+def read_currency(line: Line) -> str | None:
+    """The code on a `Currency:` line, or None if it is another line, or one left empty or as
+    the template's placeholder. Anything else stops the run: a typo never falls back to USD
+    unnoticed."""
+    match = CURRENCY_LOOSE.match(line.text)
+    value = match.group(1).strip() if match else ""
+    # Only a `<...>` that lists currencies to pick from is the template's: `<EUR>` is a choice.
+    choices = sum(code in value for code in PAGE_CURRENCIES)
+    if not value or (re.fullmatch(r"<[^<>]*>", value) and choices > 1):
+        return None
+    if not CURRENCY_LINE.match(line.text):
+        raise CurrencyUnknown(
+            f"line {line.number}: this currency line is not written as it is read. Write "
+            f"'Currency: <code>' at the start of the line, with no bullet, bold or spaces before "
+            f"it, and one of {', '.join(PAGE_CURRENCIES)}"
+        )
+    if value not in PAGE_CURRENCIES:
+        raise CurrencyUnknown(
+            f"line {line.number}: Currency: '{value[:20]}' is not a currency the "
+            f"page knows. Write one of {', '.join(PAGE_CURRENCIES)}, or leave the "
+            f"line out for {DEFAULT_CURRENCY}"
+        )
+    return value
+
+
 def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     body = parts.get(SECTION_PAGE)
     if body is None:
@@ -803,7 +853,7 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
-    currency = DEFAULT_CURRENCY
+    currency: str | None = None
     # The fields at the top end at the first `###`. A lesser heading among them (`# nota`) does
     # not end them: a private word or a wrong currency below it would go unnoticed.
     top = next((i for i, line in enumerate(body) if line.text.startswith("###")), len(body))
@@ -820,15 +870,14 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
             total = Line(clean(match.group(1)), line.number)
         elif match := PRIVATE_WORDS.match(line.text):
             private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
-        elif (match := CURRENCY_LINE.match(line.text)) and (value := clean(match.group(1))):
-            # Left empty or as the template's placeholder, it is the default. Anything else
-            # must be a known code: a typo never falls back to USD unnoticed.
-            if value not in PAGE_CURRENCIES:
+        elif value := read_currency(line):
+            if currency not in (None, value):
                 raise CurrencyUnknown(
-                    f"line {line.number}: Currency: '{value[:20]}' is not a currency the "
-                    f"page knows. Write one of {', '.join(PAGE_CURRENCIES)}, or leave the "
-                    f"line out for {DEFAULT_CURRENCY}"
+                    f"line {line.number}: a second Currency: line says {value}, the first says "
+                    f"{currency}. Leave only one"
                 )
+            if currency == value:
+                report.note(line.number, "Currency: is written twice, with the same value")
             currency = value
     subsections, others = page_subsections(body[top:], report)
     unread += others
@@ -858,7 +907,7 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     return Page(
         total,
         private,
-        currency,
+        currency or DEFAULT_CURRENCY,
         stops,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
@@ -904,7 +953,39 @@ LEADING_AMOUNT = re.compile(
     r"^\D{0,12}?(?P<number>\d[\d.,]*)\s*(?P<currency>[A-Z]{3})?(?![A-Za-z])"
 )
 # The trip file's way, and nothing else: `.` between thousands, `,` before one or two decimals.
-CLEAR_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$")
+# No thousands start with 0: "0.750" is a decimal.
+CLEAR_NUMBER = re.compile(r"^(?:[1-9]\d{0,2}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$")
+# A price per litre, kg or km ("1.879 EUR per litre", the fuel prices' form) is not converted.
+# "metro" is not here: on a trip it is the underground.
+_MEASURE = (
+    r"(?:litros?|litres?|liters?|lts?|l|kilos?|kilogramos?|kg|gramos?|g|km|kil[oó]metros?"
+    r"|kilomet(?:er|re)s?|millas?|miles?|m[23²³]|kwh|gal[oó]n(?:es)?|gallons?)\b"
+)
+_PER_MEASURE = (
+    rf"(?:(?:/|\b(?:por|per|cada|el|al|the)\b)\s*(?:(?:cada|un|el|\d+)\s*)?|\b[ax]\s+){_MEASURE}"
+)
+PRICED_PER_MEASURE = re.compile(rf"^\s*\(?{_PER_MEASURE}", re.IGNORECASE)
+# With a `.` in the number, a measure said anywhere near it is enough to doubt it. Without one
+# the amount is clear, and "450 EUR, km ilimitados" is a price like any other.
+MEASURE_NEAR = re.compile(rf"^\W*{_MEASURE}|{_PER_MEASURE}", re.IGNORECASE)
+MEASURE_BEFORE = re.compile(rf"\b{_MEASURE}", re.IGNORECASE)
+# What else a price can be per, with a `.` that is still between thousands: nights, people, the
+# whole trip. Any other unit leaves the `.` in doubt.
+PER_ANYTHING = re.compile(r"(?:/|\b(?:por|per)\b)\s*(?P<unit>.*)$", re.IGNORECASE)
+_COUNT = (
+    r"(?:\d+|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|two|three|four|five|six|seven"
+    r"|eight|nine|ten)"
+)
+KNOWN_UNIT = re.compile(
+    rf"^(?:(?:la|las|el|los|una?|cada|tod[oa]s?|the|one|all|{_COUNT})\s+)*"
+    rf"(?:noches?|nights?|d[ií]as?|days?|semanas?|weeks?|mes(?:es)?|months?|personas?|persons?"
+    rf"|people|parejas?|adult[oa]s?|adults?|niñ[oa]s?|child|children|pasajer[oa]s?|passengers?"
+    rf"|cabeza|viajes?|trips?|tramos?|trayectos?|habitaci[oó]n(?:es)?|rooms?|autos?|coches?|cars?"
+    rf"|(?:tod[oa]s?|{_COUNT})(?!\s+\w))\b",
+    re.IGNORECASE,
+)
+# A rate outside this is a broken copy, not a currency.
+RATE_RANGE = (Decimal("1e-9"), Decimal("1e9"))
 CENTS_BELOW = Decimal(10)  # below 10 units, two decimals; from 10, whole units
 GROUPED_FROM = 10_000  # "14.714", but "2436": four digits take no thousands point
 
@@ -923,6 +1004,23 @@ def spanish(value: Decimal) -> str:
     return f"{whole},{cents}" if cents else whole
 
 
+def unit_doubt(number: str, before: str, after: str) -> str | None:
+    """Why the words round an amount leave it uncertain, or None: `before` and `after` are the
+    text on each side of the number and its currency."""
+    measured = "a price per litre, kg, km or the like"
+    if PRICED_PER_MEASURE.match(after):
+        return measured
+    if "." in number:
+        if MEASURE_BEFORE.search(before) or MEASURE_NEAR.search(after):
+            return measured
+        rest = after.partition("(")[0]
+        while match := PER_ANYTHING.search(rest):
+            rest = match.group("unit")
+            if not KNOWN_UNIT.match(rest):
+                return f"'{number}' is per a unit not known, its '.' could be a decimal"
+    return None
+
+
 @dataclass(slots=True)
 class Converter:
     """A price's leading amount in the trip's currency (`base`), or None and a report line
@@ -933,6 +1031,7 @@ class Converter:
     rates: dict[str, Rate]
     report: Report
     used: set[str] = field(default_factory=set)
+    refused: bool = False  # a price in another currency was left as written
 
     def convert(self, text: str, line: int) -> Safe | None:
         match = LEADING_AMOUNT.match(text)
@@ -941,19 +1040,31 @@ class Converter:
             return None
         if match is None or currency is None:
             reason = "no currency right after its amount" if match else "it starts with no amount"
-        elif currency not in self.rates:
+            self.report.note(
+                line, f"price not converted to {self.base} ({reason}), shown as written"
+            )
+            return None
+        number = match.group("number")
+        if currency not in self.rates:
             reason = f"the rates copy has no rate for {currency}"
-        elif not CLEAR_NUMBER.match(match.group("number")):
-            reason = f"'{match.group('number')}' is not clearly written as 1.234,56"
+        elif not CLEAR_NUMBER.match(number):
+            reason = f"'{number}' is not clearly written as 1.234,56"
+        elif doubt := unit_doubt(number, text[: match.start("number")], text[match.end() :]):
+            reason = doubt
         else:
-            self.used.add(currency)
-            number = Decimal(match.group("number").replace(".", "").replace(",", "."))
-            value = number / self.rates[currency].per_unit
-            step = Decimal("0.01") if value < CENTS_BELOW else Decimal(1)
-            rounded = value.quantize(step, ROUND_HALF_UP)
-            if rounded >= CENTS_BELOW:
-                rounded = value.quantize(Decimal(1), ROUND_HALF_UP)
-            return Safe(f"≈ {spanish(rounded)} {self.base}")
+            try:
+                amount = Decimal(number.replace(".", "").replace(",", "."))
+                value = amount / self.rates[currency].per_unit
+                step = Decimal("0.01") if value < CENTS_BELOW else Decimal(1)
+                rounded = value.quantize(step, ROUND_HALF_UP)
+                if rounded >= CENTS_BELOW:
+                    rounded = value.quantize(Decimal(1), ROUND_HALF_UP)
+            except DecimalException:
+                reason = "its amount is too long to be a price"
+            else:
+                self.used.add(currency)
+                return Safe(f"≈ {spanish(rounded)} {self.base}")
+        self.refused = True
         self.report.note(line, f"price not converted to {self.base} ({reason}), shown as written")
         return None
 
@@ -965,7 +1076,12 @@ class Converter:
             "source": self.source,
             "to": {"code": Safe(self.base), "name": Safe(PAGE_CURRENCIES[self.base])},
             "currencies": [
-                {"code": Safe(code), "date": self.rates[code].day} for code in sorted(self.used)
+                {
+                    "code": Safe(code),
+                    "date": self.rates[code].day,
+                    "rate": Safe(spanish(self.rates[code].per_unit)),
+                }
+                for code in sorted(self.used)
             ],
         }
 
@@ -994,7 +1110,8 @@ def read_rates(text: str, screener: Screener, base: str) -> Converter | None:
     if document["base"] != base:
         raise RatesUnreadable(
             f"the rates copy is against {document['base']}, the trip's currency is {base}: "
-            f"write it again with scripts/fx_rates.py <trip.md> --base {base} <codes>"
+            f"write it again with scripts/fx_rates.py <trip.md> --base {base} <codes>, or move "
+            f"it aside to render without the currency switch"
         )
     report = screener.report
     source = screen_copied(
@@ -1014,6 +1131,8 @@ def read_rates(text: str, screener: Screener, base: str) -> Converter | None:
         # JSON's NaN and Infinity are read as floats, never as Decimal: refused here too.
         elif isinstance(rate, bool) or not isinstance(rate, Decimal | int) or not rate > 0:
             report.notes.append(f"rates file, {code}: left out: its rate is not a positive number")
+        elif not RATE_RANGE[0] <= rate <= RATE_RANGE[1]:
+            report.notes.append(f"rates file, {code}: left out: no currency has such a rate")
         elif day is None:
             report.notes.append(f"rates file, {code}: left out: its date is not yyyy-mm-dd")
         else:
@@ -1573,13 +1692,17 @@ def votes_copy_json(text: str, votes: list[dict], screener: Screener) -> date | 
 # --------------------------------------------------------------------------------------
 
 TIP = re.compile(r"^\*\*(?P<lead>[^*]+?)\*\*\s*(?P<rest>.*)$")
-_LINK = r"\[[^\]]*\]\([^)\s]+\)"
+_LINK = rf"\[[^\]]*\]\({LINK_TARGET}\)"
 # One source at the end of a tip: `(Oficial: [a](...), [b](...))` or
 # `(Viajeros, mayo de 2024: [c](...))`.
-TIP_SOURCE = re.compile(
+_SOURCE = (
     rf"\((?P<kind>[^(),:\[\]]+?)\s*(?:,\s*(?P<when>[^():\[\]]+?))?\s*:\s*"
-    rf"(?P<links>{_LINK}(?:\s*,\s*{_LINK})*)\s*\)\s*$"
+    rf"(?P<links>{_LINK}(?:\s*,\s*{_LINK})*)\s*\)"
 )
+TIP_SOURCE = re.compile(rf"{_SOURCE}\s*$")
+SOURCE_ANYWHERE = re.compile(_SOURCE)
+# What may be written between one source and the next, besides a space.
+BETWEEN_SOURCES = re.compile(r"(?:\s*[,;])?(?:\s+[ye])?\s*$")
 # The labels a trip file writes, folded: "Guía" is read as "guia".
 SOURCE_KINDS = {
     "oficial": SourceKind.OFFICIAL,
@@ -1588,6 +1711,18 @@ SOURCE_KINDS = {
 }
 KIND_LABELS = "'Oficial', 'Viajeros' or 'Guía'"
 NO_LABEL = "enlace"
+LABEL_WORDS = re.compile(r"\b(?:oficial|viajeros|gu[ií]a)\b", re.IGNORECASE)
+# Stands for a link while the words round it are read. A private-use character: it is no letter,
+# space or mark, and one written in the trip file is taken out first.
+LINK_MARK = "\ue000"
+
+
+def unfilled(text: str) -> bool:
+    """A bullet still as the template has it: placeholders and a source's label, no word more."""
+    rest, placeholders = PLACEHOLDER.subn(" ", text)
+    if not text.strip():
+        return True
+    return placeholders > 0 and not re.search(r"\w", LABEL_WORDS.sub(" ", rest))
 
 
 def https_link(text: str, line: int, dropped: str, screener: Screener) -> dict | None:
@@ -1602,13 +1737,17 @@ def https_link(text: str, line: int, dropped: str, screener: Screener) -> dict |
 def tip_text(text: str, line: int, screener: Screener) -> list[dict]:
     """The text after a tip's lead, in pieces: plain text, and the links written inside it."""
     pieces: list[dict] = []
-    at = 0
-    for match in [*MD_LINK.finditer(text), None]:
-        words = text[at : match.start() if match else len(text)]
+    text = text.replace(LINK_MARK, "")
+    links = [*MD_LINK.finditer(text), None]
+    # The marks go before the split: `**[mapa](...)** antes` has its space after the `**`.
+    segments = plain(MD_LINK.sub(LINK_MARK, text)).split(LINK_MARK)
+    for words, match in zip(segments, links, strict=True):
         safe = screener.text(
             Line(words.strip(), line), "a tip's text", "tip's text dropped, the tip stays"
         )
-        if safe is not None:
+        if words.isspace() and pieces and match:
+            pieces.append({"text": Safe(" "), "link": None})
+        elif safe is not None:
             # Each piece is trimmed by the screen: the spaces between pieces are put back.
             before = " " if words[:1].isspace() and pieces else ""
             after = " " if words[-1:].isspace() and match else ""
@@ -1623,7 +1762,6 @@ def tip_text(text: str, line: int, screener: Screener) -> list[dict]:
             Line(match.group(1).strip(), line), "a tip's text", "a link's words in a tip dropped"
         ):
             pieces.append({"text": label, "link": None})
-        at = match.end()
     return pieces
 
 
@@ -1642,6 +1780,15 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
     while source := TIP_SOURCE.search(rest):
         found.insert(0, source)
         rest = rest[: source.start()].rstrip()
+        # "(Oficial: ...), (Viajeros: ...)": the comma goes only when a source comes before it.
+        before = BETWEEN_SOURCES.sub("", rest)
+        if TIP_SOURCE.search(before):
+            rest = before
+    # As the page shows it, each link as its label: a value split by links is whole here.
+    shown = plain(without_addresses(line.text[: match.start("rest")] + rest))
+    if reason := text_reason(shown):
+        report.omit(line.number, "tip dropped", reason)
+        return None
     lead = screener.text(Line(match.group("lead"), line.number), "a tip's lead", "tip dropped")
     if lead is None:
         return None
@@ -1667,6 +1814,10 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
             for written in MD_LINK.finditer(source.group("links"))
             if (link := https_link(written.group(0), line.number, "a tip's link", screener))
         ]
+        labels = " ".join(link["link_label"].text for link in links if link["link_label"])
+        if reason := text_reason(labels):
+            report.omit(line.number, "tip dropped (its links' labels, read together)", reason)
+            return None
         if links:
             sources.append({"kind": kind, "when": when, "links": links})
         else:
@@ -1679,16 +1830,50 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
         )
         report.note(line.number, f"tip left out: {why} (no link, no tip)")
         return None
-    return {"lead": lead, "text": tip_text(rest, line.number, screener), "sources": sources}
+    if any(fold(s.group("kind").strip()) in SOURCE_KINDS for s in SOURCE_ANYWHERE.finditer(rest)):
+        report.note(
+            line.number, "a source before the end of the tip's line is shown as text, not a source"
+        )
+    pieces = tip_text(rest, line.number, screener)
+    # Once more on what is written: a piece left out can join the ones on each side of it.
+    written = f"{lead.text} {''.join(piece['text'].text for piece in pieces)}"
+    if reason := text_reason(written):
+        report.omit(line.number, "tip dropped", reason)
+        return None
+    flagged = {
+        w for part in (lead, *(p["text"] for p in pieces)) for w in screener.names_in(part.text)
+    }
+    for word in dict.fromkeys(screener.names_in(shown) + screener.names_in(written)):
+        if word not in flagged:
+            report.warn(
+                line.number,
+                f"a tip, read across its links, holds '{word}' (a traveller's name or private "
+                "word)",
+            )
+    return {"lead": lead, "text": pieces, "sources": sources}
 
 
 def tips_json(parts: dict[str, list[Line]], stops: list[Stop], screener: Screener) -> list[dict]:
     """The `## Tips` groups: the route's stops in order, then the headings that name no stop."""
     report = screener.report
     groups: dict[str, dict] = {}
-    for heading, lines in parse_subsections(parts.get(SECTION_TIPS, [])):
+    body, mistyped = mark_headings(parts.get(SECTION_TIPS, []))
+    for heading, lines in parse_subsections(body):
+        if heading.number in mistyped:
+            report.note(
+                heading.number,
+                "a heading of '## Tips' that is not read, the tips under it are left out: a "
+                "stop's is '### <stop>'",
+            )
+            continue
         written = clean(heading.text)
-        if not written:  # the template's placeholder
+        if not written:  # the template's placeholder, or nothing
+            if any((b := BULLET.match(line.text)) and not unfilled(b.group(1)) for line in lines):
+                report.note(
+                    heading.number,
+                    "tips left out: the heading above them names no stop, it is empty or still "
+                    "the template's placeholder",
+                )
             continue
         name = screener.text(
             Line(written, heading.number), "a tips heading", "tips under this heading dropped"
@@ -1702,9 +1887,15 @@ def tips_json(parts: dict[str, list[Line]], stops: list[Stop], screener: Screene
             bullet = BULLET.match(line.text)
             if not bullet:
                 report.note(line.number, "a line under a tips heading that is not read")
-            elif clean(bullet.group(1)) and (
-                tip := tip_json(Line(bullet.group(1), line.number), screener)
-            ):
+            elif unfilled(bullet.group(1)):
+                continue
+            elif not clean(bullet.group(1)):
+                report.note(
+                    line.number,
+                    "tip left out: it still holds a placeholder, text between < and > (a web "
+                    "address is written [label](https://...))",
+                )
+            elif tip := tip_json(Line(bullet.group(1), line.number), screener):
                 tips.append(tip)
         if not tips:
             continue
@@ -2402,6 +2593,11 @@ def build(
         used = ", ".join(f"{c['code'].text} of {c['date']}" for c in rates_json["currencies"])
         report.notes.append(
             f"prices in {page.currency} at {rates_json['source'].text} rates: {used}"
+        )
+    elif fx and fx.refused:
+        report.notes.append(
+            "rates file read, but no price could be converted with it (each is reported): the "
+            "page has no currency switch"
         )
     elif fx:
         report.notes.append(
