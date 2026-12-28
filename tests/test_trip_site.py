@@ -1860,6 +1860,21 @@ def converter(report: Report) -> Converter:
         ("14.714 UYU por persona y por noche", "≈ 354 USD"),
         ("14.714 UYU por los dos, sin cena", "≈ 354 USD"),
         ("450 EUR, km ilimitados", "≈ 484 USD"),
+        ("1.250 EUR ida/vuelta", "≈ 1344 USD"),
+        ("1.250 EUR ida y vuelta", "≈ 1344 USD"),
+        ("1.250 EUR por Iberia", "≈ 1344 USD"),
+        ("1.250 EUR per night, taxes/fees included", "≈ 1344 USD"),
+        ("1.250 EUR la noche", "≈ 1344 USD"),
+        ("1.250 EUR cada uno", "≈ 1344 USD"),
+        ("1.250 EUR each", "≈ 1344 USD"),
+        ("1.250 EUR each way", "≈ 1344 USD"),
+        ("1.250 EUR el 15 de marzo", "≈ 1344 USD"),
+        ("1.250 EUR (por persona, ida y vuelta)", "≈ 1344 USD"),
+        ("1.250 EUR (reservado por internet)", "≈ 1344 USD"),
+        ("14.714 UYU, a un km del centro", "≈ 354 USD"),
+        ("450 EUR, sin cargo por km", "≈ 484 USD"),
+        ("450 EUR por semana, por km extra 0,20", "≈ 484 USD"),
+        ("aprox. 500 EUR", "≈ 538 USD"),
         ("450 EUR por 3 días, el km extra 0,20", "≈ 484 USD"),
         ("1.250 EUR por 7 días, km ilimitados", "≈ 1344 USD"),
         ("Metro 2,40 EUR", "≈ 2,58 USD"),  # the underground, not a length
@@ -1877,6 +1892,7 @@ def test_a_price_clearly_written_the_trip_files_way_is_converted(price, usd):
     assert report.notes == []
 
 
+UNKNOWN = "'1.879' is per a unit not known, its '.' could be a decimal"
 MEASURE = "a price per litre, kg, km or the like"
 
 
@@ -1892,6 +1908,23 @@ MEASURE = "a price per litre, kg, km or the like"
         ("1.879 EUR per litre", MEASURE),
         ("1.879 EUR per litre, petrol self-service", MEASURE),
         ("1.879 EUR por litro", MEASURE),
+        ("1.879 EUR (1 litro)", MEASURE),
+        (".750 EUR", "'.750' is not clearly written as 1.234,56"),
+        ("unos .750 EUR", "'.750' is not clearly written as 1.234,56"),
+        ("1.879 EUR un litro", MEASURE),
+        ("1.879 EUR each litre", MEASURE),
+        ("1.879 EUR for one litre", MEASURE),
+        ("2,40 EUR un litro", MEASURE),
+        ("2,40 EUR (nafta, por litro)", MEASURE),
+        ("2,40 EUR, por litro", MEASURE),
+        ("1.879 EUR cada botella", UNKNOWN),
+        ("1.879 EUR la unidad", UNKNOWN),
+        ("1.879 EUR (por unidad)", UNKNOWN),
+        ("1.879 EUR (vino, por unidad)", UNKNOWN),
+        ("1.879 EUR por Unidad", UNKNOWN),
+        ("1.879 EUR /unidad", UNKNOWN),
+        ("1.879 EUR la botella", UNKNOWN),
+        ("1.879 EUR cada frasco", UNKNOWN),
         ("1.879 EUR a litre", MEASURE),
         ("1.879 EUR x litro", MEASURE),
         ("2,40 EUR por litro", MEASURE),
@@ -2028,6 +2061,16 @@ def test_when_no_price_could_be_converted_the_report_does_not_say_none_needed_it
 
     assert data["rates"] is None
     assert "the rates copy has no rate for UYU" in report
+    assert "no price needed it" not in report
+    assert "no price could be converted with it" in report
+
+
+@pytest.mark.parametrize("price", ["45 €", "EUR 45", "US$ 40"])
+def test_a_price_with_no_readable_currency_is_not_said_to_need_no_rate(atlas, price):
+    text = trip(TWO_STOPS, more=f"Total: {price}")
+    _, report = run_with_rates(text, atlas, rates_file())
+
+    assert "price not converted" in report
     assert "no price needed it" not in report
     assert "no price could be converted with it" in report
 
@@ -2395,6 +2438,94 @@ def test_a_value_split_between_the_lead_and_the_text_or_the_labels_drops_the_tip
         assert "tip dropped" in report
 
 
+@pytest.mark.parametrize(
+    "tip",
+    [
+        "(Oficial: [QWK](https://example.org/1), [RTP](https://example.org/2))",
+        "(Oficial: [horarios](https://example.org/0), [QWK](https://example.org/1), "
+        "[RTP](https://example.org/2), [mapa](https://example.org/3))",
+        "(Oficial: [QWK](https://example.org/1)) (Guía: [RTP](https://example.org/2))",
+        "Hoy 4111 11 (Oficial: [11 1111](https://example.org/1))",
+        "Código QWK (Oficial: [RTP](https://example.org/1))",
+        "(Oficial: [4111 11](https://example.org/1)) (Guía: [11 1111](https://example.org/2))",
+        "(Guía, 4111 11: [11 1111](https://example.org/1))",
+        "Es en calle Falsa (Oficial: [1234](https://example.org/1))",
+        "Es en calle Falsa (Oficial: [2024](https://example.org/1))",
+        "Mi pasaporte es (Oficial: [AB1](https://example.org/1), [2345](https://example.org/2))",
+    ],
+)
+def test_a_value_split_among_the_text_and_the_sources_drops_the_tip(atlas, tip):
+    tips, report = tips_of(f"### Lisboa\n\n- **Pago.** {tip}\n", atlas)
+
+    assert tips == []
+    assert "tip dropped (its text and its sources, read together): " in report
+
+
+@pytest.mark.parametrize(
+    "tip",
+    [
+        "La tarjeta recargable sale menos. (Oficial: [tarifas](https://example.org/1)) "
+        "(Viajeros, marzo de 2025: [foro](https://example.org/2))",
+        "Llevar el pasaporte. (Oficial, 2026-12-16: [requisitos 2026](https://example.org/1), "
+        "[web](https://example.org/2))",
+        "Comer lejos de la avenida. (Viajeros, 12 de mayo de 2024: [foro](https://example.org/1))",
+        "Paseo por la rambla. (Guía, 2025: [blog](https://example.org/1))",
+        "La tarjeta sale menos. (Guía, 2025: [blog](https://example.org/1))",
+        "Paseo por la rambla. (Guía, 12/2025: [horarios 2026](https://example.org/1))",
+    ],
+)
+def test_the_date_of_a_source_does_not_drop_a_tip_that_is_fine(atlas, tip):
+    tips, report = tips_of(f"### Lisboa\n\n- **Dato.** {tip}\n", atlas)
+
+    assert len(tips[0]["tips"]) == 1
+    assert "tip dropped" not in report
+
+
+@pytest.mark.parametrize(
+    "tip",
+    [
+        "(Oficial: [Villa](https://example.org/a), [Rosa](https://example.org/b))",
+        "(Oficial: [Villa](https://example.org/a)) (Guía: [Rosa](https://example.org/b))",
+        "En Villa (Oficial: [Rosa](https://example.org/b))",
+        "(Oficial: [ver](https://example.org/a), [Villa Ro](https://example.org/b), "
+        "[sa](https://example.org/c))",
+    ],
+)
+def test_a_private_word_split_among_the_text_and_the_sources_is_flagged_once(atlas, tip):
+    text = with_tips(f"### Lisboa\n\n- **Cena.** {tip}\n").replace(
+        "## Page\n", "## Page\n\nPrivate words: Villa Rosa\n", 1
+    )
+    data, report = run(text, atlas)
+
+    assert data["tips"]
+    assert report.count("holds 'Villa Rosa'") == 1
+
+
+def test_a_value_split_between_the_lead_and_a_source_is_caught(atlas):
+    tips, report = tips_of(
+        "### Lisboa\n\n- **Código QWK** (Oficial: [RTP](https://example.org/1))\n", atlas
+    )
+    assert tips == []
+    assert "tip dropped" in report
+
+    text = with_tips("### Lisboa\n\n- **Villa Ro** (Oficial: [sa](https://example.org/1))\n")
+    text = text.replace("## Page\n", "## Page\n\nPrivate words: Villa Rosa\n", 1)
+    data, report = run(text, atlas)
+    assert data["tips"]
+    assert report.count("holds 'Villa Rosa'") == 1
+
+
+def test_a_year_in_a_label_that_could_be_part_of_an_address_is_for_the_owner_to_approve(atlas):
+    tips, report = tips_of(
+        "### Lisboa\n\n- **Dato.** Es en calle Falsa (Oficial: [casa 1950](https://example.org/1))\n",
+        atlas,
+    )
+
+    assert tips
+    warned = report.partition("Check before sharing")[2]
+    assert "read with its sources' labels" in warned and "street address" in warned
+
+
 def test_a_private_word_split_by_a_link_is_flagged_once(atlas):
     text = with_tips(
         f"### Lisboa\n\n- **Cena.** En Villa [Rosa](https://example.org/r) hoy. {OFFICIAL}\n"
@@ -2468,7 +2599,10 @@ def test_a_tip_with_a_leftover_placeholder_is_left_out_and_reported(atlas, left)
     assert "tip left out: it still holds a placeholder" in report
 
 
-@pytest.mark.parametrize("heading", ["###Sintra", "#### Sintra", "# Sintra"])
+@pytest.mark.parametrize(
+    "heading",
+    ["###Sintra", "#### Sintra", "# Sintra", "    ### Sintra", "\t### Sintra", "> ### Sintra"],
+)
 def test_tips_under_a_mistyped_heading_never_go_to_the_stop_above(atlas, heading):
     tips, report = tips_of(
         f"### Lisboa\n\n- **Uno.** {OFFICIAL}\n\n{heading}\n\n- **Dos.** {OFFICIAL}\n", atlas
@@ -2483,9 +2617,11 @@ def test_tips_under_a_mistyped_first_heading_or_the_placeholder_are_reported(atl
     assert tips == []
     assert "a heading of '## Tips' that is not read" in report
 
-    tips, report = tips_of(f"### <Parada>\n\n- **Uno.** {OFFICIAL}\n", atlas)
-    assert tips == []
-    assert "tips left out: the heading above them names no stop" in report
+    for bullet in ("-", "*", "+"):
+        for heading in ("### <Parada>", "### "):
+            tips, report = tips_of(f"{heading}\n\n{bullet} **Uno.** {OFFICIAL}\n", atlas)
+            assert tips == []
+            assert "tips left out: the heading above them names no stop" in report
 
 
 # ---------------------------------------------------------------------------------------
@@ -2600,6 +2736,11 @@ def test_a_currency_line_it_does_not_know_stops_the_render(atlas, tmp_path, caps
         "- **Currency**: EUR",
         "currency: EUR",
         "  Currency: EUR",
+        "> Currency: EUR",
+        "1. Currency: EUR",
+        "`Currency:` EUR",
+        "- `Currency:` EUR",
+        "`Currency:` EUR, la moneda en la que gastamos",
         "Currency: EUR\nCurrency: USD",
     ],
 )
@@ -2608,6 +2749,24 @@ def test_a_currency_line_that_would_be_ignored_stops_the_render(atlas, line):
 
     with pytest.raises(CurrencyUnknown, match=r"line \d+: .*[Cc]urrency"):
         build(text, atlas, rates=rates_file())
+
+
+def below_stops(line: str) -> str:
+    """The Costa trip with `line` below its `### Stops` heading."""
+    text = COSTA_SITE.read_text(encoding="utf-8")
+    assert text.count("### Waypoints\n") == 1
+    return text.replace("### Waypoints\n", f"{line}\n\n### Waypoints\n")
+
+
+def test_a_currency_line_below_a_heading_is_read_and_reported(atlas):
+    data, report = run_with_rates(
+        below_stops("Currency: EUR"), atlas, rates_file(EUR_RATES, base="EUR")
+    )
+
+    assert data["rates"]["to"]["code"] == "EUR"
+    assert "Currency: EUR is read, but its place is above the first '###' heading" in report
+    with pytest.raises(CurrencyUnknown):
+        build(below_stops("- Currency: EUR"), atlas)
 
 
 def test_the_same_currency_written_twice_is_used_and_reported(atlas):

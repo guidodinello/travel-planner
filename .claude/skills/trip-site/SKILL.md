@@ -170,7 +170,12 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      leading amount, a rate for it, and the number written the trip file's way (`14.714` for
      thousands, `2,40` for decimals). Anything else is shown as written and reported as `price
      not converted to <currency> (...)`; `no rate for XYZ` means running `fx_rates.py` again with
-     that code and every other one the page uses. A price per litre, kg or km is never converted.
+     that code and every other one the page uses. A price per litre, kg or km is not converted
+     when the unit comes right after the currency or opens a clause after it (`2,40 EUR por litro`,
+     `2,40 EUR (nafta, por litro)`). A number with a `.` is not converted either when a measure is
+     named near it, or when it is per anything but nights, days, people, rooms, cars or trips
+     (`1.879 EUR la unidad`). With no unit, `1.879 EUR` is read as 1879, and so it is with a
+     capitalised name after `por`, which is read as who sells it (`por Iberia`).
      A number such as `59.63` is not guessed: if the owner wants it converted, write it the trip
      file's way in the trip file and render again.
 
