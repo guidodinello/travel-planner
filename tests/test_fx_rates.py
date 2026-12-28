@@ -3,6 +3,7 @@
 Every path written is in pytest's temporary folder, outside the repo.
 """
 
+import http.client
 import json
 import urllib.error
 from pathlib import Path
@@ -20,6 +21,13 @@ GOOD = json.dumps(
 OLD = '{"source": "Frankfurter", "base": "USD", "rates": {}}\n'
 
 
+def trip_in(folder: Path) -> str:
+    """A trip file there: the script asks that it exists and does not read it."""
+    trip = folder / "x.md"
+    trip.touch()
+    return str(trip)
+
+
 def answering(body: bytes, asked: list[str] | None = None):
     """A stand-in for the request: records the address and returns `body`."""
 
@@ -34,7 +42,7 @@ def answering(body: bytes, asked: list[str] | None = None):
 def test_a_good_answer_is_written_with_each_currencys_own_date(tmp_path, capsys):
     out, asked = tmp_path / "x.rates.json", []
 
-    status = main([str(tmp_path / "x.md"), "uyu", "EUR"], answering(GOOD, asked))
+    status = main([trip_in(tmp_path), "uyu", "EUR"], answering(GOOD, asked))
 
     assert status == 0
     assert asked == ["https://api.frankfurter.dev/v2/rates?base=USD&quotes=EUR,UYU"]
@@ -47,7 +55,10 @@ def test_a_good_answer_is_written_with_each_currencys_own_date(tmp_path, capsys)
         },
     }
     assert f"wrote 2 rates against USD to {out}" in capsys.readouterr().out
-    assert [p.name for p in tmp_path.iterdir()] == ["x.rates.json"]  # no temporary file left
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "x.md",
+        "x.rates.json",
+    ]  # no temporary file left
 
 
 def test_the_request_carries_the_currency_codes_and_nothing_else():
@@ -59,10 +70,7 @@ def test_the_answers_own_usd_line_is_not_kept(tmp_path):
         json.loads(GOOD) + [{"date": "2026-12-16", "base": "USD", "quote": "USD", "rate": 1.0}]
     ).encode()
 
-    assert (
-        main([str(tmp_path / "x.md"), "EUR", "--out", str(tmp_path / "r.json")], answering(body))
-        == 0
-    )
+    assert main([trip_in(tmp_path), "EUR", "--out", str(tmp_path / "r.json")], answering(body)) == 0
     assert list(json.loads((tmp_path / "r.json").read_text())["rates"]) == ["EUR"]
 
 
@@ -94,12 +102,12 @@ def test_an_odd_answer_exits_1_and_leaves_the_file_untouched(tmp_path, capsys, b
     out = tmp_path / "x.rates.json"
     out.write_text(OLD, encoding="utf-8")
 
-    status = main([str(tmp_path / "x.md"), "EUR", "UYU"], answering(body))
+    status = main([trip_in(tmp_path), "EUR", "UYU"], answering(body))
 
     assert status == 1
     assert said in capsys.readouterr().err
     assert out.read_text(encoding="utf-8") == OLD
-    assert [p.name for p in tmp_path.iterdir()] == ["x.rates.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.md", "x.rates.json"]
 
 
 @pytest.mark.parametrize(
@@ -108,6 +116,8 @@ def test_an_odd_answer_exits_1_and_leaves_the_file_untouched(tmp_path, capsys, b
         urllib.error.URLError("HTTP 422: invalid currency: XYZ"),
         TimeoutError("timed out"),
         ConnectionResetError("reset"),
+        http.client.IncompleteRead(b"[{"),
+        http.client.BadStatusLine("garbled"),
     ],
 )
 def test_a_failed_request_exits_1_and_leaves_the_file_untouched(tmp_path, capsys, error):
@@ -117,7 +127,7 @@ def test_a_failed_request_exits_1_and_leaves_the_file_untouched(tmp_path, capsys
     def failing(address: str) -> bytes:
         raise error
 
-    assert main([str(tmp_path / "x.md"), "EUR"], failing) == 1
+    assert main([trip_in(tmp_path), "EUR"], failing) == 1
     assert "Frankfurter could not be read" in capsys.readouterr().err
     assert out.read_text(encoding="utf-8") == OLD
 
@@ -126,7 +136,7 @@ def test_a_failed_request_exits_1_and_leaves_the_file_untouched(tmp_path, capsys
 def test_a_code_that_is_not_another_currency_is_refused_before_asking(tmp_path, capsys, code):
     asked: list[str] = []
 
-    assert main([str(tmp_path / "x.md"), "EUR", code], answering(GOOD, asked)) == 2
+    assert main([trip_in(tmp_path), "EUR", code], answering(GOOD, asked)) == 2
     assert asked == []
     assert "not a currency code other than USD" in capsys.readouterr().err
 
@@ -154,9 +164,7 @@ EUR_BASED = json.dumps(
 def test_rates_against_the_trips_currency_are_asked_for_and_written(tmp_path, capsys):
     out, asked = tmp_path / "x.rates.json", []
 
-    status = main(
-        [str(tmp_path / "x.md"), "--base", "eur", "USD", "UYU"], answering(EUR_BASED, asked)
-    )
+    status = main([trip_in(tmp_path), "--base", "eur", "USD", "UYU"], answering(EUR_BASED, asked))
 
     assert status == 0
     assert asked == ["https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,UYU"]
@@ -175,7 +183,7 @@ def test_an_answer_against_another_base_than_asked_is_odd(tmp_path, capsys):
     out = tmp_path / "x.rates.json"
     out.write_text(OLD, encoding="utf-8")
 
-    assert main([str(tmp_path / "x.md"), "--base", "EUR", "UYU"], answering(GOOD)) == 1
+    assert main([trip_in(tmp_path), "--base", "EUR", "UYU"], answering(GOOD)) == 1
     assert "its base is not EUR" in capsys.readouterr().err
     assert out.read_text(encoding="utf-8") == OLD
 
@@ -190,6 +198,15 @@ def test_an_answer_against_another_base_than_asked_is_odd(tmp_path, capsys):
 def test_a_bad_base_or_the_base_as_a_quote_is_refused_before_asking(tmp_path, capsys, argv, said):
     asked: list[str] = []
 
-    assert main([str(tmp_path / "x.md"), *argv], answering(EUR_BASED, asked)) == 2
+    assert main([trip_in(tmp_path), *argv], answering(EUR_BASED, asked)) == 2
     assert asked == []
     assert said in capsys.readouterr().err
+
+
+def test_a_mistyped_trip_path_is_refused_before_asking(tmp_path, capsys):
+    asked: list[str] = []
+
+    assert main([str(tmp_path / "typo.md"), "EUR"], answering(GOOD, asked)) == 2
+    assert asked == []
+    assert "no such trip file" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []

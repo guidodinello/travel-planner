@@ -222,7 +222,7 @@ Invented: tips for the trip site's Tips tab. This paragraph is for the owner and
 
 ### Sintra
 
-- **Sacar antes la entrada del palacio.** Se agota los fines de semana. (Oficial: [horarios](https://example.org/sintra/horarios), [reglas](https://example.org/sintra/reglas))
+- **Sacar antes la entrada del palacio.** Se agota los fines de semana. (Oficial, 2026-12-16: [horarios](https://example.org/sintra/horarios), [reglas](https://example.org/sintra/reglas))
 - **El bus 434 va lleno al mediodía.** Conviene salir temprano, mirá el [mapa de paradas](https://example.org/sintra/paradas). (Viajeros, mayo de 2024: [foro](https://example.org/foro/434))
 - **Llevar calzado cómodo.** Hay muchas cuestas.
 - **Un consejo con enlace sin cifrar.** (Viajeros, sin fecha a la vista: [foro](http://example.org/foro/viejo))

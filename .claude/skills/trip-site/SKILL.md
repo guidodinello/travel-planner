@@ -148,15 +148,20 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      not counted and is reported; it needs no change.
 
 3. **Refresh the rates copy, then render.**
-   - `scripts/fx_rates.py trips/<trip>.md --base <Currency> USD UYU`, with `--base` the trip
-     file's `## Page` `Currency:` (left out, or `--base USD`, when the trip has none) and the
-     currency code of every price on the page other than that one. It asks Frankfurter's v2
+   - For a trip in USD (or with no `Currency:`): `scripts/fx_rates.py trips/<trip>.md EUR UYU`.
+     For one in EUR: `scripts/fx_rates.py trips/<trip>.md --base EUR USD UYU`. `--base` is the
+     trip file's `## Page` `Currency:`; the codes are the currency of every price on the page
+     other than the base, which the script refuses as a code. It asks Frankfurter's v2
      API for those codes and nothing else and writes `trips/<trip>.rates.json`: each rate
      against the base with its own date. If it fails it says why and leaves the old copy as it
      was: tell the owner, and render with the old copy or, with none, without the currency
-     switch.
+     switch. An old copy against another base than the trip's currency stops the render: move it
+     aside (`trips/<trip>.rates.old.json`) and render without the switch.
+   - Each run replaces the whole copy with the codes given: always pass every code, never only
+     the missing one.
    - A `Currency:` other than USD, EUR or UYU stops `trip_site.py` with the line: ask the owner
-     which currency was meant. A rates copy against another currency than the trip's also
+     which currency was meant. So does `Currency EUR`, with no `:`. A line such as `Currency GBP`
+     is only reported, and the page stays in USD: ask the owner too. A rates copy against another currency than the trip's also
      stops it ("the rates copy is against USD, the trip's currency is EUR"): run `fx_rates.py`
      again with the right `--base`, never edit the copy.
    - `scripts/trip_site.py trips/<trip>.md`. It refuses to write anywhere git does not ignore,
@@ -166,8 +171,14 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      leading amount, a rate for it, and the number written the trip file's way (`14.714` for
      thousands, `2,40` for decimals). Anything else is shown as written and reported as `price
      not converted to <currency> (...)`; `no rate for XYZ` means running `fx_rates.py` again with
-     that code. A number such as `59.63` is not guessed: if the owner wants it converted,
-     write it the trip file's way in the trip file and render again.
+     that code and every other one the page uses. A price per litre, kg or km is not converted
+     when the unit comes right after the currency or opens a clause after it (`2,40 EUR por litro`,
+     `2,40 EUR (nafta, por litro)`). A number with a `.` is not converted either when a measure is
+     named near it, or when it is per anything but nights, days, people, rooms, cars or trips
+     (`1.879 EUR la unidad`). With no unit, `1.879 EUR` is read as 1879, and so it is with a
+     capitalised name after `por`, which is read as who sells it (`por Iberia`).
+     A number such as `59.63` is not guessed: if the owner wants it converted, write it the trip
+     file's way in the trip file and render again.
 
 4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
    say what it was and whether it is really sensitive (it belongs in no trip file, or only under

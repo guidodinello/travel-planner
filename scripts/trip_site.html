@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Viaje</title>
-<!-- The artifact host's search description. The same for every trip: it names nothing of this one. -->
-<meta name="claude:search" content="Página interactiva de un viaje en familia. Tiene un mapa con las paradas numeradas y la ruta, el plan día por día, los precios encontrados con su fuente y su fecha, lo decidido y lo que falta decidir, votaciones para elegir entre opciones, consejos para cada parada con su fuente, y un lugar para dejar notas, en la página o por WhatsApp. Itinerario de viaje, mapa del viaje, travel itinerary, trip planner.">
+<!-- The artifact host's search description. The same for every trip: it names nothing of this one, and promises only what every page has. -->
+<meta name="claude:search" content="Página interactiva de un viaje en familia. Tiene un mapa con las paradas numeradas y un lugar para dejar notas, en la página o por WhatsApp. Según el viaje, también tiene el plan día por día, los precios encontrados con su fuente y su fecha, lo decidido y lo que falta decidir, votaciones para elegir entre opciones y consejos para cada parada con su fuente. Itinerario de viaje, mapa del viaje, travel itinerary, trip planner.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The page template of scripts/trip_site.py. The script puts the trip's JSON into the data
 slot below and changes nothing else. Every value is drawn from that JSON with textContent or
@@ -339,7 +339,7 @@ if(D.total){const m=AMOUNT.exec(D.total),box=el('div','total'),u=D.total_convert
   for(const t of g.tips){const d=el('div','tip'),p=el('p');p.append(el('b','',t.lead));
    for(const x of t.text||[])p.append(link(x.link,x.text)||document.createTextNode(x.text));d.append(p);
    for(const src of t.sources){const q=el('p','src'),off=src.kind==='official';
-    const said=off?'Fuente oficial:':src.kind==='guide'?`De una guía, sin verificar${src.when?` (${src.when})`:''}:`:`De viajeros, sin verificar (${src.when||'sin fecha'}):`;
+    const said=off?`Fuente oficial${src.when?` (${src.when})`:''}:`:src.kind==='guide'?`De una guía, sin verificar${src.when?` (${src.when})`:''}:`:`De viajeros, sin verificar (${src.when||'sin fecha'}):`;
     q.append(el('span',off?'off':'via',said));
     for(const l of src.links){const a=link(l.link,l.link_label,'enlace');if(a)q.append(a)}d.append(q)}
    body.append(d)}
@@ -524,8 +524,8 @@ drawVotes();
   let was=null;try{was=localStorage.getItem(KEY)}catch{}
   set(was==='orig'?'orig':'conv');sw.hidden=false;
   sw.onclick=e=>{const b=e.target.closest('button');if(b){set(b.dataset.money);keep(b.dataset.money)}};
-  const by=new Map();for(const c of R.currencies){if(!by.has(c.date))by.set(c.date,[]);by.get(c.date).push(c.code)}
-  const when=[...by].map(([d,codes])=>`del ${longDate(d)}`+(by.size>1?` (${codes.join(', ')})`:''));
+  const by=new Map();for(const c of R.currencies){if(!by.has(c.date))by.set(c.date,[]);by.get(c.date).push(`1 ${R.to.code} = ${c.rate} ${c.code}`)}
+  const when=[...by].map(([d,codes])=>`del ${longDate(d)} (${codes.join('; ')})`);
   $('fxsrc').textContent=`Conversión aproximada a ${R.to.name}: ${R.source}, cambio ${listOf(when)}. Es un cambio de referencia, no el que cobra un banco o una tarjeta.`;$('fxsrc').hidden=false}}
 
 // ---- tabs, by hash ----

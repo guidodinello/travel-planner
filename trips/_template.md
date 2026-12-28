@@ -117,17 +117,19 @@ paragraph is not shown.
 
 - One `### <stop>` per stop, named as in `## Page` "Stops"; the site puts them in the route's
   order. A heading that names no stop is shown last, under its own name, and the report says so.
+  The tips under a mistyped one (`###Sintra`, `#### Sintra`) are left out and reported.
 - One tip per bullet: a bold lead, optional text, then its sources at the end of the line, each
   in brackets, in one of three kinds:
-  - `(Oficial: [label](https://...))`: the official site of the place, the operator or the
-    authority.
+  - `(Oficial: [label](https://...))` or `(Oficial, <date>: ...)`: the official site of the place,
+    the operator or the authority. Write the date read when the tip states a price.
   - `(Viajeros, <month and year of the post, or "sin fecha a la vista">: [label](https://...))`:
     a travellers' forum.
   - `(Guía: [label](https://...))` or `(Guía, <date>: ...)`: a guide, a blog or a company's
     page; the date is optional.
 
   The site shows the last two as unverified. Links in one source are separated by commas;
-  several sources follow each other. A link may also sit in the text.
+  several sources follow each other, with a space or a comma between them. A link may also sit
+  in the text.
 - A tip with no source of those kinds that has an https link is left out of the site and
   reported with the reason: no link, no tip. Everything goes through the same privacy rules as
   the rest of the site.
@@ -145,7 +147,10 @@ the offline page; a traveller's name or a private word is flagged in the run rep
 
 - `Total:` one line of text for the price header, written by hand.
 - `Currency:` optional, the currency the site converts prices to and opens in: `USD`, `EUR` or
-  `UYU`. Left out, or as the placeholder, it is USD. Any other value stops the script. The rates
+  `UYU`. Left out, or as the placeholder, it is USD. Any other value stops the script, and so do
+  two lines that differ and one with a bullet, bold or lowercase (`- Currency: EUR`). With no
+  `:`, `Currency EUR` stops it too, but any other such line, as `Currency GBP`, is only reported and
+  the page stays in USD. Write it above the first `###`. The rates
   copy must be made against it (`scripts/fx_rates.py <trip> --base EUR ...`).
 - `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the
   reliable list. Only when it is empty does the script guess names from the capitalised words of
