@@ -212,9 +212,11 @@ blog or a company's page; a date is optional), each with markdown links. Any oth
 out and reported. Sources follow each other, with a space, a comma or "y" between them. The whole
 tip goes through the screen as the page shows it, its links replaced by their labels, so a value
 split by a link is caught; then each piece does; then the text and the sources' labels and dates
-read together, with a space and with nothing between them. There a source's date ("mayo de
-2024") counts only as a date of birth, never as a house number or part of an id, a code or a long
-number; a year in a label ("casa 1950") that could be one is flagged for the owner. A tip with no
+read together, with a space and with nothing between them. There a source's
+date ("mayo de 2024", "16 dic 2026", "16/12/26"; a real one, not "2019/45") counts only as a date of
+birth, never as a house number or part of an id, a code or a long number. One written "16-12-2026"
+is shown as "16/12/2026". A year in a label ("casa 1950") that could be a house number is flagged
+for the owner; with a month ("casa 1950/12") it drops the tip. A tip with no
 source that has an https link is left out and reported with the reason: no link, no tip (the
 owner's rule). A tip that still holds a template placeholder is left out and reported, unless
 nothing in it was filled in. A heading that names no stop is reported; the lines under a mistyped
@@ -235,6 +237,7 @@ import re
 import sys
 import unicodedata
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
@@ -843,14 +846,15 @@ CURRENCY_EXPLAINED = (
 
 def read_currency(line: Line) -> str | None:
     """The code on a `Currency:` line, or None if it is another line, or one left empty or as
-    the template's placeholder. Anything else stops the run: a typo never falls back to USD
-    unnoticed."""
+    the template's placeholder. Any other value stops the run: a typo never falls back to USD
+    unnoticed. With no `:`, only one of the page's codes does ("Currency EUR"): the caller reports
+    any other such line."""
     if line.text.strip() == CURRENCY_EXPLAINED:
         return None
     match = CURRENCY_LOOSE.match(line.text)
     value = match.group(1).strip() if match else ""
     if bare := CURRENCY_NO_COLON.match(line.text):
-        code = re.match(r"\w*", bare.group(1)).group()
+        code = re.match(r"[^\W_]*", bare.group(1)).group()
         value = code if code.upper() in PAGE_CURRENCIES else ""
     # Only a `<...>` that lists currencies to pick from is the template's: `<EUR>` is a choice.
     choices = sum(code in value for code in PAGE_CURRENCIES)
@@ -1862,16 +1866,120 @@ def joins(parts: list[str]) -> Iterable[str]:
             yield " ".join([*parts[:start], "".join(parts[start:end]), *parts[end:]])
 
 
-# A source's date, or the year in a label ("horarios 2026").
-_MONTH = (
+# Dates, in a source ("16 dic 2026", "16/12/26") or in a label ("horarios 2026").
+_FULL_MONTH = (
     r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre"
     r"|january|february|march|april|may|june|july|august|september|october|november|december)"
 )
+_MONTH = rf"(?:{_FULL_MONTH}|ene|feb|mar|abr|may|jun|jul|ago|sept?|set|oct|nov|dic|jan|apr|aug|dec)"
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+_NTH = r"(?:[ºª°]|(?:er|st|nd|rd|th)\b)?"
+_DAYS = rf"{_DAY}{_NTH}(?:\s*(?:[-–]|\b(?:al?|y|and|to)\b)\s*{_DAY}{_NTH})?"
+_GAP = r"(?:\s+(?:del?\s+)?|[/-])"
+_YEAR = r"(?:19|20)\d{2}"
+# After a month ("Dec 16", "dic 26"), and the short year of "16/12/26". A higher one ("mar 45") is
+# no date a source has: it can be a piece of a longer number.
+_SHORT = r"(?:[0-2]\d|3[01])"
+# Never a part of a longer number: its other digits would be left out of what is looked for.
+_ALONE = r"(?<!\w)(?<!\d[/.\-\s])"
+_ENDS = r"(?!\w|[/.\-\s]\d)"
+_NUMBERS = rf"{_ALONE}\d{{1,4}}(?:[/.–-]\d{{1,4}})*{_ENDS}"
 SOURCE_DATE = re.compile(
-    rf"(?:\b\d{{1,2}}\s+(?:de\s+)?)?\b{_MONTH}\b"
-    rf"|(?:\b\d{{1,2}}[/.-])*\b(?:19|20)\d{{2}}\b(?:[/-]\d{{1,2}}\b)*",
+    rf"{_ALONE}(?:{_DAYS}{_GAP})?{_MONTH}\b\.?(?:{_GAP}(?:{_YEAR}|{_SHORT}|{_DAY}{_NTH}))?{_ENDS}|{_NUMBERS}",
     re.IGNORECASE,
 )
+# Short names only with a year: "12 mar" in a label can be a house number and the sea.
+LABEL_DATE = re.compile(
+    rf"{_ALONE}(?:{_DAYS}{_GAP})?(?:{_FULL_MONTH}\b|{_MONTH}\b\.?(?={_GAP}{_YEAR}{_ENDS}))"
+    rf"(?:{_GAP}{_YEAR})?{_ENDS}|{_NUMBERS}",
+    re.IGNORECASE,
+)
+
+
+def is_season(parts: list[str]) -> bool:
+    """Whether these are a year and a later one: "2024/25", "2024/2026"."""
+    if len(parts) != 2 or not re.fullmatch(_YEAR, parts[0]):
+        return False
+    if len(parts[1]) == 2:
+        return int(parts[1]) == (int(parts[0]) + 1) % 100
+    return bool(re.fullmatch(_YEAR, parts[1])) and parts[0] < parts[1]
+
+
+def is_day(text: str) -> bool:
+    """Whether this is a day of the calendar: "16/12/26", "2026-12-16", "12/16/2026"."""
+    marks, parts = set(re.findall(r"\D", text)), re.split(r"\D", text)
+    if len(parts) != 3 or len(marks) != 1:
+        return False
+    year, month, day = parts if len(parts[0]) == 4 else reversed(parts)
+    if not re.fullmatch(rf"{_YEAR}|{_SHORT}", year):
+        return False
+    # In English the month can come first.
+    orders = [(month, day), (day, month)] if marks == {"/"} else [(month, day)]
+    for first, second in orders:
+        with suppress(ValueError):
+            date(int(year) if len(year) == 4 else 2000 + int(year), int(first), int(second))
+            return True
+    return False
+
+
+def is_date(text: str) -> bool:
+    """Whether a match of SOURCE_DATE is a date: its shape alone lets "2019/45" by."""
+    if re.search(r"[^\W\d_]", text):
+        return True  # it names a month
+    if is_day(text) or re.fullmatch(_YEAR, text):
+        return True
+    marks, parts = set(re.findall(r"\D", text)), re.split(r"\D", text)
+    if "/" in marks and len(marks) == 2:
+        # "16-18/12/2026", "16/12/2026-18/12/2026"
+        ends = re.split(r"[–-]", text)
+        return (
+            len(ends) == 2
+            and is_day(ends[1])
+            and (is_day(ends[0]) or bool(re.fullmatch(_DAY, ends[0])))
+        )
+    if len(parts) != 2:
+        return False
+    if is_season(parts):
+        return True
+    months = [part for part in parts if not re.fullmatch(_YEAR, part)]
+    if len(months) == 1:
+        return 1 <= int(months[0]) <= 12
+    # "16/12"; with a `.` or a `-` it is any other number.
+    return marks == {"/"} and is_day(f"{text}/2000")
+
+
+def is_label_date(text: str) -> bool:
+    """The same for a label, where a year and a month ("1950/12") or a short year can be a house
+    number: only a bare year, a whole date or a season."""
+    if re.search(r"[^\W\d_]", text) or re.fullmatch(_YEAR, text):
+        return True
+    parts = re.split(r"[/.-]", text)
+    whole = is_day(text) and any(re.fullmatch(_YEAR, part) for part in parts)
+    return is_date(text) and (whole or is_season(parts))
+
+
+def without_dates(when: str, instead: str) -> str:
+    """A source's date field with `instead` for each date in it. Any other digits stay."""
+    return SOURCE_DATE.sub(lambda m: instead if is_date(m.group()) else m.group(), when)
+
+
+def with_slashes(source: re.Match[str]) -> str:
+    """A source with "16-12-2026" as "16/12/2026" in its date field: with a `-` or a `.` between
+    them, its eight digits read as a long number."""
+    when = source.group("when")
+    if not when or fold(source.group("kind").strip()) not in SOURCE_KINDS:
+        return source.group()
+
+    def slashed(match: re.Match[str]) -> str:
+        parts = re.split(r"[/.-]", match.group())
+        whole = is_day(match.group()) and len(parts[2]) == 4
+        return "/".join(parts) if whole else match.group()
+
+    start, end = (at - source.start() for at in source.span("when"))
+    text = source.group()
+    return text[:start] + SOURCE_DATE.sub(slashed, when) + text[end:]
+
+
 # The rules for a value on its own. The others pair a word with a number near it ("tarjeta",
 # "avenida"), so a date in a source would drop any tip with such a word.
 # Looked up by name, so that a rule renamed in trip_page.py stops the script here, never the check.
@@ -1884,14 +1992,14 @@ BIRTH_RULE = _RULES["birth"]
 # never read as one value with it.
 BARRIER = " | "
 # A price that ends a text: its "EUR" and the label after it ("EAV") are not one code.
-PRICE_AT_END = re.compile(rf"\d\s*(?:{'|'.join(CURRENCIES)})$")
+PRICE_AT_END = re.compile(rf"(?<![\w.,])\d[\d.,]*\s*(?:{'|'.join(CURRENCIES)})$")
 
 
 def undated(label: str) -> str:
     """A label without its dates, unless it is digits only and no whole date: those can be a
     house number or a piece of an id."""
-    rest = SOURCE_DATE.sub(" ", label)
-    return rest if re.search(r"[^\W\d_]|\d[-/]\d", label) else label
+    rest = LABEL_DATE.sub(lambda m: " " if is_label_date(m.group()) else m.group(), label)
+    return rest if re.search(r"[^\W\d_]|\d[-/.]\d", label) else label
 
 
 def joined_reason(parts: list[str]) -> str | None:
@@ -1907,6 +2015,7 @@ def rule_reason(parts: list[str], rules: tuple[Rule, ...]) -> str | None:
 def tip_json(line: Line, screener: Screener) -> dict | None:
     """One tip, or None and a report line saying why it is left out."""
     report = screener.report
+    line = Line(SOURCE_ANYWHERE.sub(with_slashes, line.text), line.number)
     if reason := text_reason(line.text):
         report.omit(line.number, "tip dropped", reason)
         return None
@@ -1985,12 +2094,12 @@ def tip_json(line: Line, screener: Screener) -> dict | None:
         [t for day, group in zip(dates, labels, strict=True) for t in day + group],
     ]
     labels_undated = [undated(text) for text in shown_after[0]]
-    dates_undated = [SOURCE_DATE.sub(" ", text) for day in dates for text in day]
+    dates_undated = [without_dates(text, " ") for day in dates for text in day]
     # A date is no piece of a value, but any other digits before the labels can be.
     dates_apart = [
         text
         for day, group in zip(dates, labels, strict=True)
-        for text in [*(SOURCE_DATE.sub(BARRIER, d) for d in day), *group]
+        for text in [*(without_dates(d, BARRIER) for d in day), *group]
     ]
     own_text = written + BARRIER if PRICE_AT_END.search(written) else written
     all_labels, in_order = shown_after

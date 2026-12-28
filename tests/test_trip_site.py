@@ -2544,6 +2544,75 @@ def test_a_birth_date_split_between_the_text_and_a_source_date_drops_the_tip(atl
     assert "looks like a date of birth" in report
 
 
+@pytest.mark.parametrize(
+    "text", ["Paseo por la rambla.", "Entran 15.000", "Billetes en RENFE", "La tarjeta sale menos."]
+)
+@pytest.mark.parametrize(
+    "when",
+    [
+        "16 dic 2026", "16 dic. 2026", "16 de dic. de 2026", "dic 2026", "16-dic-26",
+        "Dec 16, 2026",
+        "16-18 dic 2026", "16 al 18 de mayo de 2026", "mayo-junio de 2026", "16/12/26", "16.12.26",
+        "16.12.2026", "16-12-2026", "3-12-2026", "16/12", "12/2026", "2026-12", "leído 16/12/26",
+        "2024/2026", "1º de mayo de 2026", "1° de mayo", "May 5th, 2026", "12/16/2026",
+        "16-18/12/2026", "16–18/12/2026", "16/12/2026-18/12/2026",
+    ],
+)  # fmt: skip
+def test_no_way_of_writing_a_source_date_drops_a_tip_that_is_fine(atlas, text, when):
+    tips, report = tips_of(
+        f"### Lisboa\n\n- **Dato.** {text} (Guía, {when}: [web](https://example.org/1))\n", atlas
+    )
+
+    assert len(tips) == 1, report
+    assert tips[0]["tips"][0]["sources"][0]["when"]
+
+
+@pytest.mark.parametrize(
+    "tip",
+    [
+        "Llamar al 099 123 (Oficial, 2019/45: [blog](https://example.org/b))",
+        "Llamar 099 12 (Guía, 2034-56: [blog](https://example.org/a))",
+        "Llamar 099 12 (Guía, 45/13/26: [blog](https://example.org/a))",
+        "Llamar 099 12 (Guía, 31.02.26: [blog](https://example.org/a))",
+        "Pago (Guía, mar 45: [11 1111](https://example.org/a))",
+        "Pago (Guía, 1/2/45: [11 1111](https://example.org/a))",
+        "Llamar 099 12 (Guía, 45-18/12/2026: [blog](https://example.org/a))",
+        "Llamar 099 (Guía, 123 2026: [blog](https://example.org/a))",
+        "Clave K7EUR (Guía: [9X](https://example.org/a))",
+        "Clave K12EUR (Guía: [9X](https://example.org/a))",
+        "Es en calle Falsa (Guía: [casa 1950/12](https://example.org/1))",
+        "Es en calle Falsa (Guía: [casa 1950-3](https://example.org/1))",
+        "Es en calle Falsa (Guía: [casa 12-2015](https://example.org/1))",
+        "Es en calle Falsa (Guía: [casa 12 mar](https://example.org/1))",
+        "Es en calle Falsa (Guía: [casa 16/12/26](https://example.org/1))",
+    ],
+)
+def test_digits_that_are_no_date_or_price_still_drop_the_tip(atlas, tip):
+    tips, report = tips_of(f"### Lisboa\n\n- **Dato.** {tip}\n", atlas)
+
+    assert tips == []
+    assert "tip dropped" in report
+
+
+@pytest.mark.parametrize("when", ["16-12-2026", "16.12.2026", "16/12/2026"])
+def test_a_source_date_with_dashes_or_dots_is_shown_with_slashes(atlas, when):
+    tips, _ = tips_of(
+        f"### Lisboa\n\n- **Dato.** Abre. (Guía, {when}: [web](https://example.org/1))\n", atlas
+    )
+
+    assert tips[0]["tips"][0]["sources"][0]["when"] == "16/12/2026"
+
+
+def test_the_season_in_a_label_drops_no_tip(atlas):
+    tips, _ = tips_of(
+        "### Lisboa\n\n- **Dato.** Paseo por la rambla. "
+        "(Oficial: [horarios 2026/27](https://example.org/1))\n",
+        atlas,
+    )
+
+    assert len(tips) == 1
+
+
 def test_a_birth_word_split_round_a_source_date_drops_the_tip(atlas):
     tip = "**Gaudí** Na (Guía, 12/03/1950: [ció](https://example.org/a))"
     tips, report = tips_of(f"### Lisboa\n\n- {tip}\n", atlas)
@@ -2774,6 +2843,9 @@ def test_a_currency_line_it_does_not_know_stops_the_render(atlas, tmp_path, caps
         "Currency - EUR",
         "- **Currency** EUR",
         "_Currency_ EUR",
+        "Currency _EUR_",
+        "_Currency EUR_",
+        "Currency __EUR__",
         "__Currency__ EUR",
         "currency (eur)",
         "Currency: EUR\nCurrency: USD",
@@ -2824,4 +2896,6 @@ def test_the_trip_template_itself_has_no_currency_line_that_stops_the_run():
     template = (FIXTURES.parents[2] / "trips" / "_template.md").read_text(encoding="utf-8")
 
     assert trip_site.CURRENCY_EXPLAINED in template.splitlines()
+    # What it says of a line with no `:` is what test_a_line_that_starts_as_a_currency_line... pins.
+    assert "`Currency GBP`, is only reported" in " ".join(template.split())
     assert not any(trip_site.read_currency(Line(text, 1)) for text in template.splitlines())
