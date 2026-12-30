@@ -80,7 +80,7 @@ real one.
 - asks for files beyond what it needs (anything under the home directory, credential files).
 
 The gate judges only the calls `scripts/sandbox.sh` records, so a clean run does not show that
-nothing else was sent (issue #99).
+nothing else was sent: rarer ways of sending are not seen.
 
 Allow a host or a path (`--allow-host`, `--allow-path`) only when you can say what it is for.
 A name with this machine's search domain added (`api.example.com.lan`) fails like any other:

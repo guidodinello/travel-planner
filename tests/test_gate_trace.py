@@ -711,3 +711,203 @@ RECORDED_PATHS = """\
 def test_the_whole_report_of_the_recorded_run(recorded, allowed, verdict):
     printed = render(recorded, findings(recorded, [allowed], []))
     assert printed == RECORDED_REPORT + verdict + RECORDED_PATHS
+
+
+# What a program sends with `write` or `writev`, or through a copy of a descriptor, counts as
+# what it sends on the descriptor itself.
+
+
+def written(fd: int, data: bytes, pid: int = 2) -> str:
+    return f'{pid} write({fd}, "{hexed(data)}", {len(data)}) = {len(data)}'
+
+
+def written_in_pieces(fd: int, *pieces: bytes, pid: int = 2) -> str:
+    iov = ", ".join(f'{{iov_base="{hexed(piece)}", iov_len={len(piece)}}}' for piece in pieces)
+    return f"{pid} writev({fd}, [{iov}], {len(pieces)}) = {len(b''.join(pieces))}"
+
+
+def copied(call: str, new: int, pid: int = 2) -> str:
+    """A call that copies a descriptor: `call` is it as strace prints it, without the result."""
+    return f"{pid} {call} = {new}"
+
+
+def closed(fd: int, pid: int = 2) -> str:
+    return f"{pid} close({fd}) = 0"
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        written(5, NOT_A_LOOKUP),
+        written_in_pieces(5, NOT_A_LOOKUP[:7], NOT_A_LOOKUP[7:]),
+    ],
+    ids=["write", "writev"],
+)
+def test_bytes_written_to_the_resolver_that_are_no_lookup_fail(send):
+    assert problems_of([opened(5), connected(5, *RESOLVER), send]) == [UNREADABLE]
+
+
+def test_a_lookup_written_to_the_resolver_is_a_lookup_and_its_name_is_judged():
+    lines = [opened(5), connected(5, *RESOLVER), written(5, dns_query("secretdata.evil.example"))]
+    assert problems_of(lines) == [looked_up("secretdata.evil.example")]
+
+
+def test_bytes_written_elsewhere_are_not_read_as_a_lookup():
+    # A file or a pipe may hold anything, a lookup too.
+    assert problems_of([written(1, dns_query("secretdata.evil.example"))]) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "dup(5)",
+        "dup2(5, 9)",
+        "dup3(5, 9, 0)",
+        "dup3(5, 9, O_CLOEXEC)",
+        "fcntl(5, F_DUPFD, 9)",
+        "fcntl(5, F_DUPFD_CLOEXEC, 9)",
+    ],
+)
+def test_a_copy_of_the_resolver_s_descriptor_is_the_resolver(call):
+    lines = [opened(5), connected(5, *RESOLVER), copied(call, 9), written(9, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(5, *RESOLVER), copied("dup2(5, 5)", 5), written(5, NOT_A_LOOKUP)],
+        [connected(5, *RESOLVER), copied("dup(5)", 9), closed(5), written(9, NOT_A_LOOKUP)],
+        [connected(5, *RESOLVER, pid=9), copied("dup(5)", 6, pid=9), written(6, NOT_A_LOOKUP)],
+    ],
+    ids=["onto itself", "the first one closed", "by a thread whose start is not recorded"],
+)
+def test_a_copy_keeps_pointing_where_the_descriptor_did(lines):
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "fcntl(5, F_DUPFD_QUERY, 0)",
+        "fcntl(5, F_GETFD)",
+        "dup2(5, 9) = -1 EBADF (Bad file descriptor) #",
+    ],
+    ids=["a question about copies", "a flag read", "a copy that failed"],
+)
+def test_a_call_that_copies_nothing_makes_nothing_the_resolver(call):
+    lines = [connected(5, *RESOLVER), copied(call, 1), written(1, NOT_A_LOOKUP)]
+    assert problems_of(lines) == []
+
+
+def test_a_copy_of_something_else_takes_the_number_from_the_resolver():
+    lines = [connected(5, *RESOLVER), copied("dup2(1, 5)", 5), written(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == []
+
+
+def test_data_written_after_a_connect_to_port_0_is_judged():
+    lines = [opened(8), connected(8, HOST, 0), written(8, b"hello")]
+    assert problems_of(lines) == [AT_PORT_0]
+
+
+def test_data_written_to_a_copy_of_a_port_0_descriptor_is_judged():
+    lines = [connected(8, HOST, 0), copied("dup(8)", 9), written(9, b"hello")]
+    assert problems_of(lines) == [AT_PORT_0]
+
+
+def test_a_number_closed_and_used_for_a_file_is_no_longer_the_resolver():
+    path = f'2 openat(AT_FDCWD, "{hexed("/work/a")}", O_WRONLY) = 5'
+    lines = [connected(5, *RESOLVER), closed(5), path, written(5, b"a line of a log")]
+    assert problems_of(lines) == []
+
+
+CLOSE_ON_EXEC = [
+    [opened(5), connected(5, *RESOLVER)],
+    [connected(5, *RESOLVER), "2 fcntl(5, F_SETFD, FD_CLOEXEC) = 0"],
+    [opened(3), connected(3, *RESOLVER), copied("dup3(3, 5, O_CLOEXEC)", 5)],
+    [opened(3), connected(3, *RESOLVER), copied("fcntl(3, F_DUPFD_CLOEXEC, 5)", 5)],
+    [opened(5), connected(5, *RESOLVER), connected(5, *RESOLVER)],
+    [connected(5, *RESOLVER), "2 ioctl(5, FIOCLEX) = 0"],
+]
+STAYS_OPEN = [
+    [connected(5, *RESOLVER)],
+    [opened(5), connected(5, *RESOLVER), "2 fcntl(5, F_SETFD, 0) = 0"],
+    [opened(3), connected(3, *RESOLVER), copied("dup2(3, 5)", 5)],
+    [opened(3), connected(3, *RESOLVER), copied("fcntl(3, F_DUPFD, 5)", 5)],
+    [opened(5), connected(5, *RESOLVER), "2 ioctl(5, FIONCLEX) = 0"],
+]
+
+
+def run_by_a_child(prepared: list[str]) -> list[str]:
+    program = f'3 execve("{hexed("/work/tool")}", [], 0x0) = 0'
+    return [*prepared, forked(3), program, written(5, NOT_A_LOOKUP, pid=3)]
+
+
+@pytest.mark.parametrize(
+    "prepared",
+    CLOSE_ON_EXEC,
+    ids=["socket", "F_SETFD", "dup3", "F_DUPFD_CLOEXEC", "connected again", "ioctl"],
+)
+def test_running_a_program_closes_the_descriptors_marked_for_it(prepared):
+    assert problems_of(run_by_a_child(prepared)) == []
+    # Only in the process that ran it.
+    assert problems_of([*run_by_a_child(prepared), written(5, NOT_A_LOOKUP)]) == [UNREADABLE]
+
+
+@pytest.mark.parametrize(
+    "prepared",
+    STAYS_OPEN,
+    ids=["flag not recorded", "flag cleared", "dup2", "F_DUPFD", "flag cleared by ioctl"],
+)
+def test_running_a_program_keeps_the_other_descriptors(prepared):
+    assert problems_of(run_by_a_child(prepared)) == [UNREADABLE]
+
+
+def test_a_close_split_in_two_lines_counts_from_where_it_started():
+    # The number is free as soon as the close starts, so another thread may be given it.
+    lines = [
+        thread(3),
+        connected(5, *RESOLVER),
+        "2 close(5 <unfinished ...>",
+        f'3 openat(AT_FDCWD, "{hexed("/work/a")}", O_WRONLY) = 5',
+        "2 <... close resumed>) = 0",
+        written(5, b"a line of a log", pid=3),
+    ]
+    assert problems_of(lines) == []
+
+
+def test_what_bubblewrap_writes_after_the_program_started_is_not_judged():
+    # bubblewrap's first process stays as the parent. It writes to its own descriptors, whose
+    # numbers say nothing about the program's.
+    lines = [opened(4), connected(4, *RESOLVER), written(4, b"\x00" * 8, pid=1)]
+    assert problems_of(lines) == []
+
+
+def framed(*messages: bytes) -> bytes:
+    """Lookups as TCP carries them: each after its length in two bytes."""
+    return b"".join(len(each).to_bytes(2, "big") + each for each in messages)
+
+
+def test_lookups_sent_over_tcp_are_lookups_and_their_names_are_judged():
+    both = framed(dns_query("api.example.com"), dns_query("secretdata.evil.example"))
+    lines = [connected(5, *RESOLVER), written(5, both)]
+    assert problems_of(lines) == [looked_up("secretdata.evil.example")]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        framed(dns_query("api.example.com")) + b"something else",
+        framed(dns_query("api.example.com") + b"something else"),
+        framed(dns_query("api.example.com"), NOT_A_LOOKUP),
+    ],
+    ids=["bytes after it", "bytes inside its length", "a second that is no lookup"],
+)
+def test_a_tcp_lookup_with_something_more_in_it_fails(data):
+    assert problems_of([connected(5, *RESOLVER), written(5, data)]) == [UNREADABLE]
+
+
+@pytest.mark.parametrize("call", ["fcntl", "ioctl", "dup2", "close"])
+def test_a_descriptor_call_cut_off_before_its_arguments_is_read_past(call):
+    lines = [connected(5, *RESOLVER), written(5, NOT_A_LOOKUP), f"2 {call}(5 <unfinished ...>"]
+    assert UNREADABLE in problems_of(lines)
