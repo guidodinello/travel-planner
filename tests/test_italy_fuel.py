@@ -378,3 +378,19 @@ def test_the_tool_names_the_fuel_prices_when_a_source_fails(tmp_path: Path, monk
     monkeypatch.setattr(italy_fuel, "CACHE", files.cache(tmp_path))
     with pytest.raises(RuntimeError, match=r"^Fuel prices: HTTP 503 from the file$"):
         italy_fuel.fuel_prices("Siena")
+
+
+def test_the_tool_prices_the_town_and_province_asked(tmp_path: Path, monkeypatch) -> None:
+    # The town is not named like its province, and another province has a town of that name.
+    stations = [
+        station("1", town="POGGIBONSI", province="SI"),
+        station("2", town="SIENA", province="SI"),
+        station("3", town="POGGIBONSI", province="FI"),
+    ]
+    prices = [price("1", 1.81), price("2", 1.75), price("3", 1.78)]
+    monkeypatch.setattr(italy_fuel, "CACHE", Files(stations, prices).cache(tmp_path))
+
+    answer = italy_fuel.fuel_prices("Poggibonsi", "SI")
+
+    road = answer["fuels"]["Benzina"]["self_service"]["road"]
+    assert (road["stations"], road["cheapest"]["price"]) == (1, 1.81)

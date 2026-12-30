@@ -404,3 +404,62 @@ def test_the_tool_names_the_strike_calendars_when_a_source_fails(monkeypatch) ->
     monkeypatch.setattr(italy_strikes, "READER", source.reader())
     with pytest.raises(RuntimeError, match=r"^Strike calendars: HTTP 503 from the file$"):
         italy_strikes.strikes("2027-03-01", "2027-03-31")
+
+
+def test_a_strike_on_the_first_or_the_last_day_is_listed_and_one_just_outside_is_not() -> None:
+    rows = [
+        mit(inizio_iso="2027-02-27", fine_iso="2027-03-01", categoria="ENDS ON THE FIRST DAY"),
+        mit(inizio_iso="2027-02-27", fine_iso="2027-02-28", categoria="ENDS THE DAY BEFORE"),
+        mit(inizio_iso="2027-03-31", fine_iso="2027-04-02", categoria="STARTS ON THE LAST DAY"),
+        mit(inizio_iso="2027-04-01", fine_iso="2027-04-02", categoria="STARTS THE DAY AFTER"),
+    ]
+    answer = found(files(rows, []))
+    assert [s["who"] for s in answer["strikes"]] == [
+        "ENDS ON THE FIRST DAY",
+        "STARTS ON THE LAST DAY",
+    ]
+
+
+def test_the_hours_are_the_calendars_own_words() -> None:
+    answer = found(
+        files(
+            [mit(modalita="4 ORE: DALLE 10.01 ALLE 14.00")],
+            [cgsse(modalita="24 ore con fasce di garanzia")],
+        )
+    )
+    assert [(s["calendar"], s["hours"]) for s in answer["strikes"]] == [
+        ("MIT", "4 ORE: DALLE 10.01 ALLE 14.00"),
+        ("CGSSE", "24 ore con fasce di garanzia"),
+    ]
+
+
+def test_with_no_successful_copy_the_answer_says_the_data_may_be_old() -> None:
+    answer = found(files([mit()], [], mit_runs=runs("failure")))
+    calendar = answer["calendars"]["MIT"]
+    assert calendar["possibly_stale"] is True
+    assert (calendar["copied_at"], calendar["covers_until"]) == (None, None)
+    assert (
+        "MIT: no successful copy found in onData's recent runs; its data may be old."
+        in answer["coverage"]
+    )
+
+
+def test_an_unknown_mit_region_is_named_in_the_flags() -> None:
+    [strike] = found(files([mit(regione="Regione Inventata")], []), region="Toscana")["strikes"]
+    assert strike["flags"] == ["region 'Regione Inventata' not in the place table"]
+
+
+def test_the_tool_answers_for_the_dates_region_and_sectors_asked(monkeypatch) -> None:
+    rows = [
+        mit(categoria="ASKED"),
+        mit(categoria="ANOTHER WEEK", inizio_iso="2027-03-20", fine_iso="2027-03-20"),
+        mit(categoria="ANOTHER REGION", regione="Lazio"),
+        mit(categoria="ANOTHER SECTOR", settore="Aereo"),
+    ]
+    monkeypatch.setattr(italy_strikes, "READER", files(rows, []).reader())
+
+    answer = italy_strikes.strikes("2027-03-09", "2027-03-12", "Toscana", ["rail"])
+
+    assert (answer["from"], answer["to"]) == ("2027-03-09", "2027-03-12")
+    assert (answer["region"], answer["sectors"]) == ("Toscana", ["rail"])
+    assert [s["who"] for s in answer["strikes"]] == ["ASKED"]
