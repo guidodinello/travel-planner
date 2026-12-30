@@ -16,16 +16,17 @@ import csv
 import io
 import json
 import time
-import urllib.error
-import urllib.request
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from typing import Any
 
+import http_source
 from fastmcp import FastMCP
+from http_source import SourceError
 from italy_places import places
 
 REPO = "ondata/liberiamoli-tutti"
@@ -130,45 +131,21 @@ CALENDARS = (MIT, CGSSE)
 CGSSE_HORIZON = timedelta(days=30)
 NATIONAL_MIT = "italia"
 NATIONAL_CGSSE = "NAZIONALE"
-MIT_REVOKED = "revocato"
+# Every `stato` the MIT file holds, and whether it means revoked. Any other is unknown.
+MIT_STATUSES = {
+    "effettuato": False,
+    "in programma": False,
+    "revocato (include le azioni di revoca, sospensione e differimento)": True,
+}
 MIT_NATIONAL_SCOPE = "nazionale"
 # More than this share of a calendar's rows unreadable: the file, not the rows, is wrong.
 MOST = 0.5
 OUTSIDE_NAMES_SHOWN = 8
 
 
-class SourceError(Exception):
-    """A source failed: never to be read as "no strikes"."""
-
-
 # --- the network -------------------------------------------------------------------------------
 
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect comes back as the 3xx it is: no request ever goes to another host."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = urllib.request.build_opener(_NoRedirect())
-
-
-def http_get(url: str, timeout: float) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with OPENER.open(request, timeout=timeout) as response:
-            return response.read()
-    except urllib.error.HTTPError as error:
-        if 300 <= error.code < 400:
-            raise SourceError(
-                f"HTTP {error.code} from {url}, a redirect to "
-                f"{error.headers.get('Location')!r}; redirects are not followed"
-            ) from error
-        raise SourceError(f"HTTP {error.code} from {url}") from error
-    except (urllib.error.URLError, TimeoutError) as error:
-        reason = getattr(error, "reason", error)
-        raise SourceError(f"no answer from {url} ({reason})") from error
+http_get = partial(http_source.http_get, agent=USER_AGENT)
 
 
 @dataclass(slots=True)
@@ -339,6 +316,9 @@ def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | OutsideSectors
             flags.append(f"region {row['regione']!r} not in the place table")
         elif region != ask.region:
             return None
+    revoked = MIT_STATUSES.get(row["stato"].strip().lower())
+    if revoked is None:
+        flags.append(f"revoked or not is unreadable ({row['stato']!r})")
     return {
         "calendar": "MIT",
         "start": span.first.isoformat(),
@@ -356,7 +336,7 @@ def mit_strike(row: dict[str, str], ask: Ask) -> dict[str, Any] | OutsideSectors
         "hours": row["modalita"],
         "note": None if row["note"] in ("", "null") else row["note"],
         "status": row["stato"],
-        "revoked": row["stato"].strip().lower().startswith(MIT_REVOKED),
+        "revoked": revoked,
         "link": MIT_SEARCH_PAGE,
         "link_is": "the calendar's search page, not this strike",
     }
@@ -460,12 +440,13 @@ def coverage_notes(ask: Ask, calendars: dict[str, dict[str, Any]]) -> list[str]:
                 f"{name}: onData's copy starts at {first}; before that this calendar is not "
                 "read, so none listed there means not covered."
             )
-        if facts["latest_copy_failed"]:
+        # With no successful copy at all, the note above has said so.
+        copied = facts["copied_at"]
+        if copied and facts["latest_copy_failed"]:
             notes.append(
-                f"{name}: onData's latest copy failed; the data is from its copy of "
-                f"{facts['copied_at']}."
+                f"{name}: onData's latest copy failed; the data is from its copy of {copied}."
             )
-        elif facts["possibly_stale"]:
+        elif copied and facts["possibly_stale"]:
             notes.append(
                 f"{name}: onData's last successful copy is older than "
                 f"{STALE_AFTER.days} days; its copy may be broken."
@@ -588,7 +569,8 @@ def strikes(
     name ("Toscana", "Emilia-Romagna"); national strikes are always included. `sectors` are
     among "rail", "local_transport", "air", "ferries" (default all); general strikes are always
     included (a regional one still needs its region). Revoked strikes are listed with `revoked:
-    true`; `flags` says what in a strike could not be read cleanly. `calendars` says when
+    true`, and `revoked: null` means the calendar's status or flag could not be read;
+    `flags` says what in a strike could not be read cleanly. `calendars` says when
     onData last copied each calendar and how far ahead the copy reaches; `coverage` says what
     the answer cannot show. Strikes are announced only weeks ahead. Give `attribution` with
     the answer.

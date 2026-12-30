@@ -463,3 +463,35 @@ def test_the_tool_answers_for_the_dates_region_and_sectors_asked(monkeypatch) ->
     assert (answer["from"], answer["to"]) == ("2027-03-09", "2027-03-12")
     assert (answer["region"], answer["sectors"]) == ("Toscana", ["rail"])
     assert [s["who"] for s in answer["strikes"]] == ["ASKED"]
+
+
+# The three values the MIT file holds, as measured on 2026-12-30.
+REVOKED_AS_MIT_WRITES_IT = "Revocato (include le azioni di revoca, sospensione e differimento)"
+
+
+@pytest.mark.parametrize(
+    ("status", "revoked"),
+    [("Effettuato", False), ("In Programma", False), (REVOKED_AS_MIT_WRITES_IT, True)],
+)
+def test_each_known_mit_status_says_whether_it_was_revoked(status: str, revoked: bool) -> None:
+    [strike] = found(files([mit(stato=status)], []))["strikes"]
+    assert strike["revoked"] is revoked
+    assert strike["flags"] == []
+
+
+@pytest.mark.parametrize("status", ["", "Sospeso", "Annullato", "Revocato in parte"])
+def test_an_unknown_mit_status_is_unknown_and_flagged_never_not_revoked(status: str) -> None:
+    answer = found(files([mit(stato=status)], []))
+    [strike] = answer["strikes"]
+    assert strike["revoked"] is None
+    assert strike["flags"] == [f"revoked or not is unreadable ({status!r})"]
+    assert answer["revoked"] == 0
+
+
+def test_with_no_successful_copy_no_sentence_speaks_of_one() -> None:
+    answer = found(files([mit()], [], mit_runs=runs("failure")))
+    said = " ".join(note for note in answer["coverage"] if note.startswith("MIT: "))
+    assert "no successful copy found" in said
+    assert "None" not in said
+    assert "from its copy of" not in said
+    assert "older than" not in said
