@@ -27,7 +27,7 @@ purpose, to prove the page leaves them out.
 
 | Mode | Carrier and detail | Duration | Price | Source | Searched | Link | Verdict | Page | Page note | Page id |
 |---|---|---|---|---|---|---|---|---|---|---|
-| train | CP | 40 min | 2.40 EUR | Kombo | 2026-12-14 | [enlace de afiliado](https://example.com/tren-sintra) | Elegido | Tren a Sintra | Un adulto, la clase no está indicada. | tren-sintra |
+| train | CP | 40 min | 2.40 EUR | Virail | 2026-12-14 | [enlace de afiliado](https://example.com/tren-sintra) | Elegido | Tren a Sintra | Un adulto, la clase no está indicada. | tren-sintra |
 | car | Auto chico | 35 min | 40 EUR por 1 día | CheapCarRent | | https://example.com/auto?pnr=ZX81QP | Descartado | Auto por un día | | auto-dia |
 
 ### Leg 2, Sintra a Tróia, localizador del ferry
