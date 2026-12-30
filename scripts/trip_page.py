@@ -56,8 +56,6 @@ SECTIONS = (
 EXPECTED_SECTIONS = (SECTION_BASICS, *COMPARED_SECTIONS, SECTION_DAYS, SECTION_QUESTIONS)
 # The ones this page is made from. The other two scripts read others: see `parse`.
 PAGE_SECTIONS = frozenset({*EXPECTED_SECTIONS, SECTION_BUDGET})
-# The ones that hold a table of options or amounts.
-TABLE_SECTIONS = ("Transport", *COMPARED_SECTIONS, SECTION_BUDGET)
 
 # The fields of "Basics" that a script reads. The others are for the owner.
 FIELD_DATES, FIELD_TRAVELLERS = "Dates", "Travellers"
@@ -81,6 +79,27 @@ SPECIAL_COLUMNS = {COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT}
 # removes them before anything else sees a row.
 COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID = "Page", "Page note", "Page id"
 SITE_COLUMNS = frozenset({COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID})
+COL_ITEM, COL_ESTIMATE = "Item", "Estimate"
+
+
+@dataclass(frozen=True, slots=True)
+class Columns:
+    """The columns the scripts read by name in one kind of table. Any other is the owner's."""
+
+    required: tuple[str, ...]
+    optional: tuple[str, ...] = ()
+
+
+OPTION_COLUMNS = Columns(
+    (COL_PRICE, COL_SOURCE, COL_SEARCHED),
+    (COL_LINK, COL_VERDICT, COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID),
+)
+BUDGET_COLUMNS = Columns((COL_ITEM, COL_ESTIMATE))
+# The sections that hold a table of options or amounts, and the columns of each.
+TABLE_SECTIONS = {
+    **dict.fromkeys(("Transport", *COMPARED_SECTIONS), OPTION_COLUMNS),
+    SECTION_BUDGET: BUDGET_COLUMNS,
+}
 
 
 class Kind(StrEnum):
@@ -711,8 +730,31 @@ def quotable(text: str) -> bool:
     return bool(text) and not text_reason(text) and not text_reason(re.sub(r"[*_`]", "", text))
 
 
-def check_tables(body: list[Line], report: Report) -> None:
-    """Report what `parse_table` leaves out of the tables in `body`."""
+def check_columns(table: Table, columns: Columns, report: Report) -> None:
+    """Report the columns of `table` that are not read for their name. It names the known column,
+    never the written one."""
+
+    def names(found: list[str]) -> str:
+        return ", ".join(f"'{name}'" for name in found) + (" columns" if found[1:] else " column")
+
+    known = (*columns.required, *columns.optional)
+    absent = [name for name in known if name not in table.header]
+    written = [name for name in table.header if name not in known]
+    alike = {closest(name, absent) for name in written}
+    almost = [name for name in absent if name in alike]
+    if almost:
+        report.note(
+            table.line,
+            f"a table with a name almost like {names(almost)}, not read as such: write it exactly",
+        )
+    missing = [name for name in columns.required if name in absent and name not in alike]
+    if missing:
+        report.note(table.line, f"a table with no {names(missing)}")
+
+
+def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
+    """Report what `parse_table` leaves out of the tables in `body`, and the columns that are not
+    read for their name."""
     for table in read_tables(body):
         if not table.ruled:
             if any(map(clean, table.header)):
@@ -723,12 +765,15 @@ def check_tables(body: list[Line], report: Report) -> None:
                 )
             continue
         for number, cells in table.misfits():
-            named = f" ('{cells[0]}')" if quotable(clean(cells[0])) else ""
+            first = clean(cells[0])
+            named = f" ('{first}')" if quotable(first) else ""
             report.note(
                 number,
                 f"a row with {len(cells)} cells under a header of {len(table.header)}{named}: "
                 "left out, its cells could be in the wrong columns",
             )
+        if any(any(map(clean, cells)) for _, cells in table.rows):
+            check_columns(table, columns, report)
 
 
 def parse_subsections(body: list[Line]) -> list[tuple[Line, list[Line]]]:
@@ -952,9 +997,9 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
     lines = text.splitlines()
     parts = sections(lines)
     unread = check_sections(lines, reads, report)
-    for name in TABLE_SECTIONS:
+    for name, columns in TABLE_SECTIONS.items():
         if name in reads:
-            check_tables(parts.get(name, []), report)
+            check_tables(parts.get(name, []), columns, report)
 
     title = updated = Line("", 0)
     for number, raw in enumerate(lines, start=1):
@@ -971,8 +1016,8 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
 
     total = Line("", 0)
     for option in parse_table(parts.get(SECTION_BUDGET, [])):
-        if option.cells.get("Item", "").strip("* ").lower() == "total":
-            total = Line(option.cells.get("Estimate", "").strip("* "), option.line)
+        if option.cells.get(COL_ITEM, "").strip("* ").lower() == "total":
+            total = Line(option.cells.get(COL_ESTIMATE, "").strip("* "), option.line)
 
     comparisons = []
     for name, label in COMPARED_SECTIONS.items():

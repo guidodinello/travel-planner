@@ -3628,3 +3628,36 @@ def test_a_run_that_stops_for_the_page_section_says_the_cause(atlas, old, new, c
 
     with pytest.raises(trip_site.PageMissing, match=cause):
         build(text, atlas)
+
+
+def test_a_mistyped_page_column_is_the_reason_an_option_is_not_on_the_site(atlas):
+    text = offers(row("Kiwi")).replace("| Page |", "| Pages |")
+    assert text != offers(row("Kiwi"))
+    data, report = run(text, atlas)
+
+    assert data["options"] == []
+    assert report.count("almost like 'Page'") == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("| Coordinates |", "| Coordinate |", "almost like 'Coordinates'"),
+        ("| Coordinates |", "| Donde |", "no 'Coordinates' column"),
+    ],
+)
+def test_a_run_that_stops_for_the_stops_columns_says_which(atlas, old, new, said):
+    text = trip(LISBOA_STOP).replace(old, new, 1)
+
+    with pytest.raises(trip_site.PageMissing, match=said):
+        build(text, atlas)
+
+
+def test_the_columns_of_the_waypoints_are_checked(atlas):
+    text = trip(LISBOA_STOP) + (
+        "\n### Waypoints\n\n| Place | Coordinates | Tipo | Between |\n|---|---|---|---|\n"
+        "| Sintra | 38.80, -9.38 | sight | |\n"
+    )
+    _, report = run(text, atlas)
+
+    assert report.count("no 'Kind' column") == 1

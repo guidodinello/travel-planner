@@ -1228,3 +1228,59 @@ def test_the_known_sections_are_the_templates():
     assert list(SECTIONS) == [
         line.removeprefix("## ") for line in template.splitlines() if line.startswith("## ")
     ]
+
+
+@pytest.mark.parametrize(
+    ("written", "column"),
+    [
+        ("price", "Price"),
+        ("Prices", "Price"),
+        ("Sourse", "Source"),
+        ("Search", "Searched"),
+        ("Links", "Link"),
+        ("veredict", "Verdict"),
+        ("Pagenote", "Page note"),
+    ],
+)
+def test_a_column_almost_written_as_a_known_one_is_named_once(written, column):
+    header = "| Route | Price | Source | Searched | Link | Verdict | Page note |\n"
+    row = "| MVD a MAD | 900 USD | Kiwi | 2026-12-16 | | Elegido | |\n"
+    table = header.replace(f"| {column} |", f"| {written} |") + "|---" * 7 + "|\n" + row
+    _, report = build(with_flights(table))
+
+    [entry] = lines_about(report, 13)
+    assert f"'{column}'" in entry
+    assert "no 'Price'" not in entry
+    assert len([note for note in report.notes if note.startswith("line 13")]) == 1
+
+
+def test_a_table_without_its_columns_is_reported_in_one_line_and_its_own_columns_are_not():
+    table = "| Ruta | Precio | Equipaje |\n|---|---|---|\n| MVD a MAD | 900 USD | 23 kg |\n"
+    page, report = build(with_flights(table))
+
+    assert "23 kg" in page
+    [entry] = lines_about(report, 13)
+    assert "no 'Price', 'Source', 'Searched' columns" in entry
+    assert "Precio" not in entry and "Equipaje" not in entry
+
+
+def test_the_budget_table_has_columns_of_its_own():
+    text = trip().replace("| Item | Estimate |", "| Item | Estimated |")
+    assert text != trip()
+    _, report = build(text)
+
+    assert report.text().count("'Estimate'") == 1
+
+
+def test_an_empty_table_with_no_known_column_is_not_reported():
+    _, report = build(with_flights("| Ruta | Precio |\n|---|---|\n| | |\n"))
+
+    assert not lines_about(report, 13)
+
+
+def test_the_name_of_a_column_is_never_quoted():
+    table = "| Sources X1234567 | Price 4111 1111 1111 1111 |\n|---|---|\n| a | b |\n"
+    _, report = build(with_flights(table))
+
+    assert lines_about(report, 13)
+    assert "X1234567" not in report.text() and "4111" not in report.text()

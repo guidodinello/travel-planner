@@ -277,6 +277,7 @@ from trip_page import (
     PLACEHOLDER,
     TEXT_RULES,
     URL,
+    Columns,
     FieldFault,
     Kind,
     Line,
@@ -322,6 +323,11 @@ ATTRIBUTION = (
 
 SECTION_PAGE = "Page"
 SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE = "Stops", "Waypoints", "Decided", "To decide"
+# The columns of the two tables of "Page".
+PAGE_TABLES = {
+    SUB_STOPS: Columns(("Stop", "Arrive", "Coordinates"), ("Nights", "By", "Label")),
+    SUB_WAYPOINTS: Columns(("Place", "Coordinates", "Kind"), ("Between",)),
+}
 SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
 SECTION_TRIP_SITE = "Trip site"
 SECTION_TIPS = "Tips"
@@ -1159,8 +1165,8 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
-    for name in (SUB_STOPS, SUB_WAYPOINTS):
-        check_tables(subs.get(name, []), report)
+    for name, columns in PAGE_TABLES.items():
+        check_tables(subs.get(name, []), columns, report)
     stops, unread_stops = stop_rows(subs.get(SUB_STOPS, []))
     if len(stops) == len(unread_stops):
         raise stopped(
