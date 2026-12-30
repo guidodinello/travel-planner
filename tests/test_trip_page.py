@@ -150,6 +150,54 @@ def test_the_total_per_person_counts_names_when_no_number_is_written():
     assert "<dt>Estimado por persona</dt><dd>1.000 EUR</dd>" in page
 
 
+@pytest.mark.parametrize(
+    ("travellers", "each"),
+    [
+        ("2 adultos y 1 niña de 8 años", "800 USD"),
+        ("3", "800 USD"),
+        ("3 personas", "800 USD"),
+        ("2 adultos, y 1 niña.", "800 USD"),
+        ("2 adults, 1 child, and 1 baby", "600 USD"),
+        ("4 personas (2 adultos)", "600 USD"),
+    ],
+)
+def test_only_the_numbers_that_count_people_divide_the_total(travellers, each):
+    page, _ = build(trip(travellers=travellers))
+
+    assert f"<dt>Estimado por persona</dt><dd>{each}</dd>" in page
+
+
+@pytest.mark.parametrize(
+    "travellers",
+    [
+        "2 adultos, hotel 3 estrellas",
+        "4 personas, 2 adultos y 2 niños",
+        "2 adultos y una niña",
+        "dos adultos",
+        "una pareja",
+        "una familia de 4",
+        "Ana, Luis (8 y 10 años)",
+        "Ana y Luis (adultos)",
+    ],
+)
+def test_a_party_that_is_not_clearly_counted_leaves_the_total_per_person_to_be_defined(
+    travellers,
+):
+    page, report = build(trip(travellers=travellers))
+
+    assert "<dt>Estimado por persona</dt><dd>A definir</dd>" in page
+    assert "estimated total per person shown as 'a definir'" in report.text()
+
+
+def test_a_price_line_with_a_date_that_does_not_exist_is_shown_as_written_and_reported():
+    page, report = build(
+        trip("- [flight] Montevideo a Madrid\n  - price: 664 USD (Kiwi, searched 2026-02-30)\n")
+    )
+
+    assert '<p class="price">664 USD (Kiwi, searched 2026-02-30)</p>' in page
+    assert "line 11: the price line's date does not exist, shown as written" in report.text()
+
+
 def test_an_open_decision_lists_its_options_under_still_to_decide(lisboa):
     page, _ = lisboa
     todo = page.split('<section class="todo">')[1]
