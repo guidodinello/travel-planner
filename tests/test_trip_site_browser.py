@@ -1,14 +1,14 @@
 """The trip site's page in a real browser: headless Firefox through geckodriver.
 
-Skipped when Firefox or geckodriver is not installed. Every trip is invented and drawn on the
-small invented world of tests/atlas.py, so no npm package is needed. The pages are served on
-127.0.0.1 at a port the OS picks. Each test page is a copy of the generated page with two
-changes made here, never in the template: the Google Fonts link is taken out, so nothing waits
-on the network, and a stand-in for the artifact host's `window.claude` is put before the page's
-script. Its mode comes from the address (`?mode=...`); without one there is no `window.claude`.
-A third change controls the page's storage from the address: it is emptied before each load
-unless `?store=keep`, and `?store=throw` makes reading `localStorage` throw, as it can inside
-the artifact's frame.
+Skipped when Firefox or geckodriver is not installed, except in CI, where that fails. Every
+trip is invented and drawn on the small invented world of tests/atlas.py, so no npm package is
+needed. The pages are served on 127.0.0.1 at a port the OS picks. Each test page is a copy of
+the generated page with two changes made here, never in the template: the Google Fonts link is
+taken out, so nothing waits on the network, and a stand-in for the artifact host's
+`window.claude` is put before the page's script. Its mode comes from the address (`?mode=...`);
+without one there is no `window.claude`. A third change controls the page's storage from the
+address: it is emptied before each load unless `?store=keep`, and `?store=throw` makes reading
+`localStorage` throw, as it can inside the artifact's frame.
 """
 
 import functools
@@ -29,9 +29,8 @@ from trip_site import build, render
 REPO = Path(__file__).resolve().parent.parent
 FIXTURES = REPO / "tests" / "fixtures" / "trip-page"
 
-pytestmark = pytest.mark.skipif(
-    webdriver.available() is not None, reason=str(webdriver.available())
-)
+MISSING = webdriver.skip_reason()
+pytestmark = pytest.mark.skipif(MISSING is not None, reason=str(MISSING))
 
 FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">\n')
 

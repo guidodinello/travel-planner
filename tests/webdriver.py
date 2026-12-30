@@ -1,11 +1,12 @@
 """A small W3C WebDriver client for headless Firefox through geckodriver, on the standard library.
 
 Only what the trip site's browser tests use. No dependency: when Firefox or geckodriver is not
-installed, `available()` says so and the tests skip.
+installed, `skip_reason()` says so and the tests skip, except in CI, where that is a failure.
 """
 
 import base64
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -20,11 +21,18 @@ START_TIMEOUT = 30.0
 OLD_PAGE = "__webdriverLeftThisPage"  # set on a page before `open` leaves it
 
 
-def available() -> str | None:
-    """Why the browser tests cannot run here, or None."""
+def skip_reason() -> str | None:
+    """Why to skip the browser tests here, or None to run them.
+
+    With `CI` set they are never skipped: a missing program raises, so a runner that loses one
+    cannot stay green without the only tests that open the page in a browser.
+    """
     for program in ("firefox", "geckodriver"):
         if shutil.which(program) is None:
-            return f"{program} is not installed"
+            missing = f"{program} is not installed"
+            if os.environ.get("CI"):
+                raise RuntimeError(f"{missing}: in CI the browser tests must run, not skip")
+            return missing
     return None
 
 
