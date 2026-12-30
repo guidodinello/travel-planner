@@ -517,8 +517,15 @@ def test_threads_share_the_descriptor_of_the_resolver():
     assert problems_of(lines) == [UNREADABLE]
 
 
-def test_a_thread_that_runs_a_program_stops_sharing():
-    run = f'3 execve("{hexed("/work/tool")}", [], 0x0) = 0'
+@pytest.mark.parametrize(
+    "run",
+    [
+        f'3 execve("{hexed("/work/tool")}", [], 0x0) = 0',
+        '3 execveat(4, "", [], 0x0, AT_EMPTY_PATH) = 0',
+    ],
+    ids=["execve", "execveat"],
+)
+def test_a_thread_that_runs_a_program_stops_sharing(run):
     lines = [thread(3), connected(5, *RESOLVER), run, opened(5, pid=3), sent(5, NOT_A_LOOKUP)]
     assert problems_of(lines) == [UNREADABLE]
 
@@ -600,6 +607,69 @@ def test_a_connection_elsewhere_that_never_finished_releases_nothing():
     unfinished = f"3 connect(5, {sockaddr(HOST, 443)}, 16 <unfinished ...>"
     lines = [thread(3), connected(5, *RESOLVER), unfinished, sent(5, NOT_A_LOOKUP)]
     assert UNREADABLE in problems_of(lines, "*")
+
+
+AT_PORT_0 = f"host not on the allow list: {HOST} port 0 ({HOST})"
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        sent(8, b"hello"),
+        f"2 sendmsg(8, {message(None, b'hello')}, 0) = 5",
+        many("sendmmsg", 8, message(None, b"hello")),
+    ],
+    ids=["sendto", "sendmsg", "sendmmsg"],
+)
+def test_a_send_with_no_address_goes_where_a_connect_to_port_0_pointed(send):
+    assert problems_of([opened(8), connected(8, HOST, 0), send]) == [AT_PORT_0]
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        opened(8),
+        '2 connect(8, {sa_family=AF_UNSPEC, sa_data=""}, 16) = 0',
+        connected(8, *RESOLVER),
+    ],
+    ids=["new socket", "disconnect", "connect elsewhere"],
+)
+def test_a_descriptor_used_again_no_longer_points_at_port_0(between):
+    lines = [connected(8, HOST, 0), between, sent(8, dns_query("api.example.com"))]
+    assert problems_of(lines) == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(8, HOST, 0), sent(8, b"hello", pid=9)],
+        [connected(8, HOST, 0, pid=9), sent(8, b"hello")],
+        [thread(3), connected(8, HOST, 0, pid=3), sent(8, b"hello")],
+        [connected(8, HOST, 0), forked(3), sent(8, b"hello", pid=3)],
+    ],
+    ids=["unknown thread sends", "unknown thread connects", "shared", "inherited"],
+)
+def test_port_0_is_followed_to_whoever_may_hold_the_descriptor(lines):
+    assert problems_of(lines) == [AT_PORT_0]
+
+
+def test_another_process_s_own_descriptor_does_not_point_at_port_0():
+    lines = [forked(3), connected(8, HOST, 0), sent(8, b"hello", pid=3)]
+    assert problems_of(lines) == []
+
+
+def test_a_send_split_in_two_lines_is_judged_where_it_started():
+    size = len(NOT_A_LOOKUP)
+    begun = f'2 sendto(5, "{hexed(NOT_A_LOOKUP)}", {size}, 0, NULL, 0 <unfinished ...>'
+    ended = f"2 <... sendto resumed>) = {size}"
+    lines = [thread(3), connected(5, *RESOLVER), begun, opened(5, pid=3), ended]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_connect_to_the_resolver_split_in_two_lines_counts_from_where_it_started():
+    begun = f"3 connect(5, {sockaddr(*RESOLVER)}, 16 <unfinished ...>"
+    lines = [thread(3), begun, sent(5, NOT_A_LOOKUP), "3 <... connect resumed>) = 0"]
+    assert problems_of(lines) == [UNREADABLE]
 
 
 def test_a_file_call_that_never_finished_is_not_shown_as_ok():

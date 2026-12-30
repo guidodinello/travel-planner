@@ -14,7 +14,8 @@ finished is judged like any other.
 
 The trace shows where a program connects and which files it asks for. It does not show what
 is sent inside an encrypted connection. Only the calls scripts/sandbox.sh records are judged: a
-descriptor copied, or data sent, by a call outside them is not seen (issue #99).
+descriptor copied, or data sent, by a call outside them is not seen (issue #99). The gate is for
+a careless server, not for a program written to get past this script.
 """
 
 import argparse
@@ -120,8 +121,8 @@ PROCESS_SYSCALLS = {"clone", "clone3", "fork", "vfork"}
 RESOLVER_PORT = 53
 # How the EDNS record that resolvers add to a lookup begins: the root name, then type 41.
 OPT_START = b"\x00\x00\x29"
-# Looking this name up needs no allowing: it means this machine. Connecting to it is judged like
-# a connection to any other host.
+# Looking this name up needs no allowing: it means this machine. Connecting to it normally fails,
+# as for any address the resolver gave no name.
 LOCAL_NAME = "localhost"
 
 LINE = re.compile(r"^(?P<pid>\d+)\s+(?P<rest>.*)$")
@@ -207,8 +208,9 @@ def unhex(text: str) -> bytes:
 def parse_calls(lines: list[str]) -> list[Call]:
     """Parse strace -f output, joining calls that were split by another thread's output.
 
-    A call stands where it returned. One that never returned stands where it started, and so
-    does one that starts a process, as the child's lines can come before it returns.
+    A call stands where it returned, or where it started if it never returned. So do a send, a
+    connect to the resolver and a call that starts a process: other threads' lines can come
+    before these return.
     """
     calls: list[tuple[int, Call]] = []  # each with the number of the line it stands at
     pending: dict[tuple[int, str], tuple[int, str]] = {}
@@ -230,7 +232,9 @@ def parse_calls(lines: list[str]) -> list[Call]:
             translated = TRANSLATED.match(rest, done.end())
             child = int(translated[1]) if translated else None
             call = Call(pid, done["name"], done["args"], done["result"], done["errno"], child)
-            early = not call.finished or call.name in PROCESS_SYSCALLS
+            early = not call.finished or call.name in PROCESS_SYSCALLS | SEND_SYSCALLS
+            if call.name == "connect":
+                early = early or any(is_resolver(*peer) for peer in socket_addresses(call.args))
             calls.append((started_at if early else number, call))
         elif cut := CUT_OFF.match(rest):
             calls.append((started_at, Call(pid, cut["name"], cut["args"], "?", None)))
@@ -409,8 +413,12 @@ def socket_messages(call: Call) -> list[Message]:
     return messages
 
 
-class ResolverDescriptors:
-    """Which descriptor numbers are connected to the resolver, for each thread.
+# A descriptor number and an address and port it may point at.
+Entry = tuple[str, tuple[str, int]]
+
+
+class Descriptors:
+    """Where each thread's descriptors point, if at the resolver or at port 0.
 
     Threads of a process share one table and a new process gets a copy of its parent's. A
     thread whose start is not in the recording may share with anyone: it takes nothing away,
@@ -419,29 +427,28 @@ class ResolverDescriptors:
     """
 
     def __init__(self, first_pid: int) -> None:
-        self._tables: dict[int, set[str]] = {first_pid: set()}
-        self._by_unknown: set[str] = set()
-        self._by_anyone: set[str] = set()
+        self._tables: dict[int, set[Entry]] = {first_pid: set()}
+        self._by_unknown: set[Entry] = set()
+        self._by_anyone: set[Entry] = set()
 
-    def holds(self, pid: int, descriptor: str) -> bool:
+    def peers(self, pid: int, descriptor: str) -> set[tuple[str, int]]:
         table = self._tables.get(pid)
-        if table is None:
-            return descriptor in self._by_anyone
-        return descriptor in table or descriptor in self._by_unknown
+        entries = self._by_anyone if table is None else table | self._by_unknown
+        return {peer for number, peer in entries if number == descriptor}
 
     def follow(self, call: Call) -> None:
         table = self._tables.get(call.pid)
         if call.name in PROCESS_SYSCALLS:
             self._start(call, table)
-        elif call.name == "execve" and call.result == "0" and table is not None:
+        elif call.name in ("execve", "execveat") and call.result == "0" and table is not None:
             self._tables[call.pid] = set(table)  # running a program ends any sharing
         elif call.name in NEW_SOCKET_SYSCALLS and table is not None:
             pair = SOCKET_PAIR.search(call.args) if call.name == "socketpair" else None
-            table.difference_update(pair.groups() if pair else [call.result])
+            self._release(table, pair.groups() if pair else [call.result])
         elif call.name == "connect":
             self._connect(call, table)
 
-    def _start(self, call: Call, parent: set[str] | None) -> None:
+    def _start(self, call: Call, parent: set[Entry] | None) -> None:
         if call.child is None:
             return  # it failed, or the recording does not say which child it made
         flags_shown = call.name in ("fork", "vfork") or "flags=" in call.args
@@ -450,13 +457,18 @@ class ResolverDescriptors:
             return
         self._tables[call.child] = parent if SHARES_DESCRIPTORS.search(call.args) else set(parent)
 
-    def _connect(self, call: Call, table: set[str] | None) -> None:
+    def _connect(self, call: Call, table: set[Entry] | None) -> None:
         descriptor = call.args.split(",", 1)[0]
-        if any(is_resolver(*address) for address in socket_addresses(call.args)):
-            self._by_anyone.add(descriptor)
-            (self._by_unknown if table is None else table).add(descriptor)
-        elif table is not None and call.finished and call.errno in (None, "EINPROGRESS"):
-            table.discard(descriptor)
+        if table is not None and call.finished and call.errno in (None, "EINPROGRESS"):
+            self._release(table, [descriptor])
+        for peer in socket_addresses(call.args):
+            if is_resolver(*peer) or (peer[1] == 0 and call.errno is None):
+                self._by_anyone.add((descriptor, peer))
+                (self._by_unknown if table is None else table).add((descriptor, peer))
+
+    @staticmethod
+    def _release(table: set[Entry], numbers: list[str] | tuple[str, ...]) -> None:
+        table.difference_update([entry for entry in table if entry[0] in numbers])
 
 
 def is_from_resolver(call: Call, message: Message) -> bool:
@@ -474,7 +486,7 @@ def read_dns(
     call: Call,
     report: Report,
     names_by_address: dict[str, list[str]],
-    resolver_descriptors: ResolverDescriptors,
+    descriptors: Descriptors,
 ) -> None:
     """Note the names a call looked up, the addresses the resolver gave, and unreadable sends."""
     sending = call.name in SEND_SYSCALLS
@@ -489,7 +501,7 @@ def read_dns(
             to_resolver = (
                 is_resolver(*message.address)
                 if message.address
-                else resolver_descriptors.holds(call.pid, descriptor)
+                else any(is_resolver(*peer) for peer in descriptors.peers(call.pid, descriptor))
             )
             if to_resolver and payload and not is_lookup(payload):
                 report.unreadable_lookups += 1
@@ -515,15 +527,20 @@ def build_report(calls: list[Call]) -> Report:
     report = Report()
     names_by_address: dict[str, list[str]] = {}
     attempts: dict[tuple[str, int], bool] = {}
-    resolver_descriptors = ResolverDescriptors(calls[0].pid if calls else 0)
+    descriptors = Descriptors(calls[0].pid if calls else 0)
 
     for call in calls:
-        resolver_descriptors.follow(call)
+        descriptors.follow(call)
         if call.name in DNS_SYSCALLS:
-            read_dns(call, report, names_by_address, resolver_descriptors)
+            read_dns(call, report, names_by_address, descriptors)
         if call.name in ADDRESS_SYSCALLS:
             reached = call.finished and call.errno in (None, "EINPROGRESS")
-            for key in socket_addresses(call.args):
+            addresses = socket_addresses(call.args)
+            if call.name in SEND_SYSCALLS and any(m.address is None for m in socket_messages(call)):
+                # A connect to port 0 sends nothing, but a send on that descriptor goes there.
+                peers = descriptors.peers(call.pid, call.args.split(",", 1)[0])
+                addresses += [peer for peer in peers if peer[1] == 0]
+            for key in addresses:
                 if key[1] == 0 and call.name == "connect":
                     continue  # the resolver sorting addresses; nothing is sent
                 attempts[key] = attempts.get(key, False) or reached
