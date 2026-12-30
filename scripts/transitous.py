@@ -173,7 +173,7 @@ def wait(retry_after: str | None) -> str:
         return f"it asks to wait {int(value)} s (Retry-After) before asking again"
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         when = None
     if when is None or when.tzinfo is None:
         return "it gave no usable time to wait"

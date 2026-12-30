@@ -509,7 +509,7 @@ class Response:
     def read(self) -> bytes:
         return self.body
 
-    def __enter__(self) -> "Response":
+    def __enter__(self) -> Response:
         return self
 
     def __exit__(self, *_: object) -> None:

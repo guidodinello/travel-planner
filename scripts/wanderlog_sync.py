@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --frozen python
 """Create a confirmed trip plan in the owner's Wanderlog account, without doing it twice.
 
     scripts/wanderlog_sync.py trips/2027-03-lisboa.md            # preview, sends nothing

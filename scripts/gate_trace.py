@@ -12,8 +12,6 @@ The trace shows where a program connects and which files it asks for. It does no
 is sent inside an encrypted connection.
 """
 
-from __future__ import annotations
-
 import argparse
 import fnmatch
 import ipaddress

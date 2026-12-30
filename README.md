@@ -48,7 +48,9 @@ details. If the first real run shows a mistake, fix it there and in the configur
 
 ## Setup
 
-Requirements: Node 22 or newer, [uv](https://docs.astral.sh/uv/), Claude Code.
+Requirements: Node 22 or newer, [uv](https://docs.astral.sh/uv/), Claude Code. The Python side
+needs Python 3.14 or newer; `.python-version` pins 3.14, and uv downloads it if the machine
+has none (unless its downloads are switched off: then run `uv python install 3.14`).
 
 ```bash
 npm ci --ignore-scripts     # the Node servers, from package-lock.json

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Python 3.14 or newer is required (it was 3.12 or 3.13), and `.python-version` pins 3.14.
+  On a machine that already has the project: `git pull`, then `uv sync --frozen`
+- `scripts/wanderlog_sync.py` runs in the project's environment through uv, like the other
+  scripts, instead of with whatever `python3` is on PATH
+
 ### Added
 
 - Initial project bootstrap with dev-standards baseline

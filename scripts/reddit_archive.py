@@ -127,7 +127,7 @@ class Fetch:
             known = response.status == 429 or 300 <= response.status < 400
             try:
                 body = b"" if known else response.read()
-            except (http.client.IncompleteRead, ConnectionError):
+            except http.client.IncompleteRead, ConnectionError:
                 if response.status == 200:
                     raise
                 body = b""  # an error is still that error when its explanation is cut
@@ -178,7 +178,7 @@ class Net:
     clock: Callable[[], float] = time.monotonic
     deadline: float = field(default=0.0)
 
-    def start(self) -> "Net":
+    def start(self) -> Net:
         self.deadline = self.clock() + BUDGET_S
         return self
 
@@ -283,7 +283,7 @@ def rate_reset(headers: dict[str, str]) -> float | None:
     """The seconds to wait, or None when the header is missing or makes no sense."""
     try:
         reset = float(headers["x-ratelimit-reset"])
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return None
     return reset if 0 < reset <= MAX_RATE_WAIT_S else None  # also refuses nan and inf
 
@@ -623,7 +623,7 @@ def seconds(stamp: Any) -> float | None:
         return None
     try:
         value = float(stamp)
-    except (ValueError, OverflowError):
+    except ValueError, OverflowError:
         return None
     return value if math.isfinite(value) else None
 
@@ -634,7 +634,7 @@ def day(stamp: Any) -> str | None:
         return None
     try:
         return datetime.fromtimestamp(value, UTC).date().isoformat()
-    except (ValueError, OverflowError, OSError):
+    except ValueError, OverflowError, OSError:
         return None
 
 

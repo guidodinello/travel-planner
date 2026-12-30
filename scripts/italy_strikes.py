@@ -516,7 +516,7 @@ def find_strikes(reader: Reader, ask: Ask, now: datetime) -> dict[str, Any]:
             try:
                 found = READERS[calendar.name](row, ask)
                 starts.append(span_of(*DATES[calendar.name](row)).first)
-            except (ValueError, KeyError, AttributeError):
+            except ValueError, KeyError, AttributeError:
                 unreadable += 1
                 continue
             if isinstance(found, OutsideSectors):

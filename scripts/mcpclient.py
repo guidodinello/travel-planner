@@ -276,7 +276,7 @@ def lookup(document: Any, path: str) -> Any:
     for part in path.split("."):
         try:
             current = current[int(part)] if isinstance(current, list) else current[part]
-        except (KeyError, IndexError, ValueError, TypeError):
+        except KeyError, IndexError, ValueError, TypeError:
             raise McpFailure(f"`{path}` is missing from the result (stopped at `{part}`)") from None
     return current
 
