@@ -249,7 +249,7 @@ def test_an_option_shows_its_page_title_note_price_source_date_and_link(lisboa):
         "title": "Tren a Sintra",
         "note": "Un adulto, la clase no está indicada.",
         "price": "2.40 EUR",
-        "source": "Kombo",
+        "source": "Virail",
         "searched": "2026-12-14",
         "converted": None,
         "link": "https://example.com/tren-sintra",
@@ -291,8 +291,15 @@ def test_a_bare_link_has_no_label_and_a_markdown_link_keeps_its_screened_label(l
         options["Departamento con cocina"]["link"] == "https://www.airbnb.com/rooms/1234567890123"
     )
     assert options["Departamento con cocina"]["link_label"] is None  # its label held a code
-    assert castle["link"] == "https://castelodesaojorge.pt/es/"
-    assert castle["link_label"] == "página del castillo"
+    # The castle's own site is not in the table of sources: its link goes with its price.
+    assert castle["price"] is castle["link"] is castle["link_label"] is None
+
+
+def test_a_day_items_markdown_link_keeps_its_label(atlas):
+    items = museum("5 EUR (Virail, searched 2026-12-09)", f"[el museo]({OFFER})")
+    data, _ = run(offers(items=items), atlas)
+
+    assert (first_item(data)["link"], first_item(data)["link_label"]) == (OFFER, "el museo")
 
 
 def test_only_unchecked_open_questions_are_written(lisboa):
@@ -743,17 +750,20 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
     }
     assert "line 5: Dates holds a date that does not exist" in report
     assert "the price line's date does not exist, shown as written" in report
+    # The owner approves it before it goes public.
+    approve = report.split("Check before sharing")[1]
+    assert "a price line with a search date that does not exist is shown as written" in approve
 
 
 @pytest.mark.parametrize(
     ("written", "reported"),
     [
         ("Horario del operador, ref 40123456789", "source left out, the option stays"),
-        ("https://example.com/horario", "source left out, the option stays"),
-        ("**", "source left out, the option stays: nothing readable was left once screened"),
+        ("https://example.com/horario", "the option stays: no source can be read"),
+        ("**", "the option stays: no source can be read"),
     ],
 )
-def test_on_a_row_with_no_price_a_refused_source_goes_and_the_option_stays(
+def test_on_a_row_with_no_price_a_refused_source_goes_with_its_link_and_the_option_stays(
     atlas, written, reported
 ):
     transport = (
@@ -765,8 +775,8 @@ def test_on_a_row_with_no_price_a_refused_source_goes_and_the_option_stays(
     data, report = run(text, atlas)
     [option] = data["options"]
 
-    assert (option["title"], option["link"]) == ("Bus 1", "https://example.com/bus")
-    assert option["source"] is option["searched"] is None
+    assert option["title"] == "Bus 1"
+    assert option["source"] is option["searched"] is option["link"] is None
     assert reported in report
     assert "40123456789" not in json.dumps(data) and "horario" not in json.dumps(data)
 
@@ -1182,17 +1192,6 @@ def test_inline_markdown_never_reaches_the_page_raw(atlas):
     assert data["notes"][0]["text"] == "Ver el río"
     for _, value in strings(data):
         assert "**" not in value and "`" not in value and "](" not in value
-
-
-def test_a_price_line_without_a_source_and_date_is_flagged(atlas):
-    days = "### Day 1, 2027-03-12\n\n- [activity] Museo\n  - price: 12 EUR en la puerta\n"
-    data, report = run(trip(LISBOA_STOP, days=days), atlas)
-
-    assert data["days"][0]["items"][0]["price"] == {
-        "text": "12 EUR en la puerta",
-        "converted": None,
-    }
-    assert "a price line with no readable source and search date is shown as written" in report
 
 
 JOINED = ("4111**1111**1111**1111", "ZX**81**QP")
@@ -2899,3 +2898,516 @@ def test_the_trip_template_itself_has_no_currency_line_that_stops_the_run():
     # What it says of a line with no `:` is what test_a_line_that_starts_as_a_currency_line... pins.
     assert "`Currency GBP`, is only reported" in " ".join(template.split())
     assert not any(trip_site.read_currency(Line(text, 1)) for text in template.splitlines())
+
+
+# ---------------------------------------------------------------------------------------
+# Which sources may be on the public site
+# ---------------------------------------------------------------------------------------
+
+OFFER = "https://example.com/oferta"
+NOT_LISTED = "is not in the table of sources (an official site is not in it either)"
+DATED_AMOUNT = "the price has a bracket followed by what could be a date"
+
+
+def offers(rows: str = "", items: str = "", more: str = "") -> str:
+    """A small trip with `rows` in a Transport leg and `items` on its one day."""
+    days = f"### Day 1, 2027-03-12\n\n{items}" if items else ""
+    transport = (
+        "## Transport\n\n### Leg 1, Centro a Puerto\n\n"
+        "| Mode | Price | Source | Searched | Link | Page | Page id |\n"
+        "|---|---|---|---|---|---|---|\n"
+        f"{rows}\n"
+    )
+    text = trip(LISBOA_STOP, days=days, more=more)
+    return text.replace("## Page", transport + "## Page")
+
+
+def row(source: str, price: str = "51 EUR", searched: str = "2026-12-16", link: str = OFFER) -> str:
+    return f"| bus | {price} | {source} | {searched} | {link} | Bus 1 | bus-1 |\n"
+
+
+def museum(price: str = "", link: str = OFFER) -> str:
+    lines = "- [activity] Museo\n"
+    if price:
+        lines += f"  - price: {price}\n"
+    return lines + (f"  - link: {link}\n" if link else "")
+
+
+def first_item(data: dict) -> dict:
+    return data["days"][0]["items"][0]
+
+
+@pytest.mark.parametrize(
+    ("source", "reported"),
+    [
+        ("Viator", "source 'Viator' is not public"),
+        ("Mozio", "source 'Mozio' is not public"),
+        ("Google Maps", "source 'Google Maps' is not public"),
+        ("Kombo", "source 'Kombo' is not public"),
+        ("Viator.com", f"source 'Viator.com' {NOT_LISTED}"),
+        ("Un sitio nuevo", f"source 'Un sitio nuevo' {NOT_LISTED}"),
+        ("castelodesaojorge.pt", f"source 'castelodesaojorge.pt' {NOT_LISTED}"),
+    ],
+)
+def test_a_price_whose_source_is_not_public_is_left_out_with_its_link(atlas, source, reported):
+    text = offers(row(source), museum(f"51 EUR ({source}, searched 2026-12-16)"))
+    data, report = run(text, atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert (option["title"], option["id"], item["title"]) == ("Bus 1", "bus-1", "Museo")
+    assert option["price"] is option["source"] is option["searched"] is option["link"] is None
+    assert item["price"] is item["link"] is None
+    written = json.dumps(data)
+    assert "51 EUR" not in written and OFFER not in written and source not in written
+    assert report.count(reported) == 2
+    assert "Left out for privacy: nothing." in report
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Skiplagged",
+        "  skiplagged ",
+        "Kiwi",
+        "fli",
+        "Google Flights",
+        "Airbnb",
+        "Blue  Pillow",
+        "Virail",
+        "Ferryhopper",
+        "CheapCarRent",
+        "OctoTrip",
+        "Transitous",
+        "Apify Actor polyglot-data",
+        "Apify Actor phantom-x64",
+    ],
+)
+def test_a_price_from_a_public_source_is_shown_with_its_link(atlas, source):
+    text = offers(row(source), museum(f"51 EUR ({source}, searched 2026-12-16)"))
+    data, report = run(text, atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert (option["price"], option["link"]) == ("51 EUR", OFFER)
+    assert (item["price"]["amount"], item["link"]) == ("51 EUR", OFFER)
+    assert "is not public" not in report and NOT_LISTED not in report
+
+
+@pytest.mark.parametrize(
+    "price",
+    [
+        "51 EUR (Viator)",
+        "12 EUR en la puerta",
+        "51 EUR (Booking.com, read by the owner, 2026-12-16)",
+        "51 EUR ref 40123456789 (Kiwi, searched 2026-12-16)",  # the privacy screen drops it
+    ],
+)
+def test_a_price_line_whose_source_cannot_be_read_is_left_out_with_its_link(atlas, price):
+    data, report = run(offers(items=museum(price)), atlas)
+    item = first_item(data)
+
+    assert item["title"] == "Museo"
+    assert item["price"] is item["link"] is None
+    written = json.dumps(data)
+    assert "EUR" not in written and OFFER not in written
+    assert re.search(r"line \d+: 'link' sub-line left out with its price, its item stays", report)
+
+
+@pytest.mark.parametrize("source", ["", "**", "https://example.com/horario"])
+def test_a_priced_row_whose_source_cannot_be_read_loses_price_and_link(atlas, source):
+    data, report = run(offers(row(source)), atlas)
+    [option] = data["options"]
+
+    assert option["title"] == "Bus 1"
+    assert option["price"] is option["source"] is option["searched"] is option["link"] is None
+    assert "price and link left out, the option stays: no source can be read" in report
+
+
+def test_a_private_value_in_the_source_of_a_priced_row_still_drops_the_option(atlas):
+    data, report = run(offers(row("Kiwi ref 40123456789")), atlas)
+
+    assert data["options"] == []
+    assert "option dropped (its source): has a long number" in report
+
+
+@pytest.mark.parametrize("searched", ["", "ayer", "2026-02-30"])
+def test_a_refused_source_loses_its_link_without_a_date_too(atlas, searched):
+    text = offers(row("Viator", searched=searched), museum("51 EUR (Viator, searched 2026-02-30)"))
+    data, _ = run(text, atlas)
+
+    assert data["options"][0]["link"] is None
+    assert first_item(data)["price"] is first_item(data)["link"] is None
+
+
+@pytest.mark.parametrize("searched", ["2026-12-16", "ayer"])
+def test_a_timetable_row_from_a_refused_source_loses_source_and_link(atlas, searched):
+    data, report = run(offers(row("Viator", price="", searched=searched)), atlas)
+    [option] = data["options"]
+
+    assert option["title"] == "Bus 1"
+    assert option["source"] is option["searched"] is option["link"] is None
+    assert "source and link left out, the option stays: source 'Viator' is not public" in report
+
+
+def test_a_row_and_an_item_with_neither_price_nor_source_keep_their_link(atlas):
+    data, _ = run(offers(row("", price="", searched=""), museum()), atlas)
+
+    assert data["options"][0]["link"] == OFFER
+    assert first_item(data)["link"] == OFFER
+
+
+@pytest.mark.parametrize(
+    ("link", "name"),
+    [
+        ("https://www.viator.com/tours/Lisboa?pid=P00280233", "Viator"),
+        ("https://WWW.VIATOR.COM./tours", "Viator"),
+        ("https://www.mozio.com/v2/en-us/book?trip_id=1", "Mozio"),
+        ("https://kombo.co/en/recap?partner=3174", "Kombo"),
+    ],
+)
+def test_a_link_to_a_source_that_is_not_public_is_left_out_next_to_any_price(atlas, link, name):
+    text = offers(row("Kiwi", link=link), museum("51 EUR (Kiwi, searched 2026-12-16)", link))
+    data, report = run(text, atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert (option["price"], item["price"]["amount"]) == ("51 EUR", "51 EUR")
+    assert option["link"] is item["link"] is None
+    assert report.count(f"a link to {name} is not published") == 2
+    assert "Left out for privacy: nothing." in report
+
+
+@pytest.mark.parametrize("link", ["https://notviator.com/a", "https://example.com/viator"])
+def test_a_link_that_only_looks_like_a_refused_one_stays(atlas, link):
+    data, _ = run(offers(items=museum(link=link)), atlas)
+
+    assert first_item(data)["link"] == link
+
+
+def test_a_google_maps_directions_link_with_no_price_stays(atlas):
+    link = "https://www.google.com/maps/dir/?api=1&origin=Lisboa&destination=Sintra"
+    data, _ = run(offers(items=museum(link=link)), atlas)
+
+    assert first_item(data)["link"] == link
+
+
+def test_a_tip_loses_a_viator_link_and_goes_with_it_when_it_was_the_only_source(atlas):
+    viator = "https://www.viator.com/tours/Lisboa"
+    body = (
+        f"### Lisboa\n\n- **Uno.** Texto. (Guía: [lista]({viator}))\n"
+        f"- **Dos.** Ver la [lista]({viator}) antes. {OFFICIAL}\n"
+    )
+    data, report = run(with_tips(body), atlas)
+    [tip] = data["tips"][0]["tips"]
+
+    assert tip["lead"] == "Dos."
+    assert "".join(piece["text"] for piece in tip["text"]) == "Ver la lista antes."
+    assert viator not in json.dumps(data)
+    assert "a link to Viator is not published" in report
+    assert "(no link, no tip)" in report
+
+
+def test_a_refused_price_brings_no_currency_into_the_rates(atlas):
+    items = museum("51 EUR (Viator, searched 2026-12-16)") + museum(
+        "520 UYU (Virail, searched 2026-12-16)"
+    )
+    data, _ = run_with_rates(offers(items=items), atlas, rates_file())
+
+    assert [c["code"] for c in data["rates"]["currencies"]] == ["UYU"]
+
+
+def test_a_vote_still_points_at_an_option_whose_price_was_refused(atlas):
+    text = voting(vote()).replace("| Airbnb |", "| Viator |")
+    data, _ = run(text, atlas)
+
+    assert [o["id"] for o in data["options"]] == ["hotel-a", "casa-b"]
+    assert [o["id"] for o in data["votes"][0]["options"]] == ["hotel-a", "casa-b"]
+    assert {o["id"]: o["price"] for o in data["options"]} == {
+        "hotel-a": "90 USD por noche",
+        "casa-b": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("price", "reported"),
+    [
+        (
+            "19 EUR (Kombo, searched 2026-12-16), 21 EUR (Virail, searched 2026-12-16)",
+            "the price names Kombo, which is not public",
+        ),
+        (
+            "19 EUR (Viator) o 21 EUR (Kiwi, searched 2026-12-16)",
+            "the price names Viator, which is not public",
+        ),
+        (
+            "19 EUR en Viator.com, 21 EUR (Kiwi, searched 2026-02-30)",
+            "the price names Viator, which is not public",
+        ),
+        (
+            "19 EUR (Un sitio, read 2026-12-16), 21 EUR (Virail, searched 2026-12-16)",
+            DATED_AMOUNT,
+        ),
+    ],
+)
+def test_a_second_price_in_a_line_is_checked_for_its_source_too(atlas, price, reported):
+    data, report = run(offers(items=museum(price)), atlas)
+    item = first_item(data)
+
+    assert item["price"] is item["link"] is None
+    assert "19 EUR" not in json.dumps(data)
+    assert reported in report
+
+
+def test_a_price_cell_naming_a_source_that_is_not_public_is_left_out(atlas):
+    data, report = run(offers(row("Virail", price="19 EUR (Kombo)")), atlas)
+    [option] = data["options"]
+
+    assert option["title"] == "Bus 1"
+    assert option["price"] is option["source"] is option["searched"] is option["link"] is None
+    assert "price and link left out, the option stays: the price names Kombo" in report
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "90 EUR (2 noches, del 2027-03-12 al 2027-03-14)",
+        "15 EUR (castelodesaojorge.pt read 2026-12-16), 21 EUR",
+        "15 EUR (castelodesaojorge.pt, read 16/12/2026), 21 EUR",
+        "15 EUR (un sitio, 16.12.26), 21 EUR",
+        "15 EUR (un sitio, 16-12-26), 21 EUR",
+        "15 EUR (un sitio, visto 16/12), 21 EUR",
+        "15 EUR (un sitio, 16 de dic), 21 EUR",
+        "15 EUR (un sitio, Dec 16), 21 EUR",
+        "15 EUR (un sitio, diciembre), 21 EUR",
+        "15 EUR (un sitio 2026), 21 EUR",
+        "15 EUR (un sitio, read 2026-02-30 10:00), 21 EUR",
+        "15 EUR (Un sitio, read 2026-12-16, [oferta](https://example.com/a)), 21 EUR",
+        "15 EUR [un sitio, read 2026-12-16], 21 EUR",
+        "15 EUR (Kiwi, searched 2026-12-16), 21 EUR",  # one line, one price and one source
+    ],
+)
+def test_a_bracket_followed_by_what_could_be_a_date_refuses_the_price(atlas, amount):
+    line = f"{amount} (Virail, searched 2026-12-16)"
+    data, report = run(offers(row("Virail", price=amount), museum(line)), atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert option["price"] is option["link"] is item["price"] is item["link"] is None
+    assert report.count(DATED_AMOUNT) == 2
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "90 EUR (3 noches)",
+        "14.714 UYU por dos noches (7.357 cada una)",
+        "90 EUR (vista al mar, 2 a 4 personas)",
+        "90 EUR, del 2027-03-12 al 2027-03-14",  # no bracket
+    ],
+)
+def test_a_bracket_with_no_date_in_it_is_shown(atlas, amount):
+    line = f"{amount} (Virail, searched 2026-12-16)"
+    data, _ = run(offers(row("Virail", price=amount), museum(line)), atlas)
+
+    assert data["options"][0]["price"] == amount
+    assert first_item(data)["price"]["amount"] == amount
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "19 EUR [oferta](https://www.viator.com/x), 21 EUR",
+        "19 EUR https://kombo.co/en/recap, 21 EUR",
+        "19 EUR en _Mozio_, 21 EUR",
+    ],
+)
+def test_a_refused_source_named_by_a_link_or_between_marks_refuses_the_price(atlas, amount):
+    line = f"{amount} (Kiwi, searched 2026-12-16)"
+    data, report = run(offers(row("Kiwi", price=amount), museum(line)), atlas)
+
+    assert data["options"][0]["price"] is data["options"][0]["link"] is None
+    assert first_item(data)["price"] is first_item(data)["link"] is None
+    assert report.count("which is not public") == 2
+    assert "19 EUR" not in json.dumps(data)
+
+
+def test_a_refused_source_in_an_address_after_the_line_refuses_the_price(atlas):
+    line = "19 EUR (Kiwi, searched 2026-12-16) https://www.viator.com/x"
+    data, report = run(offers(items=museum(line)), atlas)
+
+    assert first_item(data)["price"] is first_item(data)["link"] is None
+    assert "the price names Viator" in report
+
+
+def test_the_amount_of_a_row_with_no_date_is_checked_too(atlas):
+    data, report = run(offers(row("Virail", price="19 EUR (Kombo)", searched="")), atlas)
+
+    assert data["options"][0]["link"] is None
+    assert "the price names Kombo" in report
+
+
+PNR = "https://example.com/r?pnr=ZX81QP"
+
+
+@pytest.mark.parametrize(
+    ("written", "reported"),
+    [
+        (
+            row("Viator", link=PNR),
+            "link of this option dropped, the option stays: the link carries a booking",
+        ),
+        (
+            row("Viator", price="19 EUR ref 40123456789"),
+            "price left out, the option stays: has a long number",
+        ),
+        (
+            row("Virail", price="19 EUR ref 40123456789", searched=""),
+            "price left out, the option stays: has a long number",
+        ),
+        (
+            row("Viator", link="[reserva QWKRTP](https://example.com/a)"),
+            "link of this option dropped, the option stays: has a code shaped like",
+        ),
+        (
+            row("Viator", link="https://ana@example.com/a"),
+            "link of this option dropped, the option stays: the link carries a user name",
+        ),
+    ],
+)
+def test_a_private_value_on_a_refused_row_is_still_reported(atlas, written, reported):
+    data, report = run(offers(written), atlas)
+    [option] = data["options"]
+
+    # A public source's row with no date loses its price alone.
+    assert option["title"] == "Bus 1" and option["price"] is None
+    assert option["link"] == (OFFER if "| Virail |" in written else None)
+    assert reported in report.split("Notes (")[0]
+    for planted in ("ZX81QP", "40123456789", "QWKRTP"):
+        assert planted not in json.dumps(data) and planted not in report
+
+
+@pytest.mark.parametrize(
+    ("link", "reported"),
+    [
+        ("[reserva QWKRTP](https://example.com/a)", "has a code shaped like"),
+        ("https://ana@example.com/a", "the link carries a user name"),
+        ("https://example.com/a#pnr=ZX81QP", "the link's fragment carries"),
+    ],
+)
+def test_a_private_value_in_a_link_that_goes_with_its_price_is_reported(atlas, link, reported):
+    items = museum("51 EUR (Viator, searched 2026-12-16)", link)
+    _, report = run(offers(items=items), atlas)
+
+    assert f"'link' sub-line dropped, its item stays: {reported}" in report
+    assert "QWKRTP" not in report and "ZX81QP" not in report
+
+
+def test_a_private_value_in_the_label_of_a_refused_link_is_reported(atlas):
+    link = "[reserva QWKRTP](https://www.viator.com/a)"
+    data, report = run(offers(items=museum(link=link)), atlas)
+
+    assert first_item(data)["link"] is None
+    assert "has a code shaped like" in report and "QWKRTP" not in report
+
+
+def test_a_link_that_is_not_published_asks_the_owner_to_approve_nothing(atlas):
+    link = "[para Ana](http://example.com/a)"
+    items = museum("51 EUR (Viator, searched 2026-12-16)", link)
+    _, report = run(offers(row("Viator", link=link), items), atlas)
+
+    assert "Check before sharing" not in report
+
+
+def test_a_private_address_as_the_source_of_a_dated_price_drops_the_option(atlas):
+    data, report = run(offers(row(PNR, price="19 EUR")), atlas)
+
+    assert data["options"] == []
+    assert "option dropped (its source): the link carries a booking" in report
+    assert "ZX81QP" not in report
+
+
+DIRECTIONS = (
+    "https://www.google.com/maps/dir/?api=1&origin=Lisboa&destination=Sintra&travelmode=transit"
+)
+
+
+def test_a_google_maps_row_with_no_price_keeps_a_directions_link(atlas):
+    data, report = run(offers(row("Google Maps", price="", link=DIRECTIONS)), atlas)
+    [option] = data["options"]
+
+    assert option["link"] == DIRECTIONS
+    assert option["source"] is option["searched"] is None
+    assert "source left out, the option stays: source 'Google Maps' is not public" in report
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://maps.app.goo.gl/abc",
+        "https://www.google.com/maps/place/Sintra",
+        "https://www.google.com/maps/dir/?api=1&origin=Lisboa&destination_place_id=x",
+        "https://www.google.com/maps/dir/?origin=Lisboa&destination=Sintra",
+        "http://www.google.com/maps/dir/?api=1&origin=Lisboa&destination=Sintra",
+        "https://www.google.com/maps/dir/?api=1&origin=Lisboa&destination=Sintra#25+min",
+    ],
+)
+def test_a_google_maps_row_with_another_link_loses_it(atlas, link):
+    data, report = run(offers(row("Google Maps", price="", link=link)), atlas)
+
+    assert data["options"][0]["link"] is None
+    assert "source and link left out" in report
+
+
+@pytest.mark.parametrize(("source", "price"), [("Google Maps", "5 EUR"), ("Viator", "")])
+def test_a_directions_link_stays_only_on_a_google_maps_row_with_no_price(atlas, source, price):
+    data, _ = run(offers(row(source, price=price, link=DIRECTIONS)), atlas)
+
+    assert data["options"][0]["link"] is None
+
+
+def test_a_kept_directions_link_has_no_label(atlas):
+    written = row("Google Maps", price="", link=f"[25 min, 12 km]({DIRECTIONS})")
+    data, _ = run(offers(written), atlas)
+    [option] = data["options"]
+
+    assert option["link"] == DIRECTIONS and option["link_label"] is None
+    assert "25 min" not in json.dumps(data)
+
+
+def test_a_private_label_on_a_kept_directions_link_is_reported(atlas):
+    written = row("Google Maps", price="", link=f"[reserva QWKRTP]({DIRECTIONS})")
+    data, report = run(offers(written), atlas)
+
+    assert data["options"][0]["link"] == DIRECTIONS
+    assert "link label dropped, the link stays: has a code shaped like" in report
+    assert "QWKRTP" not in report
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "12 EUR [Kom](https://example.com)bo, 21 EUR",
+        "12 EUR Google [Maps](https://example.com), 21 EUR",
+        "15 EUR https://maps.app.goo.gl/abc, 21 EUR",
+        "15 EUR maps.app.goo.gl/abc, 21 EUR",
+        "15 EUR [ver](https://maps.google.es/x), 21 EUR",
+        "15 EUR https://www.google.com.uy/maps/place/x, 21 EUR",
+        "15 EUR https://goo.gl/maps/abc, 21 EUR",
+    ],
+)
+def test_a_refused_source_split_by_a_link_or_named_by_a_maps_address(atlas, amount):
+    line = f"{amount} (Virail, searched 2026-12-16)"
+    data, report = run(offers(row("Virail", price=amount), museum(line)), atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert option["price"] is option["link"] is item["price"] is item["link"] is None
+    assert report.count("which is not public") == 2
+
+
+def test_a_maps_link_in_the_link_field_of_a_public_row_still_passes(atlas):
+    link = "https://maps.app.goo.gl/abc"
+    data, _ = run(offers(row("Virail", link=link), museum(link=link)), atlas)
+
+    assert data["options"][0]["link"] == first_item(data)["link"] == link
