@@ -42,9 +42,9 @@ A day item is one line, with optional sub-lines:
 - `place:` and `checkout:` are for the `wanderlog-sync` skill and are not shown on the page.
 - The header total needs a Budget `**Total**` estimate written as a number and a currency code
   (`2400 USD`), and `Travellers` saying how many travel before the first `;`, `:` or `(`: a
-  number, or parts such as `2 adultos, 1 niña de 8 años; ...` (`4 personas` only on its own).
-  Anything else there shows "A definir". Names are counted only when no number or word for
-  people is written.
+  number, or parts such as `2 adultos y una niña de 8 años; ...` (`4 personas` only on its own).
+  A number is digits or a word from `un` to `diez`. Anything else there shows "A definir". Names
+  are counted only when no such number and no word for people is written.
 
 ## Steps
 

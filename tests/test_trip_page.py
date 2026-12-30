@@ -159,6 +159,14 @@ def test_the_total_per_person_counts_names_when_no_number_is_written():
         ("2 adultos, y 1 niña.", "800 USD"),
         ("2 adults, 1 child, and 1 baby", "600 USD"),
         ("4 personas (2 adultos)", "600 USD"),
+        ("2 adultos y una niña", "800 USD"),
+        ("Dos adultos", "1.200 USD"),
+        ("un adulto y una niña de ocho años", "1.200 USD"),
+        ("diez personas", "240 USD"),
+        ("cuatro", "600 USD"),
+        ("cuatro; Ana, Luis, Sofi y Tom", "600 USD"),
+        ("Ana e Inés", "1.200 USD"),
+        ("Ana E. y Luis", "1.200 USD"),
     ],
 )
 def test_only_the_numbers_that_count_people_divide_the_total(travellers, each):
@@ -172,12 +180,15 @@ def test_only_the_numbers_that_count_people_divide_the_total(travellers, each):
     [
         "2 adultos, hotel 3 estrellas",
         "4 personas, 2 adultos y 2 niños",
-        "2 adultos y una niña",
-        "dos adultos",
         "una pareja",
         "una familia de 4",
         "Ana, Luis (8 y 10 años)",
         "Ana y Luis (adultos)",
+        "somos tres",
+        "cuatro amigos",
+        "dos amigos",
+        "Ana, Luis y dos amigos",
+        "Ana y Luis (dos semanas)",
     ],
 )
 def test_a_party_that_is_not_clearly_counted_leaves_the_total_per_person_to_be_defined(
@@ -187,6 +198,37 @@ def test_a_party_that_is_not_clearly_counted_leaves_the_total_per_person_to_be_d
 
     assert "<dt>Estimado por persona</dt><dd>A definir</dd>" in page
     assert "estimated total per person shown as 'a definir'" in report.text()
+
+
+@pytest.mark.parametrize("travellers", ["una pareja", "somos tres", "<how many adults>", ""])
+def test_the_report_points_at_travellers_when_only_the_party_is_unclear(travellers):
+    _, report = build(trip(travellers=travellers))
+
+    assert (
+        "line 6: estimated total per person shown as 'a definir': it needs a number of "
+        "travellers in Travellers, like '2 adultos, 1 niña'"
+    ) in report.text()
+    assert "Budget" not in report.text()
+
+
+def test_the_report_names_travellers_when_the_file_has_no_such_line():
+    text = trip().replace("- **Travellers:** 2 adultos; Ana y Luis\n", "")
+
+    _, report = build(text)
+
+    assert "  estimated total per person shown as 'a definir': it needs a number of " in (
+        report.text()
+    )
+
+
+@pytest.mark.parametrize("travellers", ["2 adultos", "una pareja"])
+def test_the_report_points_at_the_budget_when_the_total_is_unclear(travellers):
+    _, report = build(trip(travellers=travellers, total="unos 2400 USD"))
+
+    assert (
+        "line 15: estimated total per person shown as 'a definir': it needs a Budget **Total** "
+        "estimate like '2400 USD' and a number of travellers"
+    ) in report.text()
 
 
 def test_a_price_line_with_a_date_that_does_not_exist_is_shown_as_written_and_reported():

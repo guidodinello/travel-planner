@@ -821,7 +821,14 @@ PRICE_LINE = re.compile(
 )
 AMOUNT = re.compile(rf"^(?P<number>\d[\d.,]*)\s*(?P<currency>{_CUR})\b")
 SEPARATORS = re.compile(r"[;:(]")
-PARTY_SPLIT = re.compile(r",|\by\b|\band\b")
+PARTY_SPLIT = re.compile(r",|\by\b|\be\b|\band\b")
+# The numbers `Travellers` may spell out; a count or an age is one of these or digits.
+NUMBER_WORDS = {
+    "un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5,
+    "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}  # fmt: skip
+NUMBER = rf"(?:\d+|\b(?:{'|'.join(NUMBER_WORDS)})\b)"
+ANY_NUMBER = re.compile(NUMBER, re.IGNORECASE)
 # Words for people in `Travellers`. The first count one kind of traveller. The second count the
 # whole party, so they may include the others. The third name a group of unstated size.
 PERSON_WORDS = (
@@ -835,7 +842,8 @@ PEOPLE_WORD = re.compile(
 )
 # One part of a counted party: '2 adultos', '1 niña de 8 años', '4 personas'.
 COUNTED_PART = re.compile(
-    rf"(\d+)\s+(?:{PERSON_WORDS}|(?P<total>{PARTY_TOTAL_WORDS}))(?:\s+de\s+\d+\s+años?)?",
+    rf"({NUMBER})\s+(?:{PERSON_WORDS}|(?P<total>{PARTY_TOTAL_WORDS}))"
+    rf"(?:\s+de\s+{NUMBER}\s+años?)?",
     re.IGNORECASE,
 )
 
@@ -878,38 +886,51 @@ def parse_number(text: str) -> float | None:
     return None
 
 
+def number_value(text: str) -> int:
+    """Digits, or one of `NUMBER_WORDS`, as a number."""
+    return NUMBER_WORDS.get(text.casefold()) or int(text)
+
+
 def traveller_count(text: str) -> int:
     """How many people travel, or 0 when the text does not say it clearly.
 
-    Read before the first `;`, `:` or `(`: a bare number, or parts such as `2 adultos` and
-    `1 niña de 8 años`. A count of the whole party (`4 personas`) stands only on its own.
-    Names are counted when the text holds no number and no word for people.
+    A number is digits or a word from `un` to `diez`. Read before the first `;`, `:` or `(`:
+    a bare number, or parts such as `2 adultos` and `una niña de 8 años`. A count of the whole
+    party (`4 personas`) stands only on its own. Names are counted when the text holds no such
+    number and no word for people.
     """
     head = SEPARATORS.split(text, maxsplit=1)[0].strip(" .")
-    if re.fullmatch(r"\d+", head):
-        return int(head)
-    if not re.search(r"\d", head) and not PEOPLE_WORD.search(head):
-        if re.search(r"\d", text) or PEOPLE_WORD.search(text):
+    if ANY_NUMBER.fullmatch(head):
+        return number_value(head)
+    if not ANY_NUMBER.search(head) and not PEOPLE_WORD.search(head):
+        if ANY_NUMBER.search(text) or PEOPLE_WORD.search(text):
             return 0
         return len([name for name in PARTY_SPLIT.split(text) if name.strip()])
     parts = [part.strip(" .") for part in PARTY_SPLIT.split(head) if part.strip(" .")]
     counted = [match for part in parts if (match := COUNTED_PART.fullmatch(part))]
     if len(counted) != len(parts) or (len(parts) > 1 and any(m["total"] for m in counted)):
         return 0
-    return sum(int(match[1]) for match in counted)
+    return sum(number_value(match[1]) for match in counted)
+
+
+def read_total(total: str) -> tuple[float, str] | None:
+    """The amount and currency of a budget total such as '2400 USD', or None if unclear."""
+    match = AMOUNT.match(total.strip())
+    if not match or match.end() != len(total.strip()):
+        return None
+    number = parse_number(match.group("number"))
+    return None if number is None else (number, match.group("currency"))
 
 
 def per_person(total: str, travellers: str) -> str:
     """'800 USD' from the budget total and the travellers, or nothing if either is unclear."""
-    match = AMOUNT.match(total.strip())
+    amount = read_total(total)
     count = traveller_count(travellers)
-    if not match or count <= 0 or match.end() != len(total.strip()):
+    if amount is None or count <= 0:
         return ""
-    number = parse_number(match.group("number"))
-    if number is None:
-        return ""
+    number, currency = amount
     each = f"{round(number / count):,}".replace(",", ".")
-    return f"{each} {match.group('currency')}"
+    return f"{each} {currency}"
 
 
 # --------------------------------------------------------------------------------------
@@ -1107,11 +1128,13 @@ def render(screened: Screened, report: Report) -> str:
     title = trip.title.text or "Nuestro viaje"
     each = per_person(trip.total.text, trip.travellers.text)
     if not each:
-        report.note(
-            trip.total.number,
-            "estimated total per person shown as 'a definir': it needs a Budget **Total** "
-            "estimate like '2400 USD' and a number of travellers",
-        )
+        if read_total(trip.total.text):
+            line = trip.travellers.number
+            needs = "a number of travellers in Travellers, like '2 adultos, 1 niña'"
+        else:
+            line = trip.total.number
+            needs = "a Budget **Total** estimate like '2400 USD' and a number of travellers"
+        report.note(line, f"estimated total per person shown as 'a definir': it needs {needs}")
     facts = [
         ("Viajan", trip.travellers.text or "A definir"),
         ("Estimado por persona", each or "A definir"),
