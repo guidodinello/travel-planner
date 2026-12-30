@@ -570,7 +570,7 @@ not answer from this machine. It is this repo's own server, `scripts/italy_strik
 - Pass on what `coverage` says, and when `latest_copy_failed` or `possibly_stale` is true, say
   the data may be old.
 - A revoked strike (`revoked: true`) is said as revoked, not dropped; `revoked: null` means
-  the calendar's flag could not be read. A strike with `place_matched: false` names a region
+  the calendar's status or flag could not be read. A strike with `place_matched: false` names a region
   or place the table does not know, or none: read `region` or `place` and say so. Say what
   each entry in a strike's `flags` says (an unreadable end date, a range the calendar wrote
   backwards, a strike marked national but given a region).
