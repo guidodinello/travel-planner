@@ -27,7 +27,7 @@ import re
 import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
@@ -99,6 +99,10 @@ class Sent(StrEnum):
 
 class SyncRefused(Exception):
     """The sync must not run, or must not go on. The message says why."""
+
+
+class Damaged(Exception):
+    """A state file that says something this script never writes. The message says what."""
 
 
 # The argument that names the place, for each tool that looks one up.
@@ -342,24 +346,93 @@ def linked_already(text: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class SentCall:
+    """What the state holds about one call already started."""
+
+    status: Sent
+    tool: Tool
+    line: int
+    answer: str = ""
+
+
 @dataclass(slots=True)
 class State:
     trip_key: str = ""
     create_fingerprint: str = ""
-    create_status: str = ""
-    # fingerprint -> {"status", "tool", "line", "answer"}
-    calls: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # None: the trip's creation was never started.
+    create_status: Sent | None = None
+    # fingerprint -> what was done with that call
+    calls: dict[str, SentCall] = field(default_factory=dict)
     # place or hotel name -> the first result shown to the owner for it. A name not here has
     # not been shown, so a run stops to show it before anything is written.
     checked: dict[str, str] = field(default_factory=dict)
 
-    def status_of(self, call: Call) -> str:
-        return self.calls.get(call.fingerprint, {}).get("status", "")
+    def status_of(self, call: Call) -> Sent | None:
+        entry = self.calls.get(call.fingerprint)
+        return entry.status if entry else None
 
     def to_send(self, call: Call, resend_uncertain: bool = False) -> bool:
         """Whether a run makes this call: new, refused before, or uncertain when asked."""
         status = self.status_of(call)
-        return status in ("", Sent.REFUSED) or (status == Sent.UNCERTAIN and resend_uncertain)
+        return status in (None, Sent.REFUSED) or (status == Sent.UNCERTAIN and resend_uncertain)
+
+
+# (there is a trip_key, create_status) as this script writes them: not started, started with
+# no key recorded, created.
+CREATE_STATES = {(False, None), (False, Sent.UNCERTAIN), (True, Sent.DONE)}
+
+
+def _sent(value: object, where: str) -> Sent:
+    if value in tuple(Sent):
+        return Sent(value)
+    raise Damaged(f"{where} {json.dumps(value)}, which is not sent, uncertain or refused")
+
+
+def _sent_call(fingerprint: str, entry: object) -> SentCall:
+    if not isinstance(entry, dict):
+        raise Damaged(f"the call {fingerprint} is not an object")
+    line, tool, answer = entry.get("line"), entry.get("tool"), entry.get("answer")
+    if type(line) is not int:
+        raise Damaged(f"the call {fingerprint} has line {json.dumps(line)}, which is not a number")
+    where = f"the call from line {line} has"
+    status = _sent(entry.get("status"), f"{where} status")
+    if tool not in tuple(Tool):
+        raise Damaged(f"{where} tool {json.dumps(tool)}, which this script does not call")
+    if not isinstance(answer, str):
+        raise Damaged(f"{where} answer {json.dumps(answer)}, which is not text")
+    return SentCall(status, Tool(tool), line, answer)
+
+
+def _state_of(raw: dict[str, Any]) -> State:
+    """The state a file holds. Anything the script never writes raises Damaged: a value read
+    wrongly here sends an item again or creates a second trip, which no tool can delete."""
+    # `checked` came later and may be absent; these four are in every file the script wrote.
+    for name in ("trip_key", "create_fingerprint", "create_status", "calls"):
+        if name not in raw:
+            raise Damaged(f"{name} is missing")
+    for name in ("trip_key", "create_fingerprint"):
+        if not isinstance(raw[name], str):
+            raise Damaged(f"{name} is {json.dumps(raw[name])}, which is not text")
+    status = raw["create_status"]
+    created = None if status == "" else _sent(status, "create_status is")
+    if (bool(raw["trip_key"]), created) not in CREATE_STATES:
+        raise Damaged(
+            f"create_status is {json.dumps(status)} and trip_key is "
+            f"{'set' if raw['trip_key'] else 'empty'}, which never go together"
+        )
+    if not isinstance(raw["calls"], dict):
+        raise Damaged("calls is not an object")
+    # A file from before this field showed no match: every name is shown again.
+    checked = raw.get("checked", {})
+    if not isinstance(checked, dict) or not all(isinstance(v, str) for v in checked.values()):
+        raise Damaged("checked is not an object of names and their matches")
+    if not raw["trip_key"] and (raw["calls"] or checked):
+        raise Damaged("it holds calls or checked names and no trip_key")
+    calls = {
+        fingerprint: _sent_call(fingerprint, entry) for fingerprint, entry in raw["calls"].items()
+    }
+    return State(raw["trip_key"], raw["create_fingerprint"], created, calls, checked)
 
 
 def load_state(path: Path) -> State | None:
@@ -369,14 +442,12 @@ def load_state(path: Path) -> State | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if raw["version"] != STATE_VERSION:
             raise SyncRefused(f"{path} is of a version this script does not read")
-        return State(
-            raw["trip_key"],
-            raw["create_fingerprint"],
-            raw["create_status"],
-            dict(raw["calls"]),
-            # A file from before this field showed no match: every name is shown again.
-            dict(raw.get("checked", {})),
-        )
+        return _state_of(raw)
+    except Damaged as damage:
+        raise SyncRefused(
+            f"{path} is damaged: {damage}. Nothing was sent. Compare it with Wanderlog and "
+            "correct the file; deleting it can create the trip twice"
+        ) from damage
     except (ValueError, KeyError, TypeError) as error:
         raise SyncRefused(f"{path} cannot be read ({error}); it is not replaced blindly") from error
 
@@ -386,8 +457,8 @@ def save_state(path: Path, state: State) -> None:
         "version": STATE_VERSION,
         "trip_key": state.trip_key,
         "create_fingerprint": state.create_fingerprint,
-        "create_status": state.create_status,
-        "calls": state.calls,
+        "create_status": state.create_status or "",
+        "calls": {fingerprint: asdict(call) for fingerprint, call in state.calls.items()},
         "checked": state.checked,
     }
     scratch = path.with_name(path.name + ".tmp")
@@ -411,10 +482,10 @@ def stale(plan: Plan, state: State) -> list[str]:
         )
     current = {call.fingerprint for call in plan.calls}
     for fingerprint, entry in state.calls.items():
-        if fingerprint in current or entry.get("status") == Sent.REFUSED:
+        if fingerprint in current or entry.status == Sent.REFUSED:
             continue
-        where = f"from line {entry.get('line')} ({entry.get('tool')})"
-        if entry.get("status") == Sent.UNCERTAIN:
+        where = f"from line {entry.line} ({entry.tool})"
+        if entry.status == Sent.UNCERTAIN:
             out.append(
                 f"started before {where}, its answer was never recorded, and it is no longer in "
                 "the trip file as it was: it may not have been added. Look in Wanderlog"
@@ -432,13 +503,13 @@ def stale(plan: Plan, state: State) -> list[str]:
 # --------------------------------------------------------------------------------------
 
 
-def _status_label(status: str) -> str:
-    labels: dict[str, str] = {
+def _status_label(status: Sent | None) -> str:
+    labels = {
         Sent.DONE: "already sent",
         Sent.UNCERTAIN: "UNCERTAIN",
         Sent.REFUSED: "refused before, sends again",
     }
-    return labels.get(status, "new")
+    return labels[status] if status else "new"
 
 
 def _call_text(number: int, label: str, call: Call) -> list[str]:
@@ -611,7 +682,7 @@ def apply(
     kept = {
         fingerprint: entry
         for fingerprint, entry in state.calls.items()
-        if fingerprint in current or entry.get("status") != Sent.REFUSED
+        if fingerprint in current or entry.status != Sent.REFUSED
     }
     if kept != state.calls:
         state.calls = kept
@@ -631,7 +702,7 @@ def apply(
                 "--resend-uncertain"
             )
             continue
-        entry = {"status": Sent.UNCERTAIN, "tool": item.tool, "line": item.line, "answer": ""}
+        entry = SentCall(Sent.UNCERTAIN, item.tool, item.line)
         state.calls[item.fingerprint] = entry
         save(state)
         try:
@@ -639,7 +710,9 @@ def apply(
         except ToolError as error:
             if not refused(item.tool, error.text):
                 raise
-            entry.update(status=Sent.REFUSED, answer=_kept(error.text))
+            state.calls[item.fingerprint] = replace(
+                entry, status=Sent.REFUSED, answer=_kept(error.text)
+            )
             save(state)
             raise SyncRefused(
                 f"Wanderlog did not add '{item.arguments[PLACE_ARGUMENT[item.tool]]}' from line "
@@ -647,7 +720,7 @@ def apply(
                 "the trip file and run again; the run stops here to keep the day in order"
             ) from error
         writes += 1
-        entry.update(status=Sent.DONE, answer=_kept(answer))
+        state.calls[item.fingerprint] = replace(entry, status=Sent.DONE, answer=_kept(answer))
         save(state)
         log(f"sent: {item.tool} from line {item.line}: {_kept(answer)}")
 
