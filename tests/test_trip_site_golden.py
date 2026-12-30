@@ -27,8 +27,9 @@ REPORTS = REPO / "tests" / "fixtures" / "trip-reports"
 OUTLINES = (("map", "land_stops"), ("map", "land_other"), ("globe", "land"))
 
 # sha256 of each fixture's public JSON without the outlines. A change here means the site shows
-# something else: compare the JSON before and after (`scripts/trip_site.py <fixture> --json`),
-# and if the change is meant, paste the new hash from the failure.
+# something else. To see what, write the test's `kept` to a file outside the repo before and
+# after the change and diff the two (one value a line). If the change is meant, paste the new
+# hash from the failure.
 GOLDEN = {
     "2027-03-lisboa-site": "e8487cceeecd687aef52fe6fbf64abff186c106a0775b15ca64548259bf74d1f",
     "2027-05-costa-site": "045029d6dee056af242d8cca8d79c3e7576c499c7b36bfa9eaf3deb2069d1434",
