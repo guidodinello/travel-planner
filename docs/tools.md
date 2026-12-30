@@ -388,7 +388,10 @@ Notes from the last check:
     and named in `coverage` for the asked dates: for Toscana, 2026-12-16 to 2027-01-20, 2 in
     MIT and 27 in CGSSE. Revoked strikes are listed and marked.
   - Kept and flagged in `flags`, never dropped: an unreadable end date (the strike may last
-    longer), an end before the start, an unreadable revoked flag (`revoked: null`). A row with
+    longer), an end before the start, and a status that does not say whether it was revoked
+    (`revoked: null`): an unreadable CGSSE flag, or a MIT `stato` other than the three the file
+    held on 2026-12-30 (`Effettuato`, `In Programma` and `Revocato (include le azioni di
+    revoca, sospensione e differimento)`, 1,159 rows). A row with
     no readable start date is counted in `rows_unreadable` and said in `coverage`; more than
     half the rows unreadable, a failed download, a changed set of columns or an unreadable
     GitHub run time is an error. `coverage` also says when the asked range starts before a
@@ -420,6 +423,14 @@ Notes from the last check:
     Every plan says it holds only the few journeys near the time asked (`shown`), and
     `find_place` says when it returned as many matches as it asked for (`capped`). No retry,
     no paging, no redirect: a 3xx is an error and the other host is never asked.
+  - Each match and journey is read once into a typed value (2026-12-30). What cannot be read
+    is `null`, or its item is left out and counted in `left_out`; more than half of a list is
+    an error. A new `mode` or `type` value is passed on as written. Types measured on
+    2026-12-30 (30 geocode matches; 4 plans, 22 journeys, 33 transit legs): `id` is an empty
+    string on every address; `intermediateStops` is `[]` between neighbouring stops and missing
+    on walking legs; `cancelled` is missing on walks and `distance` on transit legs; the
+    answer's own `from` and `to` have no `tz`; no `track` and no `loopedCalendarSince` was
+    seen.
   - Usage policy, read 2026-12-16: open-source licence (this repo is MIT since this change),
     not commercial, light on resources (more than 720 `/plan` requests a day needs agreeing
     with them), a User-Agent with app, version and contact, and a visible link to
