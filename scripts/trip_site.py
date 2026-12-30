@@ -1626,6 +1626,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     if refused:
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
+    assert match is not None  # with no match no source can be read, which is refused above
     converted = fx.convert(safe.text, value.number) if fx else None
     searched = parse_iso(match.group("date"))
     if searched is None:
