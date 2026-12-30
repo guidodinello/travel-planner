@@ -451,8 +451,9 @@ hold in any session that has it. The terms they come from are linked in the regi
   allows 100 requests a day in all.
 - Send it places and a time, nothing about the traveller.
 - `scripts/trip_site.py` leaves out of the public site a price whose source is `Google Maps`
-  and, on a table row with that source, any link but the directions link above. It leaves out
-  nothing else it returned: the rule above is what keeps that out.
+  and, on a table row with that source, any link but the directions link above, and that one
+  too when the row has a price. It leaves out nothing else it returned: the rule above is what
+  keeps that out.
 - Its other tools (`search_places`, `lookup_weather`, `search_along_route`, `resolve_names`,
   `resolve_maps_urls`) are not routed. The same storage rule would apply to them.
 - In the comparison its source spec says `reading_private`: `scripts/evaluate.py` checks its
