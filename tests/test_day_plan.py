@@ -249,6 +249,7 @@ def test_an_item_keeps_its_own_price(line):
 # the line goes: under day 2's first item, above its price.
 UNDER_AN_ITEM = [
     *(f"  - {remark}" for remark in ONLY_WITH_ITS_NAME),
+    "  -  Ojo: llevar abrigo",
     "    10:00 sigue la nota",
     "    [ojo] sigue la nota",
     "  y sigue el 2027-05-02",
@@ -296,6 +297,10 @@ DAY_HEADINGS = [
     "- Day 2 2027-05-02",
     "- **Day 2, 2027-05-02**",
     "  - Day 2, 2027-05-02",
+    "  - Day 2: 2027-05-02",
+    "  - Day 2 2027-05-02",
+    "  - **Day 2, 2027-05-02**",
+    "  - Day 2, 2027-05-02, Sintra",
     "2027-05-02",
     "### 2027-05-02",
     "#### Day 2, 2027-05-02",

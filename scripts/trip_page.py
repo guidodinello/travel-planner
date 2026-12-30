@@ -885,8 +885,9 @@ def why_not_sub(text: str) -> str:
         return "" if known else f"unknown sub-line '{keyed.group(1)}:'"
     if says_sub(text):
         return "its name needs a ':' right after it. If it is a remark, write 'note: ...'"
-    day = day_heading(Line("### " + re.sub(r"^\W+", "", text), 0))
-    if LIKE_AN_ITEM.match(text) or (day and day.when):
+    # "Día 2: entrada a la torre" and "2027-05-04" are remarks, "Day 2: 2027-05-04" is a day.
+    a_day = re.match(rf"\W*{DAY}\s*\d", text, re.IGNORECASE) and ISO_DATE.search(text)
+    if LIKE_AN_ITEM.match(text) or a_day:
         return "it could be an item or a day. If it is a remark, write 'note: ...'"
     return ""
 

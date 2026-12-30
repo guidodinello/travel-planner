@@ -91,14 +91,15 @@ one place, and write the name a map would find.
 The script keeps `trips/<trip>.wanderlog.json`: the trip's key and every call already made.
 A second run sends only what is new; with nothing new it sends nothing.
 
-- `--apply` refuses while any line of "Day by day" is not written as the template writes it: a
-  day, an item, a line under an item. That includes a remark with no bullet, a leftover `<...>`
-  and a `[kind]` almost like a known one. The day with that line is left out of the preview
-  whole, and the preview is not compared with the last sync: delete nothing in Wanderlog
-  because of it. The notes name each line and say how to write it. Fix them in the trip file,
-  then show the owner the new preview. When an earlier version sent that part under another day
-  or item, the fixed one is sent as new: tell the owner which old ones to delete by hand in
-  Wanderlog.
+- `--apply` refuses while any line of "Day by day" is not written as the template writes it:
+  a day, an item, a line under an item. That includes a remark with no bullet, a leftover
+  `<...>` and a `[kind]` almost like a known one. The day with that line is left out of the
+  preview whole, and the preview is not compared with the last sync: delete nothing in
+  Wanderlog because of it. The notes name each line and say how to write it. Fix them in the
+  trip file, then show the owner the new preview. Do it before anything else the script asks
+  for: with a day left out it can refuse the stays for a missing `checkout:` that is not
+  missing. When an earlier version sent that part under another day or item, the fixed one
+  is sent as new: tell the owner which old ones to delete by hand in Wanderlog.
 - It only adds. An item changed or removed in the trip file after a sync is reported
   ("Changed since the last sync") and left as it is in Wanderlog: tell the owner to edit or
   remove that one by hand.
