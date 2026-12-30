@@ -524,14 +524,16 @@ def plan_cuts(lines: list[str]) -> dict[int, int]:
     """The headings that cut the day plan: the line of each, and the line of the next section of
     the template, where what it leaves out ends. Any `#` or `##` that is not such a section's does,
     unless there is only text under it: then it is a section of the owner's. One that is does only
-    if what is under it can be nothing but the plan: a day, an item with its kind, or a line of an
-    item with none above."""
+    if what is under it can be nothing but the plan: a day with its date, an item with its kind,
+    or a line of an item with none above."""
 
     def only_of_the_plan(under: list[str]) -> bool:
-        kinds = [m.group(3) for t in under if (i := ITEM.match(t)) and (m := ITEM_HEAD.match(i[1]))]
+        texts = [MD_LINK.sub("", text) for text in under]  # a link's label is no kind
+        kinds = [ITEM_HEAD.match(item[1]) for text in texts if (item := ITEM.match(text))]
+        is_kind = any(kind and (kind[3] or "").strip().lower() in list(Kind) for kind in kinds)
         first = next((text for text in under if not BLANK.fullmatch(text)), "")
-        is_kind = any(kind and kind.strip().lower() in list(Kind) for kind in kinds)
-        return is_kind or bool(SUB_LINE.match(first)) or any(map(DAY_HEADING.match, under))
+        days = [day_heading(Line(text.rstrip(), 0)) for text in under]
+        return is_kind or bool(SUB_LINE.match(first)) or any(day and day.when for day in days)
 
     headings = section_headings(lines)
     ends = [heading.line for heading in headings if heading.exact and heading.name in SECTIONS]

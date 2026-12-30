@@ -429,8 +429,20 @@ def test_an_added_section_with_more_than_text_could_be_part_of_the_last_day(sect
     assert left_out(text, THREE) == [text.splitlines().index(section.splitlines()[0]) + 1]
 
 
-def test_a_list_under_the_next_section_is_that_sections():
-    trip, report = read(PLAN.replace("## Flights\n", "## Flights\n\n- Falta la valija.\n"))
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "- Falta la valija.",
+        "- [Ferry](https://example.com/f) sale a las 9",
+        "- 10:00 [Bus](https://example.com/b), el primero",
+        "### Día 2\n\nTexto.",
+        "### Día 2, Sintra\n\n- Palacio",
+        "* 10:00 abre el museo\n\n| Museo | 2027-05-02 |",
+    ],
+)
+def test_what_is_under_the_next_section_is_that_sections(notes):
+    text = PLAN.replace("## Flights\n", f"## Research notes\n\n{notes}\n\n## Flights\n")
+    trip, report = read(text)
 
     assert content(trip) == CLEAN and trip.unread == () and report.notes == []
 

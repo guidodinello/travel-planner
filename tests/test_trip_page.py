@@ -1258,11 +1258,19 @@ def test_a_row_of_only_an_address_between_angle_brackets_is_named():
 
 
 @pytest.mark.parametrize(
-    "written", ["* [ ] ¿Auto?", "- [] ¿Auto?", "  - [ ] ¿Auto?", "-[ ] ¿Auto?", "1. [ ] ¿Auto?"]
+    "written",
+    [
+        "* [ ] ¿Auto?",
+        "- [] ¿Auto?",
+        "  - [ ] ¿Auto?",
+        "-[ ] ¿Auto?",
+        "1. [ ] ¿Auto?",
+        "1. [ ] Reservar el ferry",
+    ],
 )
 def test_an_open_question_that_is_not_read_is_reported(written):
     text = trip() + f"\n## Open questions\n\n- [x] Hecho\n{written}\n"
     page, report = build(text)
 
-    assert "¿Auto?" not in page
+    assert "¿Auto?" not in page and "Reservar el ferry" not in page
     assert lines_about(report, text.splitlines().index(written) + 1)
