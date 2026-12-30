@@ -181,6 +181,18 @@ class StdioSession:
                 self._process.kill()
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect comes back as the 3xx it is: nothing, keys included, goes where it points."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None  # before the standard handler, which reads `Location` and may raise on it
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+OPENER = urllib.request.build_opener(_RefuseRedirects())
+
+
 class HttpSession:
     """One remote MCP server, spoken to over streamable HTTP."""
 
@@ -210,7 +222,7 @@ class HttpSession:
         )
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             try:
-                with urllib.request.urlopen(http_request, timeout=timeout_s) as response:
+                with OPENER.open(http_request, timeout=timeout_s) as response:
                     session_id = response.headers.get("Mcp-Session-Id")
                     if session_id:
                         self._headers["Mcp-Session-Id"] = session_id
@@ -218,12 +230,20 @@ class HttpSession:
             except urllib.error.HTTPError as error:
                 if error.code == HTTP_UNAUTHORIZED:
                     raise SignInRequired(f"HTTP 401 from {self._url}: sign-in needed") from error
+                if 300 <= error.code < 400:
+                    raise McpFailure(
+                        f"HTTP {error.code} from {self._url}: a redirect, which is not followed"
+                    ) from error
                 wait_s = retry_after_seconds(error.code, error.headers.get("Retry-After"))
                 if wait_s is None or attempt == RATE_LIMIT_RETRIES:
                     raise McpFailure(f"HTTP {error.code} from {self._url}") from error
                 time.sleep(wait_s)
             except (urllib.error.URLError, TimeoutError) as error:
                 raise McpFailure(f"could not reach {self._url}: {error}") from error
+            except (OSError, http.client.HTTPException) as error:
+                # The server hung up, reset the connection or did not speak HTTP.
+                reason = " ".join(str(error).split())[:160]
+                raise McpFailure(f"no usable answer from {self._url}: {reason}") from error
         raise McpFailure(f"no answer from {self._url}")
 
     @staticmethod
