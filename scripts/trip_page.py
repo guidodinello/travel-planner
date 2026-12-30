@@ -511,12 +511,15 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
     Returns the lines that cut "Day by day" short or hide it, 0 when it is not in the file."""
     lost = []
     headings = section_headings(lines)
+    exact = {heading.name for heading in headings if heading.exact}
     seen = set()
     after_day = False  # below a `## Day N`, already reported with the days after it
     for heading in headings:
-        if not heading.exact and heading.within in OWN_HEADINGS & reads:
-            continue
         seen.add(heading.meant or heading.name)
+        # With no "Page" the site's run stops before it reports a heading of its own.
+        own = heading.within in OWN_HEADINGS & reads
+        if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
+            continue
         cuts_days = heading.cuts and heading.within == SECTION_DAYS
         if heading.exact and SECTION_DAY.match(heading.name):
             seen.add(SECTION_DAYS)
@@ -773,14 +776,12 @@ def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
     """Report what `parse_table` leaves out of the tables in `body`, and the columns that are not
     read for their name."""
     for table in read_tables(body):
-        if not table.ruled:
-            if any(map(clean, table.header)):
-                report.note(
-                    table.line,
-                    "a table with no '|---|' line under its header: its first row is not read. "
-                    "An empty line inside a table also cuts it in two",
-                )
-            continue
+        if not table.ruled and any(map(clean, table.header)):
+            report.note(
+                table.line,
+                "a table with no '|---|' line under its header: its first row is not read. "
+                "An empty line inside a table also cuts it in two",
+            )
         for number, cells in table.misfits():
             first = clean(cells[0])
             named = f" ('{first}')" if quotable(first) else ""
@@ -789,7 +790,7 @@ def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
                 f"a row with {len(cells)} cells under a header of {len(table.header)}{named}: "
                 "left out, its cells could be in the wrong columns",
             )
-        if any(any(map(clean, cells)) for _, cells in table.rows):
+        if table.ruled and any(any(map(clean, cells)) for _, cells in table.rows):
             check_columns(table, columns, report)
 
 

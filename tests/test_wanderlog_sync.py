@@ -1087,6 +1087,8 @@ def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(t
 
 
 # Each start of a line of the day plan, and the ways a hand could mistype it.
+# An item indented under another (`  - 21:00 Cena`) is not here: with no `[kind]` it is read as a
+# note of the item above, which can start with a time.
 MISTYPED = {
     "### ": ("#### ", "## ", "# ", "###", "", "**", "- "),
     "## ": ("##", "### ", "# ", "## The "),

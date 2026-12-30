@@ -1294,3 +1294,10 @@ def test_a_section_name_that_cuts_a_section_the_page_reads_is_always_reported():
 
     assert "Una" in page and "Dos" not in page
     assert "'## Route'" in lines_about(report, text.splitlines().index("# Route") + 1)[0]
+
+
+def test_a_row_left_out_of_a_table_with_no_separator_is_reported_too():
+    page, report = build(with_flights(HEADER + GOOD_ROW + GOOD_ROW + "| Con escala | 700 USD |\n"))
+
+    assert "Con escala" not in page
+    assert len(lines_about(report, 13)) == 1 and len(lines_about(report, 16)) == 1

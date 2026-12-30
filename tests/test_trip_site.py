@@ -3702,3 +3702,21 @@ def test_a_section_name_inside_tips_is_reported_once(atlas):
 
     number = text.splitlines().index("##Budget") + 1
     assert report.count(f"line {number}: ") == 1
+
+
+@pytest.mark.parametrize("heading", ["##Page", "# Page", " ## Page"])
+def test_a_mistyped_page_heading_below_the_tips_is_named(atlas, heading):
+    text = trip(LISBOA_STOP).replace("## Page", f"## Tips\n\n### Plata\n\n- Uno\n\n{heading}")
+
+    with pytest.raises(trip_site.PageMissing, match="it looks like '## Page'"):
+        build(text, atlas)
+
+
+def test_a_stop_left_out_of_a_table_with_no_separator_is_reported(atlas):
+    rows = f"{LISBOA_STOP}| Sintra | 2027-03-14 | 1 |\n"
+    text = trip(f"| x | | | | | |\n{rows}").replace("|---|---|---|---|---|---|\n", "", 1)
+    data, report = run(text, atlas)
+
+    assert [stop["name"] for stop in data["stops"]] == ["Lisboa"]
+    assert report.count("a table with no '|---|' line") == 1
+    assert report.count("a row with 3 cells") == 1
