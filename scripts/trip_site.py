@@ -259,7 +259,6 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 from trip_page import (
-    ANY_HEADING,
     COL_LINK,
     COL_PAGE,
     COL_PAGE_ID,
@@ -880,7 +879,7 @@ def stop_rows(body: list[Line]) -> tuple[list[Option], frozenset[int]]:
     unread = set()
     for table in read_tables(body):
         column = table.header.index("Stop") if "Stop" in table.header else 0
-        for number, cells in table.misfits():
+        for number, cells in table.misfits:
             rows[number] = Option(number, {"Stop": clean("".join(cells[column : column + 1]))})
             unread.add(number)
     return [rows[number] for number in sorted(rows)], frozenset(unread)
@@ -1021,6 +1020,8 @@ def bullets(lines: list[Line]) -> list[Line]:
     ]
 
 
+# However far it is indented, and quoted (`> ### Sintra`) too.
+ANY_HEADING = re.compile(r"^[\s>]*#+\s*(.*?)\s*$")
 PAGE_HEADINGS = frozenset({SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE})
 
 

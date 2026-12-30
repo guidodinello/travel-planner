@@ -897,7 +897,7 @@ def test_a_mistyped_day_leaves_its_items_out_and_never_moves_them_to_another_dat
 def test_a_heading_that_is_not_a_day_says_how_to_keep_its_items():
     _, report = build(trip(DAY_TWO.format(heading="#### Tarde")))
 
-    assert "write the heading as a note or remove it" in lines_about(report, 11)[0]
+    assert "write this line as a note or remove it" in lines_about(report, 11)[0]
 
 
 def test_a_day_written_with_two_hashes_is_reported_once_with_the_days_after_it():
@@ -906,7 +906,7 @@ def test_a_day_written_with_two_hashes_is_reported_once_with_the_days_after_it()
 
     assert "Uno" in page and "Dos" not in page and "Tres" not in page
     assert len(unread(report)) == 1
-    assert "every day after it" in lines_about(report, 11)[0]
+    assert "it ends '## Day by day'" in lines_about(report, 11)[0]
 
 
 @pytest.mark.parametrize(
@@ -949,10 +949,6 @@ def test_an_item_that_cannot_be_read_goes_with_its_lines_and_leaves_its_neighbou
         " - price: 5 EUR",
         "  -price: 5 EUR",
         "  price: 5 EUR",
-        "- price: 5 EUR",
-        "price: 5 EUR",
-        "  + una nota",
-        "  – una nota",
     ],
 )
 def test_a_line_under_an_item_that_cannot_be_read_is_reported_and_the_item_stays(written):
@@ -973,13 +969,23 @@ def test_a_note_that_starts_with_a_time_or_a_bracket_is_still_a_note():
     assert not unread(report)
 
 
-def test_loose_text_in_a_day_is_reported_once_and_rules_and_blank_lines_are_not():
+@pytest.mark.parametrize(
+    "written", ["- price: 5 EUR", "price: 5 EUR", "  + una nota", "  – una nota"]
+)
+def test_a_line_that_could_be_another_item_takes_what_is_under_it(written):
+    page, report = build(trip(f"- [bus] Traslado\n{written}\n  - price: 9 EUR\n- [car] Auto\n"))
+
+    assert "Traslado" in page and "Auto" in page and "9 EUR" not in page
+    assert "with the lines under it" in lines_about(report, 11)[0]
+
+
+def test_loose_text_in_a_day_is_reported_and_rules_and_blank_lines_are_not():
     page, report = build(
         trip("- [bus] Traslado\n\nUna idea suelta\ny otra más.\n\n---\n\n* * *\n- [car] Auto\n")
     )
 
     assert "Una idea" not in page and "Traslado" in page and "Auto" in page
-    assert [note.split(":")[0] for note in unread(report)] == ["line 12"]
+    assert [note.split(":")[0] for note in unread(report)] == ["line 12", "line 13"]
 
 
 def test_a_price_under_loose_text_does_not_go_to_the_item_above():
@@ -988,7 +994,7 @@ def test_a_price_under_loose_text_does_not_go_to_the_item_above():
     )
 
     assert "40 EUR" not in page
-    assert lines_about(report, 11) and lines_about(report, 12)
+    assert lines_about(report, 11)
 
 
 def test_items_above_the_first_day_are_reported_once():
@@ -1033,7 +1039,21 @@ OPTIONS = (
 )
 
 
-@pytest.mark.parametrize("lodging", ["##Lodging", "# Lodging", "## Lodgings"])
+@pytest.mark.parametrize(
+    "lodging",
+    [
+        "##Lodging",
+        "# Lodging",
+        "## Lodgings",
+        "### Lodging",
+        "#### Lodging",
+        "> ## Lodging",
+        "    ## Lodging",
+        "**Lodging**",
+        "**Lodging:**",
+        "## **Lodging**",
+    ],
+)
 def test_a_mistyped_section_does_not_spill_into_the_one_above(lodging):
     text = trip().replace("## Budget", OPTIONS.format(lodging=lodging) + "## Budget")
     page, report = build(text)
@@ -1301,3 +1321,35 @@ def test_a_row_left_out_of_a_table_with_no_separator_is_reported_too():
 
     assert "Con escala" not in page
     assert len(lines_about(report, 13)) == 1 and len(lines_about(report, 16)) == 1
+
+
+def test_another_heading_inside_flights_stays_as_it_was():
+    text = with_flights(f"### Ida\n\n{HEADER}{RULE}{GOOD_ROW}\n**Vuelta**\n")
+    page, report = build(text)
+
+    assert "900 USD" in page and not [n for n in unread(report) if "heading" in n]
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_a_row_with_no_pipe_at_its_start_is_named_and_the_others_are_read(last):
+    bad = "Con escala | 700 USD | Kiwi | 2026-12-16 | No |\n"
+    rows = GOOD_ROW + (
+        GOOD_ROW.replace("900", "950") + bad if last else bad + GOOD_ROW.replace("900", "950")
+    )
+    page, report = build(with_flights(HEADER + RULE + rows))
+
+    assert "900 USD" in page and "950 USD" in page and "700 USD" not in page
+    [entry] = lines_about(report, 17 if last else 16)
+    assert "'Con escala'" in entry and "'|'" in entry
+    assert len(unread(report)) == 1
+
+
+@pytest.mark.parametrize(
+    "written", ["* [ ] ¿Auto?", "- [] ¿Auto?", "  - [ ] ¿Auto?", "-[ ] ¿Auto?"]
+)
+def test_an_open_question_that_is_not_read_is_reported(written):
+    text = trip() + f"\n## Open questions\n\n- [x] Hecho\n{written}\n"
+    page, report = build(text)
+
+    assert "¿Auto?" not in page
+    assert lines_about(report, text.splitlines().index(written) + 1)

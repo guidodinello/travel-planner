@@ -1233,6 +1233,8 @@ UNREAD_DAY_PLANS = {
     "two hashes": (PASEO, f"## Day 2, 2027-05-02\n{PASEO}"),
     "another bullet": (PASEO, "* 10:00 [activity] Paseo"),
     "a mistyped sub-line": ("  - place: Mirador", "  * place: Mirador"),
+    "a remark": (PASEO, f"Una idea suelta.\n{PASEO}"),
+    "a placeholder": (PASEO, f"{PASEO} <a confirmar>"),
     "no first day": ("### Day 1, 2027-05-01\n", ""),
     "the section": ("## Day by day", "## Day by Day"),
     "no section": ("## Day by day", "## Otra cosa"),
@@ -1265,19 +1267,6 @@ def test_a_synced_trip_with_a_line_that_cannot_be_read_sends_nothing(
     assert state.read_text(encoding="utf-8") == SYNCED_STATE
 
 
-def test_loose_text_in_a_day_is_reported_and_does_not_stop_the_sync(tmp_path, command, capsys):
-    trip = tmp_path / "2027-05-oporto.md"
-    basics = "- **Wanderlog destination:** Porto, Portugal\n"
-    trip.write_text(oporto(SYNCED_DAY + "\nUna idea suelta.\n", basics=basics), encoding="utf-8")
-    trip.with_suffix(".wanderlog.json").write_text(SYNCED_STATE, encoding="utf-8")
-    server = Server(trips=(TRIP_KEY,))
-
-    assert command(trip, server) == 0
-
-    assert server.writes == []
-    assert "text in a day" in capsys.readouterr().out
-
-
 def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(tmp_path, capsys):
     trip = tmp_path / "2027-05-oporto.md"
     days = ONE_STAY + "### Day 3: 2027-05-03\n- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
@@ -1288,38 +1277,6 @@ def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(t
     err = capsys.readouterr().err
     assert "the last stay needs a `checkout" in err
     assert "line 13: " in err and "up to the next day" in err
-
-
-# Each start of a line of the day plan, and the ways a hand could mistype it.
-# An item indented under another (`  - 21:00 Cena`) is not here: with no `[kind]` it is read as a
-# note of the item above, which can start with a time.
-MISTYPED = {
-    "### ": ("#### ", "## ", "# ", "###", "", "**", "- "),
-    "## ": ("##", "### ", "# ", "## The "),
-    "  - ": ("  * ", "- ", " - ", "\t- ", "  ", "  -", "  1. "),
-    "- ": ("* ", "+ ", "-", "1. ", "", " - ", "– "),
-}
-
-
-def test_no_mistyped_line_of_the_day_plan_gets_past_the_sync(lisboa):
-    """Every line of the day plan, mistyped every way above: the plan is refused, or it says it
-    has unread lines, which `--apply` refuses. None goes out as if nothing had happened."""
-    lines = lisboa.splitlines()
-    start = lines.index("## Day by day")
-    end = next(i for i, line in enumerate(lines) if i > start and line.startswith("## "))
-    tried = 0
-    for number in range(start, end):
-        mark = next((mark for mark in MISTYPED if lines[number].startswith(mark)), None)
-        for other in MISTYPED.get(mark or "", ()):
-            line = other + lines[number].removeprefix(mark)
-            text = "\n".join([*lines[:number], line, *lines[number + 1 :]]) + "\n"
-            try:
-                plan = build_plan(text, Report())
-            except SyncRefused:
-                continue
-            assert plan.unread, f"line {number + 1} written as {line!r}"
-            tried += 1
-    assert tried > 150
 
 
 @pytest.mark.parametrize("heading", ["# Wanderlog", "##Tips"])

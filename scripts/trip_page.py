@@ -343,6 +343,7 @@ class Report:
 PLACEHOLDER = re.compile(r"<[A-Za-z][^<>]*>")
 HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
 HEADING3 = re.compile(r"^###\s+(.*?)\s*$")
+DAY_FORM = "'### Day N, yyyy-mm-dd'"
 DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
 BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
 # The start of a "Basics" field written another way: another bullet or none, the colon outside
@@ -350,48 +351,29 @@ BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
 BASIC_LOOSE = re.compile(
     r"^\s*(?:(?:[-+*>]|\d+[.)])\s*)*[*_`]*\s*(?P<name>[^\W\d_][^:=*_`]*?)\s*(?:[*_`]|[:=])"
 )
+SUBS = frozenset(Sub)
 ITEM = re.compile(r"^- (.*)$")
-SUB_LINE = re.compile(r"^\s{2,}- (.*)$")
-SUB_KEYED = re.compile(r"^([A-Za-z]+):\s*(.*)$")
+SUB_INDENT = 2
+SUB_LINE = re.compile(rf"^\s{{{SUB_INDENT},}}- (.*)$")
+SUB_KEYED = re.compile(r"^([A-Za-z]+):(?!:)\s*(.*)$")
 ITEM_HEAD = re.compile(
     r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
 )
-# A heading of any level, spaced or not, however far it is indented, and quoted (`> ### Sintra`).
-ANY_HEADING = re.compile(r"^[\s>]*#+\s*(.*?)\s*$")
 # A section's heading with one `#`, with no space after it, or indented.
-SECTION_LOOSE = re.compile(r"^\s{0,3}#{1,2}(?!#)\s*(.*?)\s*$")
-_DAY_WORD = r"(?:Day|Día|Dia)"
-SECTION_DAY = re.compile(rf"^[#\s]*{_DAY_WORD}\s+\d+\b", re.IGNORECASE)
-# A day's heading written with no `#`, in bold or not, and a date alone on its line.
-DAY_LOOSE = re.compile(
-    rf"^\s?[>*_+\-–—\s]*(?:{_DAY_WORD}\s*\d+\s*(?:[,:;.(\-–—*_]|\d{{4}}-|$)"
-    r"|\d{4}-\d{2}-\d{2}[\s*_:]*$)",
-    re.IGNORECASE,
+SECTION_LOOSE = re.compile(r"^\s{0,3}#{1,2}(?!#)\s*(?P<name>.*?)\s*$")
+# A heading of any level, spaced or not, indented or quoted (`> ### Sintra`), or a line in bold.
+HEADING_ANYHOW = re.compile(
+    r"^[\s>]*(?:#+\s*(?P<name>.*?)|(?:\*\*|__)(?P<bold>.+?)(?:\*\*|__):?)\s*$"
 )
-# The same as an item: only with nothing but the day and its date, since an item can be titled
-# "Día 2 del pase".
-DAY_AS_ITEM = re.compile(
-    rf"^- [*_]*{_DAY_WORD}\s+\d+\s*[,:]?\s*\d{{4}}-\d{{2}}-\d{{2}}[*_:]*\s*$", re.IGNORECASE
+# What only an item has: a `[kind]`, or a time and one word in brackets that is not a link.
+ITEM_MARK = re.compile(
+    rf"\[(?:{'|'.join(Kind)})\]|^\W*\d{{1,2}}:\d{{2}}\S*\s+\[\w+\](?!\()", re.IGNORECASE
 )
-_OTHER_BULLET = r"(?:[*+•–—]|\d+[.)])\s+\S"
-# An item with another bullet, no space after its `-`, one space before it, or no bullet.
-ITEM_LOOSE = re.compile(
-    rf"^\s*{_OTHER_BULLET}|^\s*-[^\s-]|^\s*-\s+\S|^\s*\d{{1,2}}:\d{{2}}\b|^\s*\[[^\]]*\]\s"
-)
-# An item indented as a line under the one above, told by its `[kind]`, or a time and one word in
-# brackets. With only a time it is a note ("10:00 abre la boletería").
-ITEM_INDENTED = re.compile(
-    rf"^\s{{2,}}- (?:\d[\d:\s-]*\s\[\w+\]|\[(?:{'|'.join(Kind)})\])\s", re.IGNORECASE
-)
-# A line under an item written at the start of the line, where it would be an item.
-SUB_AS_ITEM = re.compile(rf"^- (?:{'|'.join(Sub)}):", re.IGNORECASE)
-# A line under an item: named with no bullet or another one, or indented with another one.
-SUB_LOOSE = re.compile(
-    rf"^\s*(?:(?:[-*+•–—]|\d+[.)])\s*)?[*_`]*(?:{'|'.join(Sub)})[*_`]*\s*:"
-    rf"|^(?:\s{{2,}}|\t){_OTHER_BULLET}|^(?:\s{{2,}}|\t)-\S|^\t-\s+\S",
-    re.IGNORECASE,
-)
+# An unread line under an item that could be another item: it has a bullet, or an item's mark.
+COULD_BE_ITEM = re.compile(rf"^\s*[^\w\s\[(\"'“¿¡]|{ITEM_MARK.pattern}", re.IGNORECASE)
+MARKDOWN_LINK = re.compile(r"\[[^\[\]]*\]\([^()]*\)")
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
+UNREAD_QUESTION = re.compile(r"^\W*\[\s*\]")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
 # A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
 OPEN_AND_MORE = re.compile(
@@ -468,25 +450,27 @@ def section_headings(lines: list[str]) -> list[SectionHeading]:
     present = {name for name in exact.values() if name in SECTIONS}
     title = next((n for n, raw in enumerate(lines, start=1) if raw.startswith("# ")), 0)
 
-    def meant(name: str) -> str | None:
+    def meant(name: str, within: str) -> str | None:
+        name = name.strip(" *_`:#")
         like = closest(name, SECTIONS)
         # A name alike to a section that is in the file is the owner's own.
-        return like if like and (like not in present or fold(like) == fold(name)) else None
+        if like == within or (like in present and fold(like) != fold(name)):
+            return None
+        return like
 
     found = []
     within = ""
     for number, raw in enumerate(lines, start=1):
         if number in exact:
             name = exact[number]
-            known = name in SECTIONS
-            found.append(SectionHeading(number, name, True, None if known else meant(name), within))
+            like = None if name in SECTIONS else meant(name, "")
+            found.append(SectionHeading(number, name, True, like, within))
             within = name
-        elif (
-            number != title
-            and (loose := SECTION_LOOSE.match(raw))
-            and (like := meant(loose.group(1)))
-        ):
-            found.append(SectionHeading(number, loose.group(1), False, like, within))
+            continue
+        loose = (HEADING_ANYHOW if within in TABLE_SECTIONS else SECTION_LOOSE).match(raw)
+        name = next(filter(None, loose.groupdict().values()), "") if loose else ""
+        if name and number != title and (like := meant(name, within)):
+            found.append(SectionHeading(number, name, False, like, within))
             within = "" if found[-1].cuts else within
     return found
 
@@ -511,36 +495,34 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
     Returns the lines that cut "Day by day" short or hide it, 0 when it is not in the file."""
     lost = []
     headings = section_headings(lines)
+    parts = sections(lines)
     exact = {heading.name for heading in headings if heading.exact}
-    seen = set()
-    after_day = False  # below a `## Day N`, already reported with the days after it
     for heading in headings:
-        seen.add(heading.meant or heading.name)
         # With no "Page" the site's run stops before it reports a heading of its own.
         own = heading.within in OWN_HEADINGS & reads
         if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
             continue
-        cuts_days = heading.cuts and heading.within == SECTION_DAYS
-        if heading.exact and SECTION_DAY.match(heading.name):
-            seen.add(SECTION_DAYS)
-            if not after_day:
-                lost.append(heading.line)
-                report.note(
-                    heading.line,
-                    f"a day written with '##' ends '## {SECTION_DAYS}': this day and every day "
-                    "after it are left out. Write it '### Day N, yyyy-mm-dd'",
-                )
-            after_day = True
-            continue
-        after_day = False
+        after_days = heading.within == SECTION_DAYS
         if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
             report.note(
                 heading.line,
                 f"a heading that is not read, what is under it is left out: it looks like "
                 f"'## {heading.meant}'",
             )
-            if cuts_days or heading.meant == SECTION_DAYS:
+            if heading.meant == SECTION_DAYS or (after_days and heading.cuts):
                 lost.append(heading.line)
+        elif after_days and heading.exact and heading.name not in SECTIONS and not heading.meant:
+            under = [heading.name, *(line.text for line in parts[heading.name])]
+            of_a_day = (ITEM, SUB_LINE, ITEM_MARK, DAY_HEADING, ISO_DATE)
+            if says_sub(heading.name) or any(p.search(t) for p in of_a_day for t in under):
+                lost.append(heading.line)
+                report.note(
+                    heading.line,
+                    f"it ends '## {SECTION_DAYS}', and it or what is under it looks like part of "
+                    f"the plan: left out. Write a day as {DAY_FORM}, and move a section of your "
+                    "own below the next one",
+                )
+    seen = {heading.meant or heading.name for heading in headings}
     missing = [name for name in EXPECTED_SECTIONS if name in reads and name not in seen]
     if missing:
         names = ", ".join(f"'## {name}'" for name in missing)
@@ -693,22 +675,16 @@ class Table:
     header: list[str]
     ruled: bool  # whether its second line is the `|---|` one
     rows: list[tuple[int, list[str]]]  # from the third line on: the line and its cells
-
-    def misfits(self) -> list[tuple[int, list[str]]]:
-        """The rows with more or fewer cells than the header, which cannot be told apart from a
-        row whose cells moved. Empty ones are left aside."""
-        return [
-            (number, cells)
-            for number, cells in self.rows
-            if len(cells) != len(self.header) and any(map(clean, cells))
-        ]
+    # The rows with no `|` at their start, or with more or fewer cells than the header, which
+    # cannot be told apart from a row whose cells moved. Empty ones are left aside.
+    misfits: list[tuple[int, list[str]]]
 
 
 def read_tables(body: list[Line]) -> list[Table]:
     """Every run of `|` lines in `body`, each with its own header row."""
     runs: list[list[Line]] = [[]]
     for line in body:
-        if line.text.lstrip().startswith("|"):
+        if line.text.lstrip().startswith("|") or (runs[-1] and "|" in line.text):
             runs[-1].append(line)
         elif runs[-1]:
             runs.append([])
@@ -718,16 +694,19 @@ def read_tables(body: list[Line]) -> list[Table]:
         inner = line.text.strip().removeprefix("|").removesuffix("|")
         return [cell.strip() for cell in inner.split("|")]
 
-    return [
-        Table(
-            run[0].number,
-            cells(run[0]),
-            len(run) > 1 and all(TABLE_RULE.match(cell) for cell in cells(run[1])),
-            [(line.number, cells(line)) for line in run[2:]],
-        )
-        for run in runs
-        if run
-    ]
+    tables = []
+    for run in filter(None, runs):
+        header = cells(run[0])
+        rows, misfits = [], []
+        for line in run[2:]:
+            row = (line.number, cells(line))
+            if len(row[1]) == len(header) and line.text.lstrip().startswith("|"):
+                rows.append(row)
+            elif any(map(clean, row[1])):
+                misfits.append(row)
+        ruled = len(run) > 1 and all(TABLE_RULE.match(cell) for cell in cells(run[1]))
+        tables.append(Table(run[0].number, header, ruled, rows, misfits))
+    return tables
 
 
 def parse_table(body: list[Line]) -> list[Option]:
@@ -736,8 +715,6 @@ def parse_table(body: list[Line]) -> list[Option]:
     options = []
     for table in read_tables(body):
         for number, cells in table.rows:
-            if len(cells) != len(table.header):
-                continue
             values = dict(zip(table.header, map(clean, cells), strict=True))
             if any(values.values()):
                 options.append(Option(number, values))
@@ -782,13 +759,15 @@ def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
                 "a table with no '|---|' line under its header: its first row is not read. "
                 "An empty line inside a table also cuts it in two",
             )
-        for number, cells in table.misfits():
+        for number, cells in table.misfits:
             first = clean(cells[0])
             named = f" ('{first}')" if quotable(first) else ""
+            fault = f"with {len(cells)} cells under a header of {len(table.header)}"
+            if len(cells) == len(table.header):
+                fault = "with no '|' at its start"
             report.note(
                 number,
-                f"a row with {len(cells)} cells under a header of {len(table.header)}{named}: "
-                "left out, its cells could be in the wrong columns",
+                f"a row {fault}{named}: left out, its cells could be in the wrong columns",
             )
         if table.ruled and any(any(map(clean, cells)) for _, cells in table.rows):
             check_columns(table, columns, report)
@@ -835,12 +814,53 @@ def report_time(line: int, start: str | None, end: str | None, report: Report) -
         )
 
 
-def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
+def says_sub(text: str) -> bool:
+    """Whether a line is meant as one of an item's (`price:`): by what is before its colon, or by
+    its first word in lowercase, as the template writes them, when the colon is missing."""
+
+    def letters(part: str) -> str:
+        return re.sub(r"[\W\d_]", "", part)
+
+    first = next(iter(re.sub(r"^[\W\d_]+", "", text).split()), "")
+    return letters(text.partition(":")[0]).lower() in SUBS or letters(first) in SUBS
+
+
+LEFTOVER = "it still has a '<...>': fill it in, and write an address without the '<' and '>'"
+
+
+def why_not_item(text: str) -> str:
+    """Why the text after a `- ` is not an item, or "" if it is one."""
     # Every part of ITEM_HEAD is optional, so it matches any line.
+    kind, title = re.match(ITEM_HEAD, text).groups()[2:]  # type: ignore[union-attr]
+    if PLACEHOLDER.search(text):
+        return LEFTOVER
+    if not title.strip():
+        return "it has a time or a kind and no text"
+    if says_sub(text):
+        return "it is a line of the item above: that one needs two spaces before its '-'"
+    # A bracket left over is a kind cut in two. With a kind, the title can have its own pair.
+    rest = MARKDOWN_LINK.sub("", title)
+    rest = re.sub(r"\[[^\[\]]*\]", "", rest) if kind else rest
+    if (kind is not None and (not kind.strip() or "[" in kind)) or re.search(r"[\[\]]", rest):
+        return "its time or its [kind] is not written '- HH:MM [kind] ...'"
+    return ""
+
+
+def why_not_sub(text: str) -> str:
+    """Why the text after a `  - ` is not a line of its item, or "" if it is one."""
+    if PLACEHOLDER.search(text):
+        return LEFTOVER
+    keyed = SUB_KEYED.match(text)
+    if keyed and keyed.group(1).lower() not in SUBS:
+        return f"unknown sub-line '{keyed.group(1)}:', not shown"
+    if not keyed and says_sub(text):
+        return "its name needs a ':' right after it. If it is a remark, write 'note: ...'"
+    return ""
+
+
+def parse_item(line: Line, subs: list[Line], report: Report, unread: list[int]) -> Item:
     start, end, kind_text, title = re.match(ITEM_HEAD, line.text).groups()  # type: ignore[union-attr]
     title = title.strip()
-    if not title or PLACEHOLDER.search(line.text):
-        return None
     kind = Kind.OTHER
     if kind_text is None:
         report.note(line.number, "no [kind] on this item, shown with the neutral icon")
@@ -849,6 +869,8 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
+            if closest(kind_text, Kind):  # `[lodgin]`: the sync would send a stay as a note
+                unread.append(line.number)
     report_time(line.number, start, end, report)
     price = link = place = checkout = None
     notes = []
@@ -858,13 +880,8 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
         if not keyed:
             notes.append(sub)
             continue
-        value = Line(keyed.group(2).strip(), sub.number)
-        try:
-            key = Sub(keyed.group(1).lower())
-        except ValueError:
-            report.note(sub.number, f"unknown sub-line '{keyed.group(1)}:', not shown")
-            continue
-        if not clean(value.text):
+        key, value = Sub(keyed.group(1).lower()), Line(keyed.group(2).strip(), sub.number)
+        if not value.text:
             continue
         if key is not Sub.NOTE and seen.setdefault(key, sub.number) != sub.number:
             report.note(
@@ -896,57 +913,51 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
     )
 
 
-DAY_FORM = "'### Day N, yyyy-mm-dd'"
 # What the report says of a line of "Day by day" that is not read. It never quotes the line.
 NOT_A_DAY = (
-    f"a heading that is not a day ({DAY_FORM}): what is under it is left out, up to the next day. "
-    "To keep it in the day above, write the heading as a note or remove it"
+    f"a heading, or a day that is not written {DAY_FORM}: left out with all that is under it, up "
+    "to the next day. To keep that in the day above, write this line as a note or remove it"
 )
-MISTYPED_DAY = (
-    f"it looks like a day and is not written {DAY_FORM}: what is under it is left out, up to the "
-    "next day"
-)
-ABOVE_THE_DAYS = f"items above the first day ({DAY_FORM}) are left out"
-NOT_AN_ITEM = (
-    "an item that is not written '- ...' at the start of its line, or lines under none: left out "
-    "with the lines under it"
-)
-NOT_A_SUB_LINE = (
-    "a line under an item that is not written '  - ...', with two spaces before it: left out, its "
-    "item stays"
-)
+ABOVE_THE_DAYS = f"an item above the first day ({DAY_FORM}): left out with the ones after it"
 NOT_READ = (
-    "text in a day that is neither an item ('- ...') nor a line under one ('  - note: ...'): "
-    "left out"
+    "neither an item ('- HH:MM [kind] ...') nor a line under one ('  - note: ...'). Write a remark "
+    "as a note"
 )
+WITH_ITS_LINES = "left out with the lines under it, which could be another item's"
+ITEM_STAYS = "left out, its item stays"
 
 
-def looks_like_a_day(text: str) -> bool:
-    if ITEM.match(text):
-        return bool(DAY_AS_ITEM.match(text))
-    heading = ANY_HEADING.match(text)
-    return bool(DAY_LOOSE.match(heading.group(1) if heading else text))
+def is_heading(text: str) -> bool:
+    """Whether an unread line is a heading, or a day written another way."""
+    item = ITEM.match(text)
+    bare = re.sub(r"^(?:\W|\d+[.)]\s)*|\W+$", "", text)
+    day = bool(DAY_HEADING.match(f"### {bare}")) or bool(ISO_DATE.fullmatch(bare))
+    if item or text[0].isspace():
+        return "##" in text or (day and bool(ISO_DATE.search(bare)))
+    return day or "##" in text or bool(HEADING_ANYHOW.match(text))
 
 
 def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[int]]:
-    """The days with an item, and the lines that could not be read and took an item, or part of
-    one, with them. What is not read is reported once, and nothing below it moves to another day
-    or another item."""
+    """The days with an item, and the lines that are not read. Read is what the template writes: a
+    day, an item, a line under an item. Any other line is unread and reported, and takes with it
+    the more indented lines below; a heading, all up to the next day. So nothing below it moves to
+    another day or another item."""
     days: list[Day] = []
-    lost: list[int] = []
+    unread: list[int] = []
     heading: tuple[int, str, str] | None = None
     items: list[Item] = []
     pending: tuple[Line, list[Line]] | None = None
-    skipping = False  # below a heading that is not a day: reported with it
-    lost_item = False  # below an item that was not read: its lines go with it
-    said_above = said_text = False  # one report line for all the items above, or a run of text
+    skipping = False  # below an unread heading
+    taken: int | None = None  # the indent of the unread line above, which takes the deeper ones
+
+    def lose(number: int, why: str) -> None:
+        unread.append(number)
+        report.note(number, why)
 
     def close_item() -> None:
         nonlocal pending
         if pending:
-            item = parse_item(pending[0], pending[1], report)
-            if item:
-                items.append(item)
+            items.append(parse_item(*pending, report, unread))
         pending = None
 
     def close_day() -> None:
@@ -955,58 +966,52 @@ def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[
         if heading and items:
             number, day_number, label = heading
             when = parse_date(label)
-            if when is None and ISO_DATE.search(label):
-                report.note(number, "this day's date does not exist: the day is shown with no date")
+            if when is None and re.search(r"\d", label):
+                lose(number, "this day's date does not exist: the day is shown with no date")
             days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
         items = []
 
-    def lose(line: Line, why: str) -> None:
-        lost.append(line.number)
-        report.note(line.number, why)
-
     for line in body:
         text = line.text
-        day = DAY_HEADING.match(text)
-        mistyped = not day and looks_like_a_day(text)
-        if day or mistyped or ANY_HEADING.match(text):
+        if not re.search(r"\w", text):
+            continue
+        if day := DAY_HEADING.match(text):
             close_day()
-            heading = (line.number, day.group(1), day.group(2) or "") if day else None
-            skipping = not day
-            lost_item = said_text = False
-            if not day:
-                lose(line, MISTYPED_DAY if mistyped else NOT_A_DAY)
+            heading = (line.number, day.group(1), day.group(2) or "")
+            skipping, taken = False, None
             continue
-        if skipping:
+        indent = len(text.expandtabs(4)) - len(text.expandtabs(4).lstrip())
+        if skipping or (taken is not None and indent > taken):
             continue
-        item = None if SUB_AS_ITEM.match(text) else ITEM.match(text)
-        if heading is None:
-            if not said_above and (item or ITEM_LOOSE.match(text)):
-                lose(line, ABOVE_THE_DAYS)
-                said_above = True
-            continue
-        sub = None if ITEM_INDENTED.match(text) else SUB_LINE.match(text)
-        if sub and pending:
-            pending[1].append(Line(sub.group(1).strip(), line.number))
-        elif item:
+        taken = None
+        item, sub = ITEM.match(text), SUB_LINE.match(text)
+        why = why_not_item(item.group(1)) if item else NOT_READ
+        if sub and pending and (SUB_KEYED.match(sub.group(1)) or not ITEM_MARK.search(text)):
+            if why := why_not_sub(sub.group(1)):
+                lose(line.number, f"{why}: {ITEM_STAYS}")
+            else:
+                pending[1].append(Line(sub.group(1).strip(), line.number))
+        elif is_heading(text):
+            close_day()
+            skipping = True
+            lose(line.number, NOT_A_DAY)
+        elif heading is None:
+            # The text above the first day is the section's explanation, as in the template.
+            if item or sub or not re.match(r"\s*[^\W\d_]|\s*[`\"'(¿¡]", text):
+                skipping = True
+                lose(line.number, ABOVE_THE_DAYS)
+        elif item and not why:
             close_item()
             pending = (Line(item.group(1).strip(), line.number), [])
-            lost_item = said_text = False
-        elif not re.search(r"\w", text) or (lost_item and text[0].isspace()):
-            continue
-        elif pending and SUB_LOOSE.match(text) and not ITEM_INDENTED.match(text):
-            lose(line, NOT_A_SUB_LINE)
-        elif sub or ITEM_LOOSE.match(text):
-            close_item()
-            lose(line, NOT_AN_ITEM)
-            lost_item, said_text = True, False
+        elif pending and indent and (says_sub(text) or not COULD_BE_ITEM.search(text)):
+            taken = max(indent, SUB_INDENT)
+            lose(line.number, f"{why}: {ITEM_STAYS}")
         else:
-            if not text[0].isspace():
-                close_item()  # a line below it is this text's, not the item's above
-            if not said_text:
-                report.note(line.number, NOT_READ)
-                said_text = True
+            close_item()
+            taken = 0
+            lose(line.number, f"{why}: {WITH_ITS_LINES}")
     close_day()
-    return tuple(days), lost
+    return tuple(days), unread
 
 
 def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> Trip:
@@ -1060,6 +1065,8 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
         match = OPEN_QUESTION.match(line.text)
         if match and clean(match.group(1)):
             questions.append(Line(match.group(1).strip(), line.number))
+        elif not match and UNREAD_QUESTION.match(line.text) and SECTION_QUESTIONS in reads:
+            report.note(line.number, "an open question that is not written '- [ ] ...': left out")
 
     dates = basics.last(FIELD_DATES)
     when = read_dates(dates, report)
