@@ -331,3 +331,32 @@ def test_the_apify_trains_case_waits_for_its_run_before_reading_the_trains():
     assert [step["tool"] for step in case["then"]] == ["get-actor-run", "get-dataset-items"]
     assert case["then"][0]["arguments"]["runId"] == "{runId}"
     assert case["then"][-1]["require"] == {"status": "SUCCEEDED"}
+
+
+KOMBO_TRIPS = {"trips": [{"price": 19.9, "currency": "EUR", "departs": "2027-01-09T08:05:00"}]}
+TRANSIT_PLAN = {"journeys": [{"departs": "2027-01-09 09:02"}], "operators_seen": ["Azienda"]}
+
+
+def check_real_case(server: str, document: dict) -> None:
+    for rule in json.loads(CASES_FILE.read_text())[server]["expect"]:
+        check_rule(rule, json.dumps(document))
+
+
+def test_the_kombo_and_transitous_cases_accept_an_answer_with_their_main_fields():
+    check_real_case("kombo", KOMBO_TRIPS)
+    check_real_case("transitous", TRANSIT_PLAN)
+
+
+@pytest.mark.parametrize(
+    ("server", "good", "listed", "field"),
+    [
+        ("kombo", KOMBO_TRIPS, "trips", "currency"),
+        ("kombo", KOMBO_TRIPS, "trips", "departs"),
+        ("transitous", TRANSIT_PLAN, "journeys", "departs"),
+    ],
+)
+def test_the_kombo_and_transitous_cases_reject_a_blank_main_field(server, good, listed, field):
+    blank = {**good, listed: [{**good[listed][0], field: None}]}
+
+    with pytest.raises(SmokeFailure, match=f"`{listed}.0.{field}`"):
+        check_real_case(server, blank)

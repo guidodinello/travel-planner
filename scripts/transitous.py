@@ -39,6 +39,8 @@ VERSION = "0.1.0"
 CONTACT_VARIABLE = "TRANSITOUS_CONTACT"
 REQUEST_TIMEOUT_S = 30.0
 MAX_PLACES = 10
+# More than this share of a list unreadable: the format, not the items, is wrong.
+MOST = 0.5
 
 ATTRIBUTION = {
     "timetables": "Transitous, from public sources listed at https://transitous.org/sources/",
@@ -202,6 +204,27 @@ def explain(status: int, said: Any, retry_after: str | None = None) -> str:
     return f'Transitous answered HTTP {status} and said: "{said}"'
 
 
+# --- what a result cannot do without ------------------------------------------------------
+
+
+def complete(
+    items: list[dict[str, Any]],
+    has_fields: Callable[[dict[str, Any]], bool],
+    what: str,
+    fields: str,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """The items that have their main fields, and a sentence counting the others, if any.
+    When most lack them it is an error: a blank must not read as an answer."""
+    kept = [item for item in items if has_fields(item)]
+    lost = len(items) - len(kept)
+    if lost > MOST * len(items):
+        raise SourceError(
+            f"{lost} of {len(items)} {what} from Transitous have no {fields}; its format may "
+            "have changed"
+        )
+    return kept, f"{lost} of {len(items)} {what} left out: no {fields}" if lost else None
+
+
 # --- find_place ---------------------------------------------------------------------------
 
 
@@ -222,12 +245,20 @@ def match(found: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def places_of(answer: Any) -> list[dict[str, Any]]:
+def locatable(found: dict[str, Any]) -> bool:
+    """A stop is planned from by its id, anything else by its coordinates (0 is one)."""
+    if found.get("type") == "STOP":
+        return bool(found.get("id"))
+    return found.get("lat") is not None and found.get("lon") is not None
+
+
+def places_of(answer: Any) -> tuple[list[dict[str, Any]], str | None]:
     if not isinstance(answer, list) or not all(isinstance(found, dict) for found in answer):
         raise SourceError(
             "Transitous' geocode answer is not a list of places; its format may have changed"
         )
-    return [match(found) for found in answer]
+    kept, left_out = complete(answer, locatable, "places", "stop id or coordinates")
+    return [match(found) for found in kept], left_out
 
 
 def find_places(
@@ -248,16 +279,19 @@ def find_places(
         if not COORDINATES.fullmatch(near):
             raise SourceError("near must be latitude,longitude in degrees")
         params["place"] = near
-    places = places_of(ask("v1/geocode", params, fetch, contact))
+    answer = ask("v1/geocode", params, fetch, contact)
+    places, left_out = places_of(answer)
     found: dict[str, Any] = {
         "asked": text,
         "count": len(places),
-        "capped": len(places) >= wanted,
+        "capped": len(answer) >= wanted,
         "places": places,
         "check": "Read `country` and `areas`: a name can match a place in another region or "
         "country. Pass the right match's `place` and `timezone` to `plan_journey`.",
         "attribution": ATTRIBUTION,
     }
+    if left_out:
+        found["left_out"] = left_out
     if not places:
         found["note"] = "Transitous found no place by that name; try another spelling."
     elif found["capped"]:
@@ -413,6 +447,11 @@ def leg(found: dict[str, Any], timezone: str) -> dict[str, Any]:
     return {key: value for key, value in shown.items() if value is not None}
 
 
+def whole(found: dict[str, Any]) -> bool:
+    """Whether a journey says when it leaves, when it arrives and how."""
+    return all(found.get(key) for key in ("startTime", "endTime", "legs"))
+
+
 def journey(found: dict[str, Any], timezone: str) -> dict[str, Any]:
     """Departure at the first place's clock, arrival at the last one's: each names its zone
     when it is not the one asked."""
@@ -463,15 +502,21 @@ def journeys_of(answer: Any, timezone: str, arrive_by: bool) -> dict[str, Any]:
         raise SourceError(
             "Transitous' plan answer has no journey list; its format may have changed"
         )
-    objects(answer["itineraries"], "journeys")
-    found_zone = anchor_zone(answer, arrive_by)
+    fields = "departure, arrival or legs"
+    itineraries, lost_journeys = complete(
+        objects(answer["itineraries"], "journeys"), whole, "journeys", fields
+    )
+    direct, lost_walks = complete(
+        objects(answer.get("direct"), "walks or rides"), whole, "walks or rides", fields
+    )
+    found_zone = anchor_zone({**answer, "itineraries": itineraries, "direct": direct}, arrive_by)
     if found_zone and found_zone != timezone:
         raise SourceError(
             f"the time was read in {timezone}, but the place is in {found_zone}: "
             f"ask again with timezone {found_zone!r}"
         )
-    journeys = [journey(found, timezone) for found in answer["itineraries"]]
-    walks = [journey(found, timezone) for found in objects(answer.get("direct"), "walks or rides")]
+    journeys = [journey(found, timezone) for found in itineraries]
+    walks = [journey(found, timezone) for found in direct]
     operators = sorted(
         {part["operator"] for found in journeys for part in found["legs"] if part.get("operator")}
     )
@@ -489,6 +534,9 @@ def journeys_of(answer: Any, timezone: str, arrive_by: bool) -> dict[str, Any]:
     }
     if walks:
         planned["walk_or_ride_only"] = walks
+    left_out = "; ".join(said for said in (lost_journeys, lost_walks) if said)
+    if left_out:
+        planned["left_out"] = left_out
     if found_zone is None:
         other = (answer.get("from" if arrive_by else "to") or {}).get("tz")
         elsewhere = (
@@ -549,7 +597,7 @@ def find_place(
     `kind` narrows to STOP, PLACE or ADDRESS. `near` is "latitude,longitude" to favour matches
     around it. Each match gives `place` (what `plan_journey` takes), `timezone`, `country` and
     `areas` (region, province, town): the same name can match a place in another country, so
-    check them before planning.
+    check them before planning. `left_out` counts matches that could not be read.
     """
     try:
         return find_places(text, kind, near, limit, http_fetch, contact())
@@ -574,7 +622,7 @@ def plan_journey(
     that time; otherwise leave from it. A few journeys around that time come back, with every
     leg's line, operator, stops and local times. No journey, or a missing operator, does not
     mean no service: the operator may not be in the data or its timetable may not reach that
-    date.
+    date. `left_out` counts journeys that could not be read.
     """
     try:
         return plan(from_place, to_place, date, time, timezone, arrive_by, http_fetch, contact())

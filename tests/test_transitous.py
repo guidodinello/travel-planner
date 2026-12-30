@@ -659,3 +659,103 @@ def test_a_machine_without_a_time_zone_database_is_told_so(monkeypatch):
     monkeypatch.undo()
     with pytest.raises(SourceError, match="unknown time zone"):
         zone("Nowhere/Atall")
+
+
+# --- main fields: an error when most lack them, else left out and counted -----------------
+
+
+def without(found: dict[str, object], *keys: str) -> dict[str, object]:
+    return {key: value for key, value in found.items() if key not in keys}
+
+
+def renamed(found: dict[str, object], key: str) -> dict[str, object]:
+    return {**without(found, key), f"{key}New": found[key]}
+
+
+@pytest.mark.parametrize("key", ["startTime", "endTime", "legs"])
+@pytest.mark.parametrize("listed", ["itineraries", "direct"])
+def test_a_main_field_renamed_on_every_journey_or_walk_is_an_error_not_a_blank(listed, key):
+    broken = [renamed(itinerary(transit_leg()), key)] * 2
+    answer = {**plan_answer([]), listed: broken}
+    with pytest.raises(SourceError, match="its format may have changed"):
+        run_plan(Recorded(200, answer))
+
+
+def test_good_walks_do_not_hide_a_journey_list_that_cannot_be_read():
+    broken = [renamed(itinerary(transit_leg()), "startTime")]
+    answer = plan_answer(broken, direct=[itinerary(transit_leg())] * 3)
+    with pytest.raises(SourceError, match="journeys.*its format may have changed"):
+        run_plan(Recorded(200, answer))
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        renamed(itinerary(transit_leg()), "startTime"),
+        renamed(itinerary(transit_leg()), "endTime"),
+        itinerary(),
+    ],
+    ids=["no departure", "no arrival", "no legs"],
+)
+def test_an_unreadable_journey_among_good_ones_is_left_out_and_counted(broken):
+    good = itinerary(transit_leg())
+    found = run_plan(Recorded(200, plan_answer([good, broken, good])))
+    assert found["count"] == 2
+    assert found["left_out"].startswith("1 of 3 journeys left out")
+
+
+def test_an_unreadable_walk_is_counted_apart_from_the_journeys():
+    walk = itinerary({"mode": "WALK", "from": place("A"), "to": place("B"), "duration": 900})
+    answer = plan_answer([], direct=[walk, renamed(walk, "startTime")])
+    found = run_plan(Recorded(200, answer))
+    assert len(found["walk_or_ride_only"]) == 1
+    assert found["left_out"].startswith("1 of 2 walks or rides left out")
+
+
+def test_nothing_is_said_to_be_left_out_of_a_plan_read_in_full():
+    assert "left_out" not in run_plan(Recorded(200, plan_answer([itinerary(transit_leg())])))
+
+
+def test_a_journey_left_out_does_not_set_the_time_zone():
+    elsewhere = transit_leg(**{"from": place("X", tz="Asia/Tokyo", departure=None)})
+    broken = renamed(itinerary(elsewhere), "startTime")
+    good = itinerary(transit_leg())
+    answer = plan_answer([broken, good, good], **{"from": coordinate_end("START")})
+    assert run_plan(Recorded(200, answer))["count"] == 2
+
+
+STOP = {"type": "STOP", "name": "Esempio", "id": "it-esempio_9", "lat": 41.9, "lon": 12.5}
+ADDRESS = {"type": "ADDRESS", "name": "Via Esempio 1", "id": "node/2", "lat": 41.9, "lon": 12.5}
+
+
+def find(answer: list[dict[str, object]], limit: int = 5) -> dict:
+    return find_places("Esempio", None, None, limit, Recorded(200, answer), CONTACT)
+
+
+@pytest.mark.parametrize(("match", "key"), [(STOP, "id"), (ADDRESS, "lat"), (ADDRESS, "lon")])
+def test_a_place_field_renamed_on_every_match_is_an_error_not_a_place_to_plan_from(match, key):
+    with pytest.raises(SourceError, match="its format may have changed"):
+        find([renamed(match, key)] * 2)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [{**STOP, "id": ""}, without(ADDRESS, "lat"), {**ADDRESS, "lon": None}],
+    ids=["stop with an empty id", "no latitude", "null longitude"],
+)
+def test_an_unreadable_place_among_good_ones_is_left_out_and_counted(broken):
+    found = find([STOP, broken, ADDRESS])
+    assert [shown["place"] for shown in found["places"]] == ["it-esempio_9", "41.9,12.5"]
+    assert found["count"] == 2
+    assert found["left_out"].startswith("1 of 3 places left out")
+
+
+def test_zero_is_a_coordinate_like_any_other():
+    found = find([{**ADDRESS, "lat": 0, "lon": 0.0}])
+    assert found["places"][0]["place"] == "0,0.0"
+    assert "left_out" not in found
+
+
+def test_find_place_still_says_it_was_capped_when_a_place_was_left_out():
+    found = find([STOP, ADDRESS, without(ADDRESS, "lat")], limit=3)
+    assert (found["count"], found["capped"]) == (2, True)

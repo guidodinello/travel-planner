@@ -159,3 +159,84 @@ def test_only_the_search_itself_is_sent_to_kombo() -> None:
         "transportType": "train",
         "departAfter": "08:00",
     }
+
+
+# --- what cannot be read is an error or is counted, never a blank or "no trains" ----------
+
+
+def without(found: dict[str, object], *keys: str) -> dict[str, object]:
+    return {key: value for key, value in found.items() if key not in keys}
+
+
+def renamed(found: dict[str, object], key: str) -> dict[str, object]:
+    return {**without(found, key), f"{key}New": found[key]}
+
+
+GOOD = offer("2027-01-09T08:05:00.000Z", 19.9)
+
+
+@pytest.mark.parametrize("key", ["priceAmount", "currency", "departureTime", "arrivalTime"])
+def test_a_main_field_renamed_on_every_offer_is_an_error_not_a_blank(key: str) -> None:
+    with pytest.raises(McpFailure, match="its format may have changed"):
+        trips_of(answer([renamed(GOOD, key), renamed(GOOD, key)]))
+
+
+@pytest.mark.parametrize("key", ["currency", "departureTime", "arrivalTime"])
+def test_an_unreadable_offer_among_good_ones_is_left_out_and_counted(key: str) -> None:
+    found = trips_of(answer([GOOD, renamed(GOOD, key), GOOD]))
+
+    assert found["count"] == 2
+    assert found["left_out"].startswith("1 of 3 trips left out")
+
+
+def test_an_offer_that_is_not_an_object_is_counted_as_left_out() -> None:
+    found = trips_of(answer([GOOD, "train", GOOD]))  # type: ignore[list-item]
+
+    assert found["left_out"].startswith("1 of 3 trips left out")
+
+
+def test_with_half_the_offers_unreadable_the_good_ones_are_still_returned() -> None:
+    found = trips_of(answer([GOOD, renamed(GOOD, "departureTime")]))
+
+    assert found["count"] == 1
+
+
+def test_nothing_is_said_to_be_left_out_when_every_offer_was_read() -> None:
+    found = trips_of(answer([GOOD]))
+
+    assert "left_out" not in found
+
+
+@pytest.mark.parametrize(
+    "unpriced",
+    [{**GOOD, "priceAmount": None}, without(GOOD, "priceAmount", "currency")],
+    ids=["null", "no price and no currency keys"],
+)
+def test_one_train_without_a_price_is_kept_and_marked(unpriced: dict[str, object]) -> None:
+    found = trips_of(answer([GOOD, unpriced]))
+
+    priced, kept = found["trips"]
+    assert (kept["price"], kept["price_note"]) == (None, "Kombo gave no price for this trip")
+    assert "price_note" not in priced
+    assert "left_out" not in found
+
+
+def test_a_lone_train_with_a_null_price_is_kept() -> None:
+    found = trips_of(answer([{**GOOD, "priceAmount": None}]))
+
+    assert found["count"] == 1
+    assert found["trips"][0]["price_note"] == "Kombo gave no price for this trip"
+
+
+def test_trips_announced_with_an_empty_list_are_an_error_not_zero_trains() -> None:
+    reply = answer([])
+    reply["structuredContent"] = {"count": 12}
+
+    with pytest.raises(McpFailure, match="12 trips.*its format may have changed"):
+        trips_of(reply)
+
+
+def test_a_full_page_is_still_cut_short_when_one_offer_was_left_out() -> None:
+    found = trips_of(answer([GOOD] * 24 + [renamed(GOOD, "departureTime")]))
+
+    assert (found["count"], found["capped"]) == (24, True)

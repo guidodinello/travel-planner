@@ -519,6 +519,14 @@
       {
         "path": "trips.0.price",
         "greater_than": 0
+      },
+      {
+        "path": "trips.0.currency",
+        "equals": "EUR"
+      },
+      {
+        "path": "trips.0.departs",
+        "min_length": 1
       }
     ],
     "show": [
@@ -573,6 +581,10 @@
       },
       {
         "path": "operators_seen",
+        "min_length": 1
+      },
+      {
+        "path": "journeys.0.departs",
         "min_length": 1
       }
     ],
