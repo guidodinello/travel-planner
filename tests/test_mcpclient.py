@@ -60,8 +60,9 @@ def hang_up(connection: socket.socket, received: bytes) -> None:
     return None
 
 
-def sends(reply: str) -> Answer:
-    return lambda connection, received: connection.sendall(reply.encode())
+def sends(reply: str | bytes) -> Answer:
+    data = reply.encode() if isinstance(reply, str) else reply
+    return lambda connection, received: connection.sendall(data)
 
 
 def reset_mid_answer(connection: socket.socket, received: bytes) -> None:
@@ -101,8 +102,20 @@ def serve() -> Iterator[Callable[..., Local]]:
 
 @pytest.mark.parametrize(
     "answer",
-    [hang_up, reset_mid_answer, sends("not a status line\r\n\r\n")],
-    ids=["hang-up", "reset mid-answer", "garbled status line"],
+    [
+        hang_up,
+        reset_mid_answer,
+        sends("not a status line\r\n\r\n"),
+        sends(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\xc3"),
+        sends(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\xff"),
+    ],
+    ids=[
+        "hang-up",
+        "reset mid-answer",
+        "garbled status line",
+        "cut inside a character",
+        "body not UTF-8",
+    ],
 )
 def test_a_connection_that_breaks_is_a_failure_of_that_server(serve, answer):
     session = HttpSession(serve(answer).url, {})
@@ -111,6 +124,16 @@ def test_a_connection_that_breaks_is_a_failure_of_that_server(serve, answer):
         session.call(request(1, "initialize"), 5)
 
     assert "\n" not in str(caught.value)
+
+
+def test_the_failure_shows_the_server_s_text_without_its_control_characters(serve):
+    session = HttpSession(serve(sends("\x1b[31mnot\ta status\x07 line\r\n\r\n")).url, {})
+
+    with pytest.raises(McpFailure) as caught:
+        session.call(request(1, "initialize"), 5)
+
+    assert str(caught.value).isprintable()
+    assert str(caught.value).endswith(": [31mnot a status line")
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])

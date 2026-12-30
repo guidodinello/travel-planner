@@ -240,9 +240,11 @@ class HttpSession:
                 time.sleep(wait_s)
             except (urllib.error.URLError, TimeoutError) as error:
                 raise McpFailure(f"could not reach {self._url}: {error}") from error
-            except (OSError, http.client.HTTPException) as error:
-                # The server hung up, reset the connection or did not speak HTTP.
-                reason = " ".join(str(error).split())[:160]
+            except (OSError, http.client.HTTPException, UnicodeDecodeError) as error:
+                # The server hung up, reset the connection, did not speak HTTP or sent a body
+                # that is not UTF-8. The error can quote it: keep only what prints.
+                quoted = " ".join(str(error).split())
+                reason = "".join(char for char in quoted if char.isprintable())[:160]
                 raise McpFailure(f"no usable answer from {self._url}: {reason}") from error
         raise McpFailure(f"no answer from {self._url}")
 
