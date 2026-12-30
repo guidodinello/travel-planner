@@ -73,12 +73,15 @@ real one.
 
 **3c. Verdict.** The source fails if it:
 
-- reaches a host it does not declare, or one that has no DNS name;
+- reaches or looks up a host it does not declare, or reaches one that has no DNS name (a name
+  counts once it is looked up; `localhost` alone needs no allowing);
 - sends requests through a gateway that is neither the data's owner nor the vendor;
 - phones home (telemetry, update checks, error reporting) and that cannot be switched off;
 - asks for files beyond what it needs (anything under the home directory, credential files).
 
 Allow a host or a path (`--allow-host`, `--allow-path`) only when you can say what it is for.
+A name with this machine's search domain added (`api.example.com.lan`) fails like any other:
+if that is what it is, allow that exact name.
 If a setting makes a failing run clean, the verdict is "pass, with that setting", and the
 setting goes into `.mcp.json`. A failed source is not wired; its registry row says why.
 

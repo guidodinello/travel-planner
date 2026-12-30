@@ -5,8 +5,12 @@
 
 It lists the hosts the program connected to (with the DNS names it looked up for them), the
 programs it started, and every path it touched outside its sandbox directory and the system
-directories. It exits 1 if a host is not on the allow list or a path looks like a secret, so
-the default answer for anything unexplained is "fail".
+directories. It exits 1 if a host it connected to or a name it looked up is not on the allow
+list, if the recording shows something other than a lookup sent to the resolver, or if a path
+looks like a secret, so the default answer for anything unexplained is "fail".
+
+An address gets a name only from an answer received from the local resolver. A call that never
+finished is judged like any other.
 
 The trace shows where a program connects and which files it asks for. It does not show what
 is sent inside an encrypted connection.
@@ -105,8 +109,16 @@ FILE_SYSCALLS = {
     "chdir",
     "inotify_add_watch",
 }
-DNS_SYSCALLS = {"sendto", "sendmsg", "sendmmsg", "recvfrom", "recvmsg", "recvmmsg"}
-ADDRESS_SYSCALLS = {"connect", "sendto", "sendmsg"}
+SEND_SYSCALLS = {"sendto", "sendmsg", "sendmmsg"}
+DNS_SYSCALLS = SEND_SYSCALLS | {"recvfrom", "recvmsg", "recvmmsg"}
+ADDRESS_SYSCALLS = SEND_SYSCALLS | {"connect"}
+# Each of these hands out descriptor numbers, which may have been the resolver's before.
+NEW_SOCKET_SYSCALLS = {"socket", "socketpair", "accept", "accept4"}
+RESOLVER_PORT = 53
+# How the EDNS record that resolvers add to a lookup begins: the root name, then type 41.
+OPT_START = b"\x00\x00\x29"
+# The one name that needs no allowing: it means this machine.
+LOCAL_NAME = "localhost"
 
 LINE = re.compile(r"^(?P<pid>\d+)\s+(?P<rest>.*)$")
 CALL = re.compile(
@@ -114,10 +126,17 @@ CALL = re.compile(
 )
 UNFINISHED = re.compile(r"^(?P<name>\w+)\((?P<args>.*) <unfinished \.\.\.>$")
 RESUMED = re.compile(r"^<\.\.\. (?P<name>\w+) resumed>(?P<tail>.*)$")
+# A call with no result: strace was stopped before it returned.
+CUT_OFF = re.compile(r"^(?P<name>\w+)\((?P<args>.*?)(?: <detached \.\.\.>)?$")
 HEX_STRING = re.compile(r'"((?:\\x[0-9a-f]{2})*)"')
 INET4 = re.compile(r'sin_port=htons\((\d+)\), sin_addr=inet_addr\("((?:\\x[0-9a-f]{2})*)"\)')
 INET6 = re.compile(r'sin6_port=htons\((\d+)\),.*?inet_pton\(AF_INET6, "((?:\\x[0-9a-f]{2})*)"')
 UNIX = re.compile(r'sa_family=AF_UNIX, sun_path=@?"((?:\\x[0-9a-f]{2})*)"')
+# What sendto and recvfrom carry, and what each message of the other calls carries.
+BUFFER = re.compile(r'^\d+,\s+"((?:\\x[0-9a-f]{2})*)"')
+IOV = re.compile(r'iov_base="((?:\\x[0-9a-f]{2})*)"')
+MSG_NAME = re.compile(r"msg_name=\{([^{}]*)\}")
+SOCKET_PAIR = re.compile(r"\[(\d+), (\d+)\]")
 
 
 @dataclass(frozen=True)
@@ -127,6 +146,18 @@ class Call:
     args: str
     result: str
     errno: str | None
+
+    @property
+    def finished(self) -> bool:
+        return self.result != "?"
+
+
+@dataclass(frozen=True)
+class Message:
+    """One message of a send or receive call."""
+
+    pieces: tuple[bytes, ...]
+    address: tuple[str, int] | None  # where it goes or came from, when the call names it
 
 
 @dataclass(frozen=True)
@@ -156,6 +187,7 @@ class Report:
     programs: list[str] = field(default_factory=list)
     outside_paths: dict[str, str] = field(default_factory=dict)
     env_files: dict[str, str] = field(default_factory=dict)
+    unreadable_lookups: int = 0
 
 
 def unhex(text: str) -> bytes:
@@ -183,6 +215,9 @@ def parse_calls(lines: list[str]) -> list[Call]:
         call = CALL.match(rest)
         if call:
             calls.append(Call(pid, call["name"], call["args"], call["result"], call["errno"]))
+        elif started := CUT_OFF.match(rest):
+            calls.append(Call(pid, started["name"], started["args"], "?", None))
+    calls.extend(Call(pid, name, args, "?", None) for (pid, name), args in pending.items())
     return calls
 
 
@@ -255,6 +290,23 @@ def parse_dns(data: bytes) -> DnsMessage | None:
     return DnsMessage(name, is_response, tuple(addresses))
 
 
+def is_lookup(data: bytes) -> bool:
+    """True for one question with nothing after it but, at most, one EDNS record."""
+    message = parse_dns(data)
+    if message is None or message.is_response:
+        return False
+    answers, authority, extra = (int.from_bytes(data[i : i + 2], "big") for i in (6, 8, 10))
+    if answers or authority or extra > 1:
+        return False
+    end = _read_name(data, 12)[1] + 4
+    if extra:
+        # An empty name, the type OPT, six more bytes, then the length of what it carries.
+        if data[end : end + 3] != OPT_START or len(data) < end + 11:
+            return False
+        end += 11 + int.from_bytes(data[end + 9 : end + 11], "big")
+    return end == len(data)
+
+
 def resolve_path(args: str) -> str | None:
     """The absolute path a file call names. Relative paths are relative to the work directory."""
     match = HEX_STRING.search(args)
@@ -307,6 +359,95 @@ def is_loopback(address: str) -> bool:
         return False
 
 
+def is_resolver(address: str, port: int) -> bool:
+    return port == RESOLVER_PORT and is_loopback(address)
+
+
+def socket_addresses(text: str) -> list[tuple[str, int]]:
+    """Every internet address and port written in a call's arguments."""
+    return [
+        (str(ipaddress.ip_address(unhex(raw).decode("ascii"))), int(port))
+        for pattern in (INET4, INET6)
+        for port, raw in pattern.findall(text)
+    ]
+
+
+def socket_messages(call: Call) -> list[Message]:
+    """The messages of a send or receive call, each with its own payload and address."""
+    if call.name in ("sendto", "recvfrom"):
+        buffer = BUFFER.match(call.args)
+        pieces = (unhex(buffer[1]),) if buffer else ()
+        addresses = socket_addresses(call.args)
+        return [Message(pieces, addresses[0] if addresses else None)]
+    several = call.name.endswith("mmsg")
+    messages = []
+    for part in call.args.split("{msg_hdr=")[1:] if several else [call.args]:
+        name = MSG_NAME.search(part)
+        addresses = socket_addresses(name[1]) if name else []
+        pieces = tuple(unhex(raw) for raw in IOV.findall(part))
+        messages.append(Message(pieces, addresses[0] if addresses else None))
+    return messages
+
+
+def follow_resolver_descriptors(call: Call, descriptors: set[str]) -> None:
+    """Keep the set of descriptor numbers connected to the resolver.
+
+    Threads share descriptors, so they are not kept per process id. The set is only used to
+    find something to fail, never to believe an answer.
+    """
+    succeeded = call.errno in (None, "EINPROGRESS")
+    if call.name in NEW_SOCKET_SYSCALLS:
+        pair = SOCKET_PAIR.search(call.args) if call.name == "socketpair" else None
+        descriptors.difference_update(pair.groups() if pair else [call.result])
+    elif call.name == "connect":
+        descriptor = call.args.split(",", 1)[0]
+        if any(is_resolver(*address) for address in socket_addresses(call.args)):
+            descriptors.add(descriptor)
+        elif succeeded:
+            descriptors.discard(descriptor)
+
+
+def is_from_resolver(call: Call, message: Message) -> bool:
+    """True for a successful read whose message names the resolver as its source."""
+    return (
+        call.finished
+        and call.errno is None
+        and "MSG_ERRQUEUE" not in call.args
+        and message.address is not None
+        and is_resolver(*message.address)
+    )
+
+
+def read_dns(
+    call: Call,
+    report: Report,
+    names_by_address: dict[str, list[str]],
+    resolver_descriptors: set[str],
+) -> None:
+    """Note the names a call looked up, the addresses the resolver gave, and unreadable sends."""
+    sending = call.name in SEND_SYSCALLS
+    descriptor = call.args.split(",", 1)[0]
+    for message in socket_messages(call):
+        payload = b"".join(message.pieces)
+        for data in (*message.pieces, payload):
+            found = parse_dns(data)
+            if found and found.name not in report.lookups:
+                report.lookups.append(found.name)
+        if sending:
+            to_resolver = (
+                is_resolver(*message.address)
+                if message.address
+                else descriptor in resolver_descriptors
+            )
+            if to_resolver and payload and not is_lookup(payload):
+                report.unreadable_lookups += 1
+        elif is_from_resolver(call, message) and (whole := parse_dns(payload)):
+            for address in whole.addresses:
+                known = names_by_address.setdefault(address, [])
+                if whole.name not in known:
+                    known.append(whole.name)
+
+
 def after_sandbox_start(calls: list[Call]) -> list[Call]:
     """Drop bubblewrap's own set-up: keep what follows the second successful execve."""
     seen = 0
@@ -322,28 +463,18 @@ def build_report(calls: list[Call]) -> Report:
     report = Report()
     names_by_address: dict[str, list[str]] = {}
     attempts: dict[tuple[str, int], bool] = {}
+    resolver_descriptors: set[str] = set()
 
     for call in calls:
+        follow_resolver_descriptors(call, resolver_descriptors)
         if call.name in DNS_SYSCALLS:
-            for raw in HEX_STRING.findall(call.args):
-                message = parse_dns(unhex(raw)) if raw else None
-                if not message:
-                    continue
-                if message.name not in report.lookups:
-                    report.lookups.append(message.name)
-                for address in message.addresses:
-                    known = names_by_address.setdefault(address, [])
-                    if message.name not in known:
-                        known.append(message.name)
+            read_dns(call, report, names_by_address, resolver_descriptors)
         if call.name in ADDRESS_SYSCALLS:
-            reached = call.errno in (None, "EINPROGRESS")
-            for pattern in (INET4, INET6):
-                for port, raw in pattern.findall(call.args):
-                    address = str(ipaddress.ip_address(unhex(raw).decode("ascii")))
-                    if int(port) == 0:
-                        continue  # the resolver sorting addresses; nothing is sent
-                    key = (address, int(port))
-                    attempts[key] = attempts.get(key, False) or reached
+            reached = call.finished and call.errno in (None, "EINPROGRESS")
+            for key in socket_addresses(call.args):
+                if key[1] == 0:
+                    continue  # the resolver sorting addresses; nothing is sent
+                attempts[key] = attempts.get(key, False) or reached
             if call.name == "connect":
                 for raw in UNIX.findall(call.args):
                     path = unhex(raw).decode("utf-8", "replace")
@@ -357,7 +488,7 @@ def build_report(calls: list[Call]) -> Report:
             path = resolve_path(call.args)
             if not path:
                 continue
-            outcome = call.errno or "ok"
+            outcome = call.errno or ("ok" if call.finished else "unfinished")
             if is_env_file(path):
                 report.env_files[path] = _merge(report.env_files.get(path), outcome)
             if not is_quiet(path):
@@ -373,7 +504,7 @@ def group_by_host(connections: list[Connection]) -> dict[tuple[str, int], list[C
     """Connections that are not the local DNS resolver, grouped by DNS name and port."""
     groups: dict[tuple[str, int], list[Connection]] = {}
     for connection in connections:
-        if is_loopback(connection.address) and connection.port == 53:
+        if is_resolver(connection.address, connection.port):
             continue
         key = (connection.label if connection.names else connection.address, connection.port)
         groups.setdefault(key, []).append(connection)
@@ -387,11 +518,22 @@ def _merge(previous: str | None, outcome: str) -> str:
 def findings(report: Report, allow_hosts: list[str], allow_paths: list[str]) -> list[str]:
     """Everything that makes the gate fail. Empty means nothing unexplained was seen."""
     problems: list[str] = []
+    reported_names: set[str] = set()
     for (label, port), group in group_by_host(report.connections).items():
         if not host_allowed(group[0].names, allow_hosts):
+            reported_names.update(group[0].names)
             addresses = ", ".join(connection.address for connection in group[:3])
             more = f" and {len(group) - 3} more" if len(group) > 3 else ""
             problems.append(f"host not on the allow list: {label} port {port} ({addresses}{more})")
+    for name in report.lookups:
+        if name == LOCAL_NAME or name in reported_names or host_allowed((name,), allow_hosts):
+            continue
+        problems.append(f"looked up a name not on the allow list: {name}")
+    if report.unreadable_lookups:
+        problems.append(
+            "messages sent to the resolver that do not read as a one-question lookup: "
+            f"{report.unreadable_lookups}"
+        )
     for path, outcome in sorted(report.outside_paths.items()):
         if any(path == allowed or path.startswith(allowed + "/") for allowed in allow_paths):
             continue
@@ -445,7 +587,7 @@ def main() -> int:
         action="append",
         default=[],
         metavar="PATTERN",
-        help="a host name the program may connect to; * matches any text (repeatable)",
+        help="a host name the program may look up or connect to; * matches any text (repeatable)",
     )
     parser.add_argument(
         "--allow-path",
