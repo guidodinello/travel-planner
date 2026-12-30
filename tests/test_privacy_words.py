@@ -120,6 +120,17 @@ TEXT_EXAMPLES = [
             "c/",
         )
     ],
+    # The street word joined to the name, the number right after it.
+    *[
+        example(word, "Cenar en Haupt{} 12", ADDRESS, row=f"{word} joined")
+        for word in ("strasse", "straße", "straat", "str.")
+    ],
+    # What the number may look like, and what may stand before it.
+    *[
+        example("straat", f"Cenar en Kalver{{}}{after}", ADDRESS, row=f"straat joined, {after!r}")
+        for after in (", 12", " nº 12", " no. 12", " 12a", " 12-14")
+    ],
+    example("straat", "Cenar en {} 5", ADDRESS, row="straat alone"),
     *[
         example(word, f"Cenar en {{}} {LONG_NAME} 123", ADDRESS, row=f"{word} before, long name")
         for word in ("avda.", "bvar.", "blvd.")
@@ -174,6 +185,23 @@ def test_the_word_gets_the_sentence_refused(entry, template, reason):
 @pytest.mark.parametrize(("entry", "template", "reason"), TEXT_EXAMPLES)
 def test_the_sentence_is_kept_without_the_word(entry, template, reason):
     assert text_reason(template.format(NEUTRAL)) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cenar en la Hauptstrasse",
+        "Cenar en la Hauptstraße",
+        "Cenar en la Kalverstraat",
+        # A joined name takes a number only right after it: this one is a price or a time.
+        "Kalverstraat por 20 EUR",
+        "Bahnhofstrasse a las 10:30",
+        # Without its dot "str" is not taken for the abbreviation.
+        "Hauptstr 12",
+    ],
+)
+def test_a_joined_street_word_with_no_house_number_is_kept(text):
+    assert text_reason(text) is None
 
 
 @pytest.mark.parametrize("name", LINK_EXAMPLES)
