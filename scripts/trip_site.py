@@ -36,9 +36,14 @@ Steps:
            else's text, and the owner approves each one before it goes public.
            A price is written only when SOURCES lists its source as public. A source that is
            not public or not listed, or one that cannot be read, takes its price and link out,
-           and the item or option stays; so does a price that names a second such source
-           ("19 EUR (Kombo), ..."). A link to the site of a source that is not public is left
-           out wherever it is. Free text is not read for either.
+           and the item or option stays. So does a price that names a source that is not
+           public, or that has a bracket followed by what could be a date: it could name a
+           second source. A link to viator, mozio or kombo is left out wherever it is in a
+           link field; links to Google Maps pass, but a `Google Maps` row keeps only a
+           directions link, and only with no price. Two price lines CLAUDE.md prescribes are
+           not read yet and are left out (issue #67): "(Booking.com, read by the owner,
+           <date>)" and the fuel line, "(MIMIT open data, prices of <date> at 08:00, read
+           <date>)". Free text is not read for sources.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
@@ -243,7 +248,7 @@ import math
 import re
 import sys
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -276,6 +281,7 @@ from trip_page import (
     Report,
     Rule,
     clean,
+    first_url,
     link_label,
     output_refusal,
     parse,
@@ -512,6 +518,28 @@ class Source:
     reason: str = ""  # why it is not public, for the report
     # Not public: a link with one of these among the parts of its host name is left out.
     hosts: tuple[str, ...] = ()
+    # Not public: the one link a row with this Source and no price keeps.
+    own_link: Callable[[str], bool] | None = None
+
+
+DIRECTIONS_KEYS = frozenset({"api", "origin", "destination", "travelmode"})
+
+
+def is_directions_link(url: str) -> bool:
+    """Whether this is the Google Maps link a trip file may keep: directions written from the
+    owner's own words (CLAUDE.md, "Google Maps"), with nothing of an answer in it."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    address = (parts.scheme, parts.netloc, parts.path)
+    return (
+        address == ("https", "www.google.com", "/maps/dir/")
+        and query.get("api") == "1"
+        and set(query) <= DIRECTIONS_KEYS
+        and not parts.fragment
+    )
 
 
 # A source that is not here is not published: a new one is added with the tool that reads it.
@@ -536,7 +564,12 @@ SOURCES = (
         "section 10 of its terms is to be read again before a page anyone can open shows it",
         ("mozio",),
     ),
-    Source("Google Maps", Publication.NOT_PUBLIC, "Google's terms forbid storing what it answers"),
+    Source(
+        "Google Maps",
+        Publication.NOT_PUBLIC,
+        "Google's terms forbid storing what it answers",
+        own_link=is_directions_link,
+    ),
     Source(
         "Kombo",
         Publication.NOT_PUBLIC,
@@ -568,21 +601,42 @@ def source_refusal(name: str | None) -> str | None:
     return None
 
 
-# A bracket with a date in it names a source: "(Kombo, searched 2026-12-16)".
-DATED_BRACKET = re.compile(rf"\((?P<source>[^,()]+),[^()]*{ISO_DATE.pattern}[^()]*\)")
+def could_be_a_date(text: str) -> bool:
+    """On folded text, and loose on purpose: a year, "16/12", "16-12-26", "16.12.26", a day next
+    to a month's name, or a month's name in full. A wrong yes only leaves a price out."""
+    return bool(
+        re.search(
+            rf"(?<!\d)(?:19|20)\d\d(?!\d)"
+            rf"|\d\s?/\s?\d"
+            rf"|\d([-.–])\d{{1,2}}\1\d\d"
+            rf"|(?<!\d){_DAY}(?:o|a|st|nd|rd|th)?\s*(?:de\s+|[-.]\s*)?{_MONTH}\b"
+            rf"|\b{_MONTH}\.?\s*{_DAY}(?!\d)"
+            rf"|\b{_FULL_MONTH}\b",
+            text,
+        )
+    )
 
 
-def amount_refusal(amount: str) -> str | None:
-    """Why this amount must not be on the public site, or None. It can hold a second price with
-    a source of its own ("19 EUR (Kombo, searched ...), 21 EUR"), and the source read from the
-    line is only the last one."""
-    folded = source_key(amount)
+def amount_refusal(written: str, amount: str) -> str | None:
+    """Why this price must not be on the public site, or None. `written` is the whole price line
+    or Price cell as the trip file has it, addresses and all; `amount` is the part that should
+    hold one price: the cell, or the line before its source's bracket. Anything there that could
+    be a second price with a source of its own refuses it, even when it is not one. The reason
+    quotes nothing of the text, which may not have been screened."""
+    words_written = source_key(plain(written))
     for source in SOURCES:
-        word = rf"(?<!\w){re.escape(source_key(source.name))}(?!\w)"
-        if source.publication is Publication.NOT_PUBLIC and re.search(word, folded):
+        words = "|".join(re.escape(source_key(word)) for word in (source.name, *source.hosts))
+        if source.publication is Publication.NOT_PUBLIC and re.search(
+            rf"(?<!\w)(?:{words})(?!\w)", words_written
+        ):
             return f"the price names {source.name}, which is not public: {source.reason}"
-    named = (source_refusal(m.group("source").strip()) for m in DATED_BRACKET.finditer(amount))
-    return next(filter(None, named), None)
+    after_bracket = re.split(r"[(\[]", source_key(plain(amount)), maxsplit=1)[1:]
+    if after_bracket and could_be_a_date(after_bracket[0]):
+        return (
+            "the price has a bracket followed by what could be a date, so it could name another "
+            "source: write one price and one source"
+        )
+    return None
 
 
 def refused_host(url: str) -> Source | None:
@@ -624,6 +678,17 @@ class Screener:
     def _check_names(self, text: str, line: int, what: str) -> None:
         for word in self.names_in(text):
             self.report.warn(line, f"{what} holds '{word}' (a traveller's name or private word)")
+
+    def report_private(self, value: Line, dropped: str) -> None:
+        """For a cell or sub-line that is not published: reports only what is private in it, so
+        the owner still learns it is in the trip file. Nothing of it is shown, so it asks for no
+        approval."""
+        if not value.text.strip():
+            return
+        reason = text_reason(value.text) or text_reason(plain(without_addresses(value.text)))
+        links = map(public_link_reason, URL.findall(value.text))
+        if reason := reason or next(filter(None, links), None):
+            self.report.omit(value.number, dropped, reason)
 
     def text(self, value: Line, what: str, dropped: str) -> Safe | None:
         """The text if it passes; `dropped` says in the report what was left out if not."""
@@ -688,6 +753,7 @@ class Screener:
                 value.number,
                 f"{dropped}: a link to {source.name} is not published: {source.reason}",
             )
+            self.report_private(value, dropped)  # its label
             return None, None
         if urlsplit(url.text).scheme.lower() == "http":
             self.report.warn(
@@ -1381,31 +1447,43 @@ def option_json(
         "'Page note' dropped, the option stays",
     )
     price = source = searched = None
-    refused = None  # why the row's price or source, and its link with them, are not published
+    refused = None  # why the row's price or source is not published
     priced = bool(cells.get(COL_PRICE, "").strip())
-    if priced or cells.get(COL_SOURCE, "").strip():
+    price_line = Line(cells.get(COL_PRICE, ""), row.line)
+    written = cells.get(COL_SOURCE, "")
+    link_line = Line(cells.get(COL_LINK, ""), row.line)
+    kept_link = False  # the source is refused and its own link stays
+    if priced or written.strip():
         searched = parse_iso(cells.get(COL_SEARCHED, ""))
-        # A cell of marks or of an address alone names no source.
-        if plain(without_addresses(cells.get(COL_SOURCE, ""))):
-            source = screener.text(
-                Line(cells[COL_SOURCE], row.line),
-                "a source",
-                "option dropped (its source)" if priced and searched else SOURCE_LEFT_OUT,
-            )
-            # A private value in the source of a dated price drops the whole option.
-            if source is None and priced and searched:
-                return None
+        dated = priced and searched is not None
+        source = screener.text(
+            Line(written, row.line),
+            "a source",
+            "option dropped (its source)" if dated else SOURCE_LEFT_OUT,
+        )
+        # A private value in the source of a dated price drops the whole option. A cell of marks
+        # or of an address alone is no source, and drops nothing.
+        if source is None and dated and (text_reason(written) or plain(without_addresses(written))):
+            return None
         refused = source_refusal(source.text if source else None)
-        if not refused and priced and searched:
-            price = screener.text(
-                Line(cells[COL_PRICE], row.line), "a price", "option dropped (its price)"
-            )
+        if priced and not refused:
+            refused = amount_refusal(price_line.text, price_line.text)
+        if priced and (refused or not dated):
+            screener.report_private(price_line, "price left out, the option stays")
+        elif priced:
+            price = screener.text(price_line, "a price", "option dropped (its price)")
             if price is None:
                 return None
-            refused = amount_refusal(price.text)
         if refused:
-            what = "price" if priced else "source"
-            screener.report.note(row.line, f"{what} and link left out, the option stays: {refused}")
+            entry = SOURCES_BY_KEY.get(source_key(source.text)) if source else None
+            kept_link = bool(
+                not priced
+                and entry
+                and entry.own_link
+                and entry.own_link(first_url(link_line.text))
+            )
+            what = ("price" if priced else "source") + ("" if kept_link else " and link")
+            screener.report.note(row.line, f"{what} left out, the option stays: {refused}")
             price = source = searched = None
         elif searched is None:
             screener.report.note(
@@ -1416,10 +1494,11 @@ def option_json(
             )
             source = None
     link = label = None
-    if not refused:
-        link, label = screener.link(
-            Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
-        )
+    dropped = "link of this option dropped, the option stays"
+    if refused and not kept_link:
+        screener.report_private(link_line, dropped)
+    else:
+        link, label = screener.link(link_line, dropped)
     option_id = None
     if cells.get(COL_PAGE_ID, "").strip():
         option_id = screener.ident(
@@ -1527,7 +1606,8 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     match = PRICE_LINE.match(safe.text)
     refused = source_refusal(match.group("source").strip() if match else None)
     if match and not refused:
-        refused = amount_refusal(match.group("amount"))
+        # As written, addresses and all: the source's own bracket is the line's last.
+        refused = amount_refusal(value.text, value.text.rpartition("(")[0])
     if refused:
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
@@ -1582,13 +1662,18 @@ def days_json(
             link = label = None
             raw = raw_items[item.line]
             # A link goes with its price, whoever refused the price: the screen or the sources.
-            if raw.price and price is None:
-                if raw.link:
-                    report.note(
-                        raw.link.number, "'link' sub-line left out with its price, its item stays"
-                    )
-            elif item.link and raw.link:
-                link, label = screener.link(raw.link, "'link' sub-line dropped, its item stays")
+            lost = raw.price is not None and price is None
+            if lost and raw.link:
+                report.note(
+                    raw.link.number, "'link' sub-line left out with its price, its item stays"
+                )
+            # With no `item.link`, the first screen dropped the link and has reported it.
+            if item.link and raw.link:
+                dropped = "'link' sub-line dropped, its item stays"
+                if lost:
+                    screener.report_private(raw.link, dropped)
+                else:
+                    link, label = screener.link(raw.link, dropped)
             items.append(
                 {
                     "start": again(Line(item.start, item.line), "a time"),

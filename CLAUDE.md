@@ -450,8 +450,9 @@ hold in any session that has it. The terms they come from are linked in the regi
 - One call for a question. Never a sweep over departure times, places or dates: the demo key
   allows 100 requests a day in all.
 - Send it places and a time, nothing about the traveller.
-- `scripts/trip_site.py` leaves out of the public site a price whose source is `Google Maps`,
-  and nothing else it returned: the rule above is what keeps that out.
+- `scripts/trip_site.py` leaves out of the public site a price whose source is `Google Maps`
+  and, on a table row with that source, any link but the directions link above. It leaves out
+  nothing else it returned: the rule above is what keeps that out.
 - Its other tools (`search_places`, `lookup_weather`, `search_along_route`, `resolve_names`,
   `resolve_maps_urls`) are not routed. The same storage rule would apply to them.
 - In the comparison its source spec says `reading_private`: `scripts/evaluate.py` checks its
@@ -711,8 +712,14 @@ cover it.
 - The trip site shows a price only from a source that `SOURCES` in `scripts/trip_site.py`
   lists as public. Any other source, or one it cannot read from the price line, loses its
   price and link; the item or option stays and the report says why. Write a price line as
-  `<price> (<source>, searched <date>)`, with the source's name as the table has it. Never
-  rewrite a source's name, or move a price into free text, to get it onto the site.
+  `<price> (<source>, searched <date>)`, with the source's name as the table has it, one
+  price and one source a line: a bracket with a date or a year before the source's own takes
+  the price out, so write a stay's dates outside brackets. Two forms this file prescribes
+  cannot be read yet and are left out of the site (issue #67): `(Booking.com, read by the
+  owner, <date>)` and the fuel line, `(MIMIT open data, prices of <date> at 08:00, read
+  <date>)`. Keep writing them as this file says. Links to Google Maps pass; a `Google Maps`
+  row keeps only a directions link, and only with no price. Never rewrite a source's name,
+  or move a price into free text, to get it onto the site.
 - Wanderlog is a view of the trip, not the store. A confirmed trip file is created there
   only when the owner asks, with the `wanderlog-sync` skill and `scripts/wanderlog_sync.py`:
   a preview the owner approves, then the calls, and only what the trip file already says.

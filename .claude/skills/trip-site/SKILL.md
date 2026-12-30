@@ -33,10 +33,13 @@ details, a booking reference or a street address is left out and reported.
 A price is on the page only when `SOURCES` in `scripts/trip_site.py` lists its source as public.
 A price is left out, with its link, when its source is not public (Viator, Mozio, Google Maps,
 Kombo), is not in the table (an official site, a new source, `Viator.com`) or cannot be read (a
-price line not written `<price> (<source>, searched <date>)`). So is a price that names a second
-such source (`19 EUR (Kombo), 21 EUR (Virail, ...)`). The item or option stays and the
-report says why under "Notes". A link to Viator, Mozio or Kombo is left out wherever it is. Free
-text (notes, `Page note`, `Total:`, tips) is not checked for either.
+price line not written `<price> (<source>, searched <date>)`). So is a price that names a source
+that is not public, or that has a bracket followed by what could be a date (`(2 noches, del
+2027-03-12 al 2027-03-14)`, or a second price's source): write one price and one source. The item
+or option stays and the report says why under "Notes". A link to Viator, Mozio or Kombo is left
+out wherever it is. Links to Google Maps pass, but a row whose Source is `Google Maps` keeps only
+a directions link, and only with no price. Free text (notes, `Page note`, `Total:`, tips) is not
+checked for sources.
 
 | On the page | From the trip file |
 |---|---|
