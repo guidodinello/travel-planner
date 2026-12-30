@@ -225,6 +225,8 @@ these servers change, and several are unofficial.
   tool; its `search` and `fetch` tools are not routed.
 - Send it the two places, the pickup date and time, the number of passengers and the
   currency. Nothing else about the traveller.
+- The trip site leaves out a Mozio price and any link to Mozio: section 10 of its terms is to
+  be read again before a page anyone can open shows it (registry).
 - It returns the 5 cheapest offers and nothing else. Its answers on FCO and LIS
   (2026-12-14) held no airport train or metro: this source does not list them.
 - For an airport train, try `kombo` `search_trips` first, with the airport as `origin`
@@ -264,9 +266,11 @@ these servers change, and several are unofficial.
   own page was not opened, for instance at a human check, is shown with "link not opened".
 - Viator's terms have not been read (registry). Until the owner reads them, a Viator price or
   link goes in the trip file's "Research notes" only, which the trip site never reads: not in
-  "Day by day", "Tips", `## Page` or a row with a `Page` cell. No script checks this. In "Day
-  by day", name the activity with no Viator price or link. It is the orchestrator's choice
-  (2026-12-16), which the owner can reverse.
+  "Day by day", "Tips", `## Page` or a row with a `Page` cell. `scripts/trip_site.py` leaves
+  out of the public site a price whose source is `Viator` and a link to Viator's site. It does
+  not read free text (a note, `Page note`, `Total:`, a tip's words) and the offline page keeps
+  both, so the rule still holds as written. In "Day by day", name the activity with no Viator
+  price or link. It is the orchestrator's choice (2026-12-16), which the owner can reverse.
 - Viator's own tool description says booking is limited to dates within 85 days of today.
   For a date further ahead, present the results as research, with no current price.
 - A museum, a monument or a site with its own ticket office: before recommending a ticket,
@@ -446,6 +450,8 @@ hold in any session that has it. The terms they come from are linked in the regi
 - One call for a question. Never a sweep over departure times, places or dates: the demo key
   allows 100 requests a day in all.
 - Send it places and a time, nothing about the traveller.
+- `scripts/trip_site.py` leaves out of the public site a price whose source is `Google Maps`,
+  and nothing else it returned: the rule above is what keeps that out.
 - Its other tools (`search_places`, `lookup_weather`, `search_along_route`, `resolve_names`,
   `resolve_maps_urls`) are not routed. The same storage rule would apply to them.
 - In the comparison its source spec says `reading_private`: `scripts/evaluate.py` checks its
@@ -484,6 +490,8 @@ hold in any session that has it. The terms they come from are linked in the regi
 - One Kombo fare was far above the operator's on the day it was measured (a regional train
   at 44 EUR against 14 EUR). Before a train is recommended as the one to buy, read its price
   on the operator's site with `firefox`, as for a flight.
+- The trip site leaves out a Kombo price and any link to Kombo until the owner decides: its
+  legal notice allows personal and private use (registry).
 - Kombo's endpoint is not documented by Kombo and can change or close without notice. If
   `kombo` fails, say so and fall back to `apify-trains` for Italy and Spain, else `virail`
   plus the operator's site.
@@ -700,6 +708,11 @@ cover it.
   only a page that `scripts/trip_site.py --check` calls up to date.
   Never edit the generated page and never publish any other trip page. The trip file and every generated file stay under
   `trips/`.
+- The trip site shows a price only from a source that `SOURCES` in `scripts/trip_site.py`
+  lists as public. Any other source, or one it cannot read from the price line, loses its
+  price and link; the item or option stays and the report says why. Write a price line as
+  `<price> (<source>, searched <date>)`, with the source's name as the table has it. Never
+  rewrite a source's name, or move a price into free text, to get it onto the site.
 - Wanderlog is a view of the trip, not the store. A confirmed trip file is created there
   only when the owner asks, with the `wanderlog-sync` skill and `scripts/wanderlog_sync.py`:
   a preview the owner approves, then the calls, and only what the trip file already says.

@@ -30,6 +30,13 @@ else. Everything goes through the
 same privacy rules as `trip-page`: what looks like a document number, a date of birth, payment
 details, a booking reference or a street address is left out and reported.
 
+A price is on the page only when `SOURCES` in `scripts/trip_site.py` lists its source as public.
+A price is left out, with its link, when its source is not public (Viator, Mozio, Google Maps,
+Kombo), is not in the table (an official site, a new source, `Viator.com`) or cannot be read (a
+price line not written `<price> (<source>, searched <date>)`). The item or option stays and the
+report says why under "Notes". A link to Viator, Mozio or Kombo is left out wherever it is. Free
+text (notes, `Page note`, `Total:`, tips) is not checked for either.
+
 | On the page | From the trip file |
 |---|---|
 | Title, dates | The `# ` heading; the dates of Basics `Dates` (nothing else of that line) |
@@ -183,10 +190,12 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
 4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
    say what it was and whether it is really sensitive (it belongs in no trip file, or only under
    "Booked by the owner") or a false alarm (reword the line in the trip file and render again).
+   Then say which prices and links were left out for their source, and why. Never rewrite a
+   source's name or move a price into free text to get it onto the page.
    Then ask the owner about **each** line under `Check before sharing (N):`, one at a time:
    every note and vote comment someone in the family wrote, quoted as it `goes on the public
    page` (the rules do not catch everything: an e-mail address or a birthday can pass), a
-   name or a private word that the page would show, a price without a readable source and date,
+   name or a private word that the page would show,
    no name to check against, a plain `http` link the page will not show. Read out the `names
    checked for:` line and ask whether anyone is missing from it. Fix what the owner wants fixed
    in the trip file, never in the page, and render again.

@@ -194,7 +194,8 @@ Notes from the last check:
   decision (2026-12-14): a Mozio price is kept like any other price line, in the trip file
   and on the family trip page, because that page is private and non-commercial (§8.9 does
   not apply) and the terms have no storage clause; if the trip page is ever published
-  openly, read §10 again.
+  openly, read §10 again. The trip site is such a page: until §10 is read again,
+  `scripts/trip_site.py` leaves Mozio's prices and links out of it.
 - **`viator` (2026-12-16):** run by Viator. Evidence: Viator's own docs page, "MCP Tool
   Contract - Viator Experiences" ([docs.viator.com](https://docs.viator.com/partner-api/mcp/)),
   gives this URL ("Configure this as the server URL in your MCP client"); Claude's connector
@@ -222,8 +223,9 @@ Notes from the last check:
   (`/support/termsAndConditions`, `/terms`) and `llms.txt` answered 403 to an automated
   reader, so no storage or reuse clause was read. Until the owner reads them, a Viator price or link
   goes in a trip file's "Research notes" only, which the public trip site never reads; the
-  rule is in `CLAUDE.md`, "Activities", and no script checks it: the orchestrator's choice (2026-12-16),
-  which the owner can reverse.
+  rule is in `CLAUDE.md`, "Activities": the orchestrator's choice (2026-12-16), which the owner
+  can reverse. `scripts/trip_site.py` checks it for the public site's price lines, `Source`
+  cells and links, not for free text.
 - **`virail`:** 10 tools; this project routes `search_transport` only. It answers with trains,
   buses, flights, ferries and carpools together. The first comparison run failed on every
   question because this project's source description pointed at the wrong field, not because
@@ -267,7 +269,9 @@ Notes from the last check:
   trips as JSON. Whether Claude Code shows `_meta` was not tested: the pictures alone make
   the raw answer unfit to pass on. Kombo marks local times as UTC; the wrapper drops the
   mark. Every link carries Kombo's partner tag, passed on as returned. Its legal notice
-  allows personal and private use. On 2026-12-10 one fare was far off the operator's: a
+  allows personal and private use, so `scripts/trip_site.py` leaves its prices and links out
+  of the public trip site until the owner decides (the orchestrator's choice, 2026-12-30). On
+  2026-12-10 one fare was far off the operator's: a
   regional train Rome to Naples at 44.40 EUR, 14.05 EUR on Trenitalia's own site for the
   same train. The research found it selling fewer days ahead than the operators; the
   comparison's 120-day question did return trains.

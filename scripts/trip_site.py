@@ -34,6 +34,10 @@ Steps:
            Text holding a traveller's name or a private word is kept and flagged in the report.
            Every note and vote comment that is kept is quoted in the report too: it is someone
            else's text, and the owner approves each one before it goes public.
+           A price is written only when SOURCES lists its source as public. A source that is
+           not public or not listed, or one that cannot be read, takes its price and link out,
+           and the item or option stays. A link to the site of a source that is not public is
+           left out wherever it is. Free text is not read for either.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
@@ -79,8 +83,9 @@ absent are null.
           "kind": "flight|lodging|car|train|bus|ferry|activity|other",
           "title": str,
           "price": {"amount": str, "source": str, "searched": date, "converted": str}
-                   | {"text": str, "converted": str},
-          "link": str, "link_label": str,   # link_label: the text of a markdown link
+                   | {"text": str, "converted": str},   # text: the line's date does not exist
+          "link": str, "link_label": str,   # link_label: the text of a markdown link; a
+                                            # refused price takes its item's link with it
           "notes": [str]
         }]
       }],
@@ -95,7 +100,8 @@ absent are null.
         "title": str,                   # the `Page` cell
         "note": str,                    # the `Page note` cell
         "price": str, "source": str, "searched": date,   # all three, source and searched
-                                        # alone (a timetable with no price), or none
+                                        # alone (a timetable with no price), or none; a
+                                        # refused source takes the link too
         "converted": str,               # the price's leading amount in the trip's currency
         "link": str, "link_label": str
       }],
@@ -488,6 +494,93 @@ def fold(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 
+# --------------------------------------------------------------------------------------
+# Which sources may be on the public site
+# --------------------------------------------------------------------------------------
+
+
+class Publication(StrEnum):
+    PUBLIC = "public"
+    NOT_PUBLIC = "not public"
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    name: str  # as a price line or a Source cell writes it: matched whole, in any case
+    publication: Publication
+    reason: str = ""  # why it is not public, for the report
+    # Not public: a link with one of these among the parts of its host name is left out.
+    hosts: tuple[str, ...] = ()
+
+
+# A source that is not here is not published: a new one is added with the tool that reads it.
+SOURCES = (
+    Source("Skiplagged", Publication.PUBLIC),
+    Source("Kiwi", Publication.PUBLIC),
+    Source("fli", Publication.PUBLIC),
+    Source("Google Flights", Publication.PUBLIC),
+    Source("Airbnb", Publication.PUBLIC),
+    Source("Blue Pillow", Publication.PUBLIC),
+    Source("Virail", Publication.PUBLIC),
+    Source("Ferryhopper", Publication.PUBLIC),
+    Source("CheapCarRent", Publication.PUBLIC),
+    Source("OctoTrip", Publication.PUBLIC),
+    Source("Transitous", Publication.PUBLIC),
+    Source("Apify Actor polyglot-data", Publication.PUBLIC),
+    Source("Apify Actor phantom-x64", Publication.PUBLIC),
+    Source("Viator", Publication.NOT_PUBLIC, "its terms have not been read", ("viator",)),
+    Source(
+        "Mozio",
+        Publication.NOT_PUBLIC,
+        "section 10 of its terms is to be read again before a page anyone can open shows it",
+        ("mozio",),
+    ),
+    Source("Google Maps", Publication.NOT_PUBLIC, "Google's terms forbid storing what it answers"),
+    Source(
+        "Kombo",
+        Publication.NOT_PUBLIC,
+        "its legal notice allows personal and private use, and the owner has not decided",
+        ("kombo",),
+    ),
+)
+
+
+def source_key(name: str) -> str:
+    return " ".join(fold(name).split())
+
+
+SOURCES_BY_KEY = {source_key(source.name): source for source in SOURCES}
+
+
+def source_refusal(name: str | None) -> str | None:
+    """Why a price from this source must not be on the public site, or None. `name` is screened
+    text, since the report quotes it, and None when no source could be read."""
+    if name is None:
+        return "no source can be read"
+    source = SOURCES_BY_KEY.get(source_key(name))
+    if source is None:
+        return (
+            f"source '{name}' is not in the table of sources (an official site is not in it either)"
+        )
+    if source.publication is Publication.NOT_PUBLIC:
+        return f"source '{name}' is not public: {source.reason}"
+    return None
+
+
+def refused_host(url: str) -> Source | None:
+    """The source whose site this link goes to, when that source is not public."""
+    parts = fold(urlsplit(url).hostname or "").split(".")
+    return next(
+        (
+            source
+            for source in SOURCES
+            if source.publication is Publication.NOT_PUBLIC
+            and any(host in parts for host in source.hosts)
+        ),
+        None,
+    )
+
+
 @dataclass(slots=True)
 class Screener:
     """The privacy rules for the site: trip_page's screen, plus the names to flag."""
@@ -570,6 +663,13 @@ class Screener:
         reason = public_link_reason(url.text)
         if reason:
             self.report.omit(value.number, dropped, reason)
+            return None, None
+        # A note, not an omission for privacy: the link is the source's, not personal data.
+        if source := refused_host(url.text):
+            self.report.note(
+                value.number,
+                f"{dropped}: a link to {source.name} is not published: {source.reason}",
+            )
             return None, None
         if urlsplit(url.text).scheme.lower() == "http":
             self.report.warn(
@@ -1263,41 +1363,44 @@ def option_json(
         "'Page note' dropped, the option stays",
     )
     price = source = searched = None
-    if cells.get(COL_PRICE, "").strip():
+    refused = None  # why the row's price or source, and its link with them, are not published
+    priced = bool(cells.get(COL_PRICE, "").strip())
+    if priced or cells.get(COL_SOURCE, "").strip():
         searched = parse_iso(cells.get(COL_SEARCHED, ""))
-        if not cells.get(COL_SOURCE, "").strip() or searched is None:
-            screener.report.note(
-                row.line, "price left out: it needs a Source and a yyyy-mm-dd Searched date"
+        # A cell of marks or of an address alone names no source.
+        if plain(without_addresses(cells.get(COL_SOURCE, ""))):
+            source = screener.text(
+                Line(cells[COL_SOURCE], row.line),
+                "a source",
+                "option dropped (its source)" if priced and searched else SOURCE_LEFT_OUT,
             )
-            searched = None
-        else:
+            # A private value in the source of a dated price drops the whole option.
+            if source is None and priced and searched:
+                return None
+        refused = source_refusal(source.text if source else None)
+        if refused:
+            what = "price" if priced else "source"
+            screener.report.note(row.line, f"{what} and link left out, the option stays: {refused}")
+            source = searched = None
+        elif searched is None:
+            screener.report.note(
+                row.line,
+                "price left out: it needs a Source and a yyyy-mm-dd Searched date"
+                if priced
+                else "source left out: it needs a yyyy-mm-dd Searched date",
+            )
+            source = None
+        elif priced:
             price = screener.text(
                 Line(cells[COL_PRICE], row.line), "a price", "option dropped (its price)"
             )
-            source = screener.text(
-                Line(cells[COL_SOURCE], row.line), "a source", "option dropped (its source)"
-            )
-            if price is None or source is None:
+            if price is None:
                 return None
-    elif cells.get(COL_SOURCE, "").strip():
-        # No price: the source is information only, so a refused one goes and the option stays.
-        searched = parse_iso(cells.get(COL_SEARCHED, ""))
-        if searched is None:
-            screener.report.note(row.line, "source left out: it needs a yyyy-mm-dd Searched date")
-        else:
-            reported = len(screener.report.omitted)
-            source = screener.text(Line(cells[COL_SOURCE], row.line), "a source", SOURCE_LEFT_OUT)
-            if source is None:
-                searched = None
-                if not any(
-                    SOURCE_LEFT_OUT in entry for entry in screener.report.omitted[reported:]
-                ):
-                    screener.report.note(
-                        row.line, f"{SOURCE_LEFT_OUT}: nothing readable was left once screened"
-                    )
-    link, label = screener.link(
-        Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
-    )
+    link = label = None
+    if not refused:
+        link, label = screener.link(
+            Line(cells.get(COL_LINK, ""), row.line), "link of this option dropped, the option stays"
+        )
     option_id = None
     if cells.get(COL_PAGE_ID, "").strip():
         option_id = screener.ident(
@@ -1397,19 +1500,20 @@ def titled(line: Line, screener: Screener, what: str, dropped: str) -> dict | No
 
 
 def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> dict | None:
+    """A 'price' sub-line as the site shows it, or None: the screen refused it, or its source is
+    not public or cannot be read."""
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
         return None
-    converted = fx.convert(safe.text, value.number) if fx else None
     match = PRICE_LINE.match(safe.text)
-    searched = parse_iso(match.group("date")) if match else None
-    if match and searched is None:
+    refused = source_refusal(match.group("source").strip() if match else None)
+    if refused:
+        screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
+        return None
+    converted = fx.convert(safe.text, value.number) if fx else None
+    searched = parse_iso(match.group("date"))
+    if searched is None:
         screener.report.note(value.number, "the price line's date does not exist, shown as written")
-    if not match or searched is None:
-        screener.report.warn(
-            value.number,
-            "a price line with no readable source and search date is shown as written",
-        )
         return {"text": safe, "converted": converted}
     return {
         "amount": Safe(match.group("amount").strip()),
@@ -1438,7 +1542,7 @@ def days_json(
     parsed = parse(text, report)
     # The comparisons are the offline page's; the site reads its options with `options_json`.
     trip = screen(replace(parsed, comparisons=()), report).trip
-    raw_links = {item.line: item.link for day in parsed.days for item in day.items}
+    raw_items = {item.line: item for day in parsed.days for item in day.items}
 
     def again(value: Line, what: str) -> Safe | None:
         return screener.text(value, what, f"{what} dropped")
@@ -1450,17 +1554,24 @@ def days_json(
             title = again(Line(item.title, item.line), "a day item")
             if title is None:
                 continue
+            price = price_json(item.price, screener, fx) if item.price else None
             link = label = None
-            raw = raw_links.get(item.line)
-            if item.link and raw:
-                link, label = screener.link(raw, "'link' sub-line dropped, its item stays")
+            raw = raw_items[item.line]
+            # A link goes with its price, whoever refused the price: the screen or the sources.
+            if raw.price and price is None:
+                if raw.link:
+                    report.note(
+                        raw.link.number, "'link' sub-line left out with its price, its item stays"
+                    )
+            elif item.link and raw.link:
+                link, label = screener.link(raw.link, "'link' sub-line dropped, its item stays")
             items.append(
                 {
                     "start": again(Line(item.start, item.line), "a time"),
                     "end": again(Line(item.end, item.line), "a time"),
                     "kind": item.kind,
                     "title": title,
-                    "price": price_json(item.price, screener, fx) if item.price else None,
+                    "price": price,
                     "link": link,
                     "link_label": label,
                     "notes": [n for n in (again(note, "a note") for note in item.notes) if n],
