@@ -131,6 +131,12 @@ TEXT_EXAMPLES = [
         for after in (", 12", " nº 12", " no. 12", " 12a", " 12-14")
     ],
     example("straat", "Cenar en {} 5", ADDRESS, row="straat alone"),
+    # "Nr." for "number", as German and Dutch write it.
+    *[
+        example("straat", f"Cenar en Kalver{{}}{after}", ADDRESS, row=f"straat joined, {after!r}")
+        for after in (" Nr. 12", " nr. 12", " nr 12", ", Nr.12")
+    ],
+    example("str.", "Cenar en Haupt{} Nr. 12", ADDRESS, row="str. joined, Nr."),
     *[
         example(word, f"Cenar en {{}} {LONG_NAME} 123", ADDRESS, row=f"{word} before, long name")
         for word in ("avda.", "bvar.", "blvd.")

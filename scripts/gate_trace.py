@@ -123,7 +123,8 @@ PROCESS_SYSCALLS = {"clone", "clone3", "fork", "vfork"}
 # Each of these makes a second number for a descriptor; so does fcntl with one of these commands.
 COPY_SYSCALLS = {"dup", "dup2", "dup3"}
 FCNTL_COPIES = {"F_DUPFD", "F_DUPFD_CLOEXEC"}
-# Lines of other threads can come before these return, and what they do counts from the start.
+# Lines of other threads can come before these return, and what they do counts from the start,
+# except for a copy that picks its own number (see picks_its_number).
 FROM_THEIR_START = PROCESS_SYSCALLS | SEND_SYSCALLS | COPY_SYSCALLS | {"close", "fcntl"}
 RESOLVER_PORT = 53
 # How the EDNS record that resolvers add to a lookup begins: the root name, then type 41.
@@ -212,12 +213,20 @@ def unhex(text: str) -> bytes:
     return bytes.fromhex(text.replace("\\x", ""))
 
 
+def picks_its_number(name: str, args: str) -> bool:
+    """True for a copy that takes the lowest free number, which is settled only as it returns:
+    another thread may free that number while the call runs."""
+    return name == "dup" or (name == "fcntl" and [*args.split(", "), ""][1] in FCNTL_COPIES)
+
+
 def parse_calls(lines: list[str]) -> list[Call]:
     """Parse strace -f output, joining calls that were split by another thread's output.
 
-    A call stands where it returned, or where it started if it never returned. So do a send, a
+    A call stands where it returned, or where it started if it never returned. A send, a
     connect to the resolver, a call that starts a process and one that copies or closes a
-    descriptor: other threads' lines can come before these return.
+    descriptor stand where they started: other threads' lines can come before these return. A
+    copy that picks its own number stands where it returned, with an unfinished one in its place
+    where it started.
     """
     calls: list[tuple[int, Call]] = []  # each with the number of the line it stands at
     pending: dict[tuple[int, str], tuple[int, str]] = {}
@@ -234,12 +243,15 @@ def parse_calls(lines: list[str]) -> list[Call]:
         resumed = RESUMED.match(rest)
         if resumed:
             started_at, head = pending.pop((pid, resumed["name"]), (number, ""))
+            if started_at != number and picks_its_number(resumed["name"], head):
+                calls.append((started_at, Call(pid, resumed["name"], head, "?", None)))
             rest = f"{resumed['name']}({head}{resumed['tail']}"
         if done := CALL.match(rest):
             translated = TRANSLATED.match(rest, done.end())
             child = int(translated[1]) if translated else None
             call = Call(pid, done["name"], done["args"], done["result"], done["errno"], child)
-            early = not call.finished or call.name in FROM_THEIR_START
+            from_start = call.name in FROM_THEIR_START
+            early = not call.finished or (from_start and not picks_its_number(call.name, call.args))
             if call.name == "connect":
                 early = early or any(is_resolver(*peer) for peer in socket_addresses(call.args))
             calls.append((started_at if early else number, call))
@@ -471,6 +483,7 @@ class Descriptors:
         self._tables: dict[int, Table] = {first_pid: Table()}
         self._by_unknown: set[Entry] = set()
         self._by_anyone: set[Entry] = set()
+        self._copying: dict[int, set[tuple[str, int]]] = {}
 
     def peers(self, pid: int, descriptor: str) -> set[tuple[str, int]]:
         table = self._tables.get(pid)
@@ -533,9 +546,14 @@ class Descriptors:
 
     def _copy(self, call: Call, table: Table | None, close_on_exec: bool) -> None:
         old, new = call.args.split(",", 1)[0], call.result
-        if not call.finished or call.errno or new == old:
+        if not call.finished:
+            # Where the old number pointed as the call started: it may be closed by its end.
+            self._copying[call.pid] = self.peers(call.pid, old)
+            return
+        held = self._copying.pop(call.pid, set())
+        if call.errno or new == old:
             return  # nothing changed
-        peers = self.peers(call.pid, old)
+        peers = held | self.peers(call.pid, old)
         if table is not None:
             table.release(new)
             table.mark(new, close_on_exec)

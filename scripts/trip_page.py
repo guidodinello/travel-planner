@@ -568,7 +568,7 @@ STREET = re.compile(
     r"\s*[^,;()\d]{1,40}?,?\s*(?:n[º°o]\.?\s*)?\d{1,5}\b"
     # Joined to the name ("Hauptstrasse 12"), so the number must come right after: further on it
     # is most often a price or a time.
-    r"|(?:(?:strasse|straße|straat)\b|str\.),?\s*(?:n[º°o]\.?\s*)?\d{1,5}[a-z]?\b"
+    r"|(?:(?:strasse|straße|straat)\b|str\.),?\s*(?:(?:n[º°o]|nr)\.?\s*)?\d{1,5}[a-z]?\b"
     r"|\b\d{1,5}\s+(?:[A-Za-z]+\s){1,3}(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|drive)\b",
     re.IGNORECASE,
 )

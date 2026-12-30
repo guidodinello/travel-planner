@@ -911,3 +911,47 @@ def test_a_tcp_lookup_with_something_more_in_it_fails(data):
 def test_a_descriptor_call_cut_off_before_its_arguments_is_read_past(call):
     lines = [connected(5, *RESOLVER), written(5, NOT_A_LOOKUP), f"2 {call}(5 <unfinished ...>"]
     assert UNREADABLE in problems_of(lines)
+
+
+# `dup` and `fcntl(F_DUPFD*)` take the lowest free number, which is only settled when they
+# return: another thread may free that number while the call runs.
+
+PICKS_ITS_NUMBER = ["dup(5", "fcntl(5, F_DUPFD, 9", "fcntl(5, F_DUPFD_CLOEXEC, 9"]
+
+
+def split_in_two(call: str, result: int, *meanwhile: str) -> list[str]:
+    """A call of the first thread, with another's lines between its start and its end."""
+    name = call.partition("(")[0]
+    return [f"2 {call} <unfinished ...>", *meanwhile, f"2 <... {name} resumed>) = {result}"]
+
+
+@pytest.mark.parametrize("call", PICKS_ITS_NUMBER)
+def test_a_copy_is_not_erased_by_the_close_that_freed_its_number(call):
+    copy = split_in_two(call, 9, closed(9, pid=3))
+    lines = [connected(5, *RESOLVER), thread(3), *copy, written(9, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize("call", PICKS_ITS_NUMBER)
+def test_what_was_written_before_the_number_was_freed_is_not_taken_for_the_copy(call):
+    log = written(9, b"a line of a log", pid=3)
+    copy = split_in_two(call, 9, log, closed(9, pid=3))
+    assert problems_of([connected(5, *RESOLVER), thread(3), *copy]) == []
+
+
+def test_a_copy_of_something_else_takes_no_number_before_it_returns():
+    last = [written(9, NOT_A_LOOKUP, pid=3), closed(9, pid=3)]
+    lines = [connected(9, *RESOLVER), thread(3), *split_in_two("dup(1", 9, *last)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize("call", PICKS_ITS_NUMBER)
+def test_a_copy_still_points_where_the_descriptor_did_when_it_was_called(call):
+    copy = split_in_two(call, 9, closed(5, pid=3))
+    lines = [connected(5, *RESOLVER), thread(3), *copy, written(9, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_copy_onto_a_named_number_counts_from_where_it_started():
+    copy = split_in_two("dup2(5, 9", 9, written(9, NOT_A_LOOKUP, pid=3))
+    assert problems_of([connected(5, *RESOLVER), thread(3), *copy]) == [UNREADABLE]
