@@ -11,9 +11,10 @@
 #   - /usr, /lib*, /bin, /sbin and a few files under /etc are read-only.
 #   - Node, uv and uv's Python builds are mounted read-only under /opt, when found.
 #   - --no-net removes the network. Without it the network is the host's.
-#   - --trace FILE records network, file and process system calls with strace, for
-#     scripts/gate_trace.py to read. The sandbox has its own PID namespace, so strace also
-#     writes the number each new thread or process has outside it (strace 5.9 or later).
+#   - --trace FILE records network, file and process system calls with strace, and those that
+#     write to, copy, close or flag a descriptor, for scripts/gate_trace.py to read. The sandbox has
+#     its own PID namespace, so strace also writes the number each new thread or process has
+#     outside it (strace 5.9 or later).
 #
 # This is the first-run sandbox of the security gate (see the add-tool skill). Linux only.
 set -euo pipefail
@@ -108,7 +109,9 @@ if [ -n "$trace" ]; then
     echo "sandbox.sh: strace is not installed; cannot record a trace" >&2
     exit 2
   fi
-  exec strace -f --pidns-translation -qq -xx -s 4096 -e trace=%network,%file,%process \
+  # "?" lets dup2 be missing: arm64 has no such call.
+  exec strace -f --pidns-translation -qq -xx -s 4096 \
+    -e 'trace=%network,%file,%process,write,writev,dup,?dup2,dup3,fcntl,ioctl,close' \
     -o "$trace" \
     bwrap "${args[@]}" "$@"
 fi
