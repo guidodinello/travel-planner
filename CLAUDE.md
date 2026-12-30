@@ -714,8 +714,9 @@ cover it.
   lists as public. Any other source, or one it cannot read from the price line, loses its
   price and link; the item or option stays and the report says why. Write a price line as
   `<price> (<source>, searched <date>)`, with the source's name as the table has it, one
-  price and one source a line: a bracket with a date or a year before the source's own takes
-  the price out, so write a stay's dates outside brackets. Two forms this file prescribes
+  price and one source a line: a bracket followed by what could be a date, ahead of the
+  source's own, takes the price out, so write no date after a bracket there, a stay's dates
+  included. Two forms this file prescribes
   cannot be read yet and are left out of the site (issue #67): `(Booking.com, read by the
   owner, <date>)` and the fuel line, `(MIMIT open data, prices of <date> at 08:00, read
   <date>)`. Keep writing them as this file says. Links to Google Maps pass; a `Google Maps`

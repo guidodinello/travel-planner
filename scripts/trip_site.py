@@ -107,7 +107,8 @@ absent are null.
         "note": str,                    # the `Page note` cell
         "price": str, "source": str, "searched": date,   # all three, source and searched
                                         # alone (a timetable with no price), or none; a
-                                        # refused source takes the link too
+                                        # refused source takes the link too, save a Google
+                                        # Maps row's directions link when it has no price
         "converted": str,               # the price's leading amount in the trip's currency
         "link": str, "link_label": str
       }],
@@ -520,6 +521,8 @@ class Source:
     hosts: tuple[str, ...] = ()
     # Not public: the one link a row with this Source and no price keeps.
     own_link: Callable[[str], bool] | None = None
+    # Not public: a pattern that names the source inside a price and nowhere else.
+    in_price: str = ""
 
 
 DIRECTIONS_KEYS = frozenset({"api", "origin", "destination", "travelmode"})
@@ -569,6 +572,8 @@ SOURCES = (
         Publication.NOT_PUBLIC,
         "Google's terms forbid storing what it answers",
         own_link=is_directions_link,
+        # No `hosts`: its links pass elsewhere. In a price, its address names it.
+        in_price=r"maps\.app\.goo\.gl|goo\.gl/maps|maps\.google\.|google(?:\.[a-z]{2,3}){1,2}/maps",
     ),
     Source(
         "Kombo",
@@ -620,15 +625,21 @@ def could_be_a_date(text: str) -> bool:
 def amount_refusal(written: str, amount: str) -> str | None:
     """Why this price must not be on the public site, or None. `written` is the whole price line
     or Price cell as the trip file has it, addresses and all; `amount` is the part that should
-    hold one price: the cell, or the line before its source's bracket. Anything there that could
-    be a second price with a source of its own refuses it, even when it is not one. The reason
-    quotes nothing of the text, which may not have been screened."""
-    words_written = source_key(plain(written))
+    hold one price: the cell, or the line before its source's bracket. A source that is not
+    public, named or by its address, refuses it, and so does any bracket followed by what could
+    be a date, even when that is no second price. A second source that is not in the table,
+    with no dated bracket, is not caught. The reason quotes nothing of the text, which may not
+    have been screened."""
+    # As written and as the page would show it: a link can hide a name, or split one.
+    forms = [source_key(plain(form)) for form in (written, without_addresses(written))]
     for source in SOURCES:
+        if source.publication is not Publication.NOT_PUBLIC:
+            continue
         words = "|".join(re.escape(source_key(word)) for word in (source.name, *source.hosts))
-        if source.publication is Publication.NOT_PUBLIC and re.search(
-            rf"(?<!\w)(?:{words})(?!\w)", words_written
-        ):
+        named = rf"(?<!\w)(?:{words})(?!\w)"
+        if source.in_price:
+            named += f"|{source.in_price}"
+        if any(re.search(named, form) for form in forms):
             return f"the price names {source.name}, which is not public: {source.reason}"
     after_bracket = re.split(r"[(\[]", source_key(plain(amount)), maxsplit=1)[1:]
     if after_bracket and could_be_a_date(after_bracket[0]):
@@ -1499,6 +1510,8 @@ def option_json(
         screener.report_private(link_line, dropped)
     else:
         link, label = screener.link(link_line, dropped)
+        if kept_link:
+            label = None  # free text: it can hold what Maps answered
     option_id = None
     if cells.get(COL_PAGE_ID, "").strip():
         option_id = screener.ident(

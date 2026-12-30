@@ -3364,3 +3364,50 @@ def test_a_directions_link_stays_only_on_a_google_maps_row_with_no_price(atlas, 
     data, _ = run(offers(row(source, price=price, link=DIRECTIONS)), atlas)
 
     assert data["options"][0]["link"] is None
+
+
+def test_a_kept_directions_link_has_no_label(atlas):
+    written = row("Google Maps", price="", link=f"[25 min, 12 km]({DIRECTIONS})")
+    data, _ = run(offers(written), atlas)
+    [option] = data["options"]
+
+    assert option["link"] == DIRECTIONS and option["link_label"] is None
+    assert "25 min" not in json.dumps(data)
+
+
+def test_a_private_label_on_a_kept_directions_link_is_reported(atlas):
+    written = row("Google Maps", price="", link=f"[reserva QWKRTP]({DIRECTIONS})")
+    data, report = run(offers(written), atlas)
+
+    assert data["options"][0]["link"] == DIRECTIONS
+    assert "link label dropped, the link stays: has a code shaped like" in report
+    assert "QWKRTP" not in report
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "12 EUR [Kom](https://example.com)bo, 21 EUR",
+        "12 EUR Google [Maps](https://example.com), 21 EUR",
+        "15 EUR https://maps.app.goo.gl/abc, 21 EUR",
+        "15 EUR maps.app.goo.gl/abc, 21 EUR",
+        "15 EUR [ver](https://maps.google.es/x), 21 EUR",
+        "15 EUR https://www.google.com.uy/maps/place/x, 21 EUR",
+        "15 EUR https://goo.gl/maps/abc, 21 EUR",
+    ],
+)
+def test_a_refused_source_split_by_a_link_or_named_by_a_maps_address(atlas, amount):
+    line = f"{amount} (Virail, searched 2026-12-16)"
+    data, report = run(offers(row("Virail", price=amount), museum(line)), atlas)
+    [option] = data["options"]
+    item = first_item(data)
+
+    assert option["price"] is option["link"] is item["price"] is item["link"] is None
+    assert report.count("which is not public") == 2
+
+
+def test_a_maps_link_in_the_link_field_of_a_public_row_still_passes(atlas):
+    link = "https://maps.app.goo.gl/abc"
+    data, _ = run(offers(row("Virail", link=link), museum(link=link)), atlas)
+
+    assert data["options"][0]["link"] == first_item(data)["link"] == link
