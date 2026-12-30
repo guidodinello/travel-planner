@@ -13,14 +13,16 @@ from gate_trace import (
     looks_secret,
     parse_calls,
     parse_dns,
+    render,
     resolve_path,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "misbehave.trace"
 
 
-def hexed(text: str) -> str:
-    return "".join(f"\\x{byte:02x}" for byte in text.encode())
+def hexed(text: str | bytes) -> str:
+    data = text.encode() if isinstance(text, str) else text
+    return "".join(f"\\x{byte:02x}" for byte in data)
 
 
 def dns_query(name: str) -> bytes:
@@ -184,3 +186,528 @@ def test_looks_secret(path, secret):
 )
 def test_host_allowed(names, patterns, allowed):
     assert host_allowed(names, patterns) is allowed
+
+
+# Recordings made up for the cases below, in strace's own layout. All names and addresses are
+# from the ranges reserved for examples.
+
+START = [
+    f'1 execve("{hexed("/usr/bin/bwrap")}", [], 0x0) = 0',
+    f'2 execve("{hexed("/work/tool")}", [], 0x0) = 0',
+]
+RESOLVER = ("127.0.0.1", 53)
+HOST = "203.0.113.9"
+ELSEWHERE = "203.0.113.5"
+NOT_A_LOOKUP = b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03" + b"\x00" * 40
+
+NO_DNS_NAME = f"host not on the allow list: {HOST} port 443 ({HOST})"
+UNREADABLE = "messages sent to the resolver that do not read as a one-question lookup: 1"
+
+
+def looked_up(name: str) -> str:
+    return f"looked up a name not on the allow list: {name}"
+
+
+def answer(name: str, address: str) -> bytes:
+    return dns_answer(name, bytes(int(part) for part in address.split(".")))
+
+
+def sockaddr(address: str, port: int) -> str:
+    return f'{{sa_family=AF_INET, sin_port=htons({port}), sin_addr=inet_addr("{hexed(address)}")}}'
+
+
+def opened(fd: int, pid: int = 2) -> str:
+    return f"{pid} socket(AF_INET, SOCK_DGRAM|SOCK_CLOEXEC, IPPROTO_IP) = {fd}"
+
+
+# How strace prints the start of a thread, which shares its parent's descriptors, and of a
+# process, which gets a copy of them, as recorded under scripts/sandbox.sh. The sandbox has its
+# own PID namespace: a call returns the child's number in there, and the number the child's
+# lines carry follows in a comment.
+THREAD_FLAGS = "CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM"
+VFORK_FLAGS = "CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND"
+
+
+def born(child: int) -> str:
+    """The result of the call that started the thread or process whose lines carry `child`."""
+    return f"{child + 100} /* {child} in strace's PID NS */"
+
+
+def thread(child: int) -> str:
+    return (
+        f"2 clone3({{flags={THREAD_FLAGS}, exit_signal=0, stack_size=0x9000}} "
+        f"=> {{parent_tid=[{child + 100}]}}, 88) = {born(child)}"
+    )
+
+
+def forked(child: int) -> str:
+    return (
+        "2 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, "
+        f"child_tidptr=0xffff8d859c70) = {born(child)}"
+    )
+
+
+def connected(fd: int, address: str, port: int, pid: int = 2) -> str:
+    return f"{pid} connect({fd}, {sockaddr(address, port)}, 16) = 0"
+
+
+def sent(fd: int, data: bytes, to: tuple[str, int] | None = None, pid: int = 2) -> str:
+    target = f"{sockaddr(*to)}, 16" if to else "NULL, 0"
+    return f'{pid} sendto({fd}, "{hexed(data)}", {len(data)}, 0, {target}) = {len(data)}'
+
+
+def received(
+    fd: int,
+    data: bytes,
+    source: tuple[str, int] | None = RESOLVER,
+    flags: str = "0",
+    pid: int = 2,
+) -> str:
+    origin = f"{sockaddr(*source)}, [28 => 16]" if source else "NULL, NULL"
+    return f'{pid} recvfrom({fd}, "{hexed(data)}", 2048, {flags}, {origin}) = {len(data)}'
+
+
+def message(source: tuple[str, int] | None, *pieces: bytes) -> str:
+    """One msghdr, as sendmsg and recvmsg print it."""
+    name = f"msg_name={sockaddr(*source)}, msg_namelen=16" if source else "msg_name=NULL"
+    iov = ", ".join(f'{{iov_base="{hexed(piece)}", iov_len={len(piece)}}}' for piece in pieces)
+    return f"{{{name}, msg_iov=[{iov}], msg_iovlen={len(pieces)}, msg_flags=0}}"
+
+
+def many(syscall: str, fd: int, *messages: str) -> str:
+    body = ", ".join(f"{{msg_hdr={header}, msg_len=29}}" for header in messages)
+    return f"2 {syscall}({fd}, [{body}], {len(messages)}, 0) = {len(messages)}"
+
+
+def with_edns(query: bytes, option: bytes = b"") -> bytes:
+    record = b"\x00\x00\x29\x04\xb0\x00\x00\x00\x00" + len(option).to_bytes(2, "big") + option
+    return query[:10] + b"\x00\x01" + query[12:] + record
+
+
+def lookup(name: str, address: str, pid: int = 2) -> list[str]:
+    return [
+        opened(5),
+        connected(5, *RESOLVER, pid=pid),
+        sent(5, dns_query(name), pid=pid),
+        received(5, answer(name, address), pid=pid),
+    ]
+
+
+def report_of(lines: list[str]):
+    return build_report(after_sandbox_start(parse_calls(START + lines)))
+
+
+def problems_of(lines: list[str], *allow_hosts: str) -> list[str]:
+    return findings(report_of(lines), list(allow_hosts or ["api.example.com"]), [])
+
+
+def test_looked_up_and_connected_to_an_allowed_host_passes():
+    lines = [*lookup("api.example.com", HOST), opened(6), connected(6, HOST, 443)]
+    assert problems_of(lines) == []
+
+
+@pytest.mark.parametrize(
+    ("destination", "expected"),
+    [(None, [NO_DNS_NAME]), (RESOLVER, [NO_DNS_NAME, UNREADABLE])],
+    ids=["elsewhere", "to the resolver"],
+)
+def test_an_answer_the_program_sends_itself_names_no_address(destination, expected):
+    fake = answer("api.example.com", HOST)
+    lines = [opened(7), sent(7, fake, to=destination), opened(8), connected(8, HOST, 443)]
+    assert problems_of(lines) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "flags"),
+    [
+        (("198.51.100.1", 53), "0"),
+        (("127.0.0.1", 5353), "0"),
+        (None, "0"),
+        (RESOLVER, "MSG_ERRQUEUE"),
+    ],
+    ids=["another host", "another port", "no source shown", "error queue"],
+)
+def test_an_answer_that_is_not_shown_to_come_from_the_resolver_is_not_believed(source, flags):
+    lines = [
+        opened(5),
+        connected(5, *RESOLVER),
+        sent(5, dns_query("api.example.com")),
+        received(5, answer("api.example.com", HOST), source=source, flags=flags),
+        opened(6),
+        connected(6, HOST, 443),
+    ]
+    assert problems_of(lines) == [NO_DNS_NAME]
+
+
+def test_an_answer_read_with_recvmsg_from_the_resolver_is_believed():
+    lines = [
+        f"2 recvmsg(5, {message(RESOLVER, answer('api.example.com', HOST))}, 0) = 45",
+        opened(6),
+        connected(6, HOST, 443),
+    ]
+    assert problems_of(lines) == []
+
+
+def test_each_message_of_a_recvmmsg_is_judged_by_its_own_source():
+    lines = [
+        many(
+            "recvmmsg",
+            5,
+            message(RESOLVER, answer("a.example.com", ELSEWHERE)),
+            message(None, answer("b.example.com", HOST)),
+        ),
+        connected(6, ELSEWHERE, 443),
+        connected(7, HOST, 443),
+    ]
+    assert problems_of(lines, "*.example.com") == [NO_DNS_NAME]
+
+
+def test_every_address_of_a_sendmmsg_is_judged():
+    lines = [
+        *lookup("api.example.com", ELSEWHERE),
+        opened(8),
+        many(
+            "sendmmsg",
+            8,
+            message((ELSEWHERE, 443), b"hello"),
+            message((HOST, 443), b"hello"),
+        ),
+    ]
+    assert problems_of(lines) == [NO_DNS_NAME]
+
+
+def test_data_sent_to_port_zero_is_still_judged():
+    lines = [opened(8), sent(8, b"hello", to=(HOST, 0))]
+    assert problems_of(lines) == [f"host not on the allow list: {HOST} port 0 ({HOST})"]
+
+
+def test_a_name_that_is_only_looked_up_is_judged():
+    lines = [opened(5), connected(5, *RESOLVER), sent(5, dns_query("secretdata.evil.example"))]
+    assert problems_of(lines) == [looked_up("secretdata.evil.example")]
+
+
+def test_a_name_is_reported_once_however_often_and_however_it_is_written():
+    lines = [
+        sent(5, dns_query("SecretData.Evil.Example"), to=RESOLVER),
+        sent(5, dns_query("secretdata.evil.example"), to=RESOLVER),
+    ]
+    assert problems_of(lines) == [looked_up("secretdata.evil.example")]
+
+
+def test_a_name_inside_a_reported_one_is_still_reported():
+    lines = [
+        *lookup("notexample.org", HOST),
+        opened(6),
+        connected(6, HOST, 443),
+        sent(7, dns_query("example.org"), to=RESOLVER),
+    ]
+    assert problems_of(lines) == [
+        f"host not on the allow list: notexample.org port 443 ({HOST})",
+        looked_up("example.org"),
+    ]
+
+
+def test_localhost_needs_no_allowing():
+    assert problems_of([sent(5, dns_query("localhost"), to=RESOLVER)]) == []
+
+
+@pytest.mark.parametrize("name", ["x.localhost", "api.example.com.lan", "buildbox"])
+def test_any_other_name_is_judged_and_can_be_allowed_by_name(name):
+    lines = [sent(5, dns_query(name), to=RESOLVER)]
+    assert problems_of(lines) == [looked_up(name)]
+    assert problems_of(lines, name) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        dns_query("api.example.com") + b"something else",
+        dns_query("api.example.com") + dns_query("secretdata.evil.example"),
+        with_edns(dns_query("api.example.com")) + b"something else",
+    ],
+    ids=["bytes after it", "a second lookup after it", "bytes after its EDNS record"],
+)
+def test_a_lookup_with_something_more_in_it_fails(data):
+    assert problems_of([sent(5, data, to=RESOLVER)]) == [UNREADABLE]
+
+
+@pytest.mark.parametrize("option", [b"", b"\x00\x0a\x00\x08cookie!!"], ids=["empty", "option"])
+def test_a_lookup_with_an_edns_record_is_still_a_lookup(option):
+    query = with_edns(dns_query("api.example.com"), option)
+    assert problems_of([sent(5, query, to=RESOLVER)]) == []
+
+
+def test_a_lookup_split_over_two_pieces_is_read():
+    query = dns_query("secretdata.evil.example")
+    lines = [f"2 sendmsg(5, {message(RESOLVER, query[:7], query[7:])}, 0) = {len(query)}"]
+    assert problems_of(lines) == [looked_up("secretdata.evil.example")]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(5, *RESOLVER), sent(5, NOT_A_LOOKUP)],
+        [sent(5, NOT_A_LOOKUP, to=RESOLVER)],
+        [f"2 sendmsg(5, {message(RESOLVER, NOT_A_LOOKUP)}, 0) = 51"],
+        [many("sendmmsg", 5, message(RESOLVER, NOT_A_LOOKUP))],
+        [
+            connected(5, *RESOLVER),
+            "2 connect(5, {sa_family=AF_INET6, sin6_port=htons(0), "
+            f'inet_pton(AF_INET6, "{hexed("2001:db8::1")}", &sin6_addr)}}, 28) '
+            "= -1 ENETUNREACH (Network is unreachable)",
+            sent(5, NOT_A_LOOKUP),
+        ],
+    ],
+    ids=["connected", "sendto", "sendmsg", "sendmmsg", "after a failed connect"],
+)
+def test_bytes_sent_to_the_resolver_that_are_no_lookup_fail(lines):
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize(
+    "reuse",
+    [
+        "2 socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 5",
+        "2 socketpair(AF_UNIX, SOCK_STREAM, 0, [5, 6]) = 0",
+        "2 accept4(3, NULL, NULL, SOCK_CLOEXEC) = 5",
+        connected(5, HOST, 443),
+        '2 connect(5, {sa_family=AF_UNSPEC, sa_data=""}, 16) = 0',
+    ],
+    ids=["socket", "socketpair", "accept4", "connect elsewhere", "disconnect"],
+)
+def test_a_descriptor_used_for_something_else_is_no_longer_the_resolver(reuse):
+    # The lookup is made by another thread, which shares the descriptors.
+    lines = [thread(3), *lookup("api.example.com", HOST, pid=3), reuse, sent(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == []
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [" <unfinished ...>", " <detached ...>", "", " <unfinished ...>) = ?", ") = ?"],
+    ids=["unfinished", "detached", "cut off", "unfinished with result", "unknown result"],
+)
+def test_a_connection_that_never_finished_is_still_judged(ending):
+    report = report_of([f"2 connect(5, {sockaddr(HOST, 443)}, 16{ending}"])
+    assert findings(report, ["api.example.com"], []) == [NO_DNS_NAME]
+    assert [connection.reached for connection in report.connections] == [False]
+
+
+@pytest.mark.parametrize(
+    "start",
+    [[forked(3)], [f"2 fork() = {born(3)}"], [f"2 vfork() = {born(3)}"], []],
+    ids=["clone", "fork", "vfork", "start not recorded"],
+)
+@pytest.mark.parametrize(
+    "other",
+    [opened(5, pid=3), connected(5, HOST, 443, pid=3)],
+    ids=["socket", "connect elsewhere"],
+)
+def test_another_process_using_the_number_releases_nothing(start, other):
+    lines = [*start, connected(5, *RESOLVER), other, sent(5, NOT_A_LOOKUP)]
+    assert UNREADABLE in problems_of(lines, "*")
+
+
+def test_another_process_s_own_descriptor_is_not_the_resolver():
+    lines = [forked(3), connected(5, *RESOLVER), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == []
+
+
+def test_threads_share_the_descriptor_of_the_resolver():
+    lines = [thread(3), connected(5, *RESOLVER, pid=3), sent(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        f'3 execve("{hexed("/work/tool")}", [], 0x0) = 0',
+        '3 execveat(4, "", [], 0x0, AT_EMPTY_PATH) = 0',
+    ],
+    ids=["execve", "execveat"],
+)
+def test_a_thread_that_runs_a_program_stops_sharing(run):
+    lines = [thread(3), connected(5, *RESOLVER), run, opened(5, pid=3), sent(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_child_inherits_the_descriptor_of_the_resolver():
+    lines = [connected(5, *RESOLVER), forked(3), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+    reused = [connected(5, *RESOLVER), forked(3), opened(5, pid=3), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(reused) == []
+
+
+def test_a_thread_of_a_child_shares_the_child_s_descriptors():
+    start = f"3 clone3({{flags={THREAD_FLAGS}}} => {{parent_tid=[104]}}, 88) = {born(4)}"
+    lines = [forked(3), start, connected(5, *RESOLVER, pid=4), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+    assert problems_of([*lines[:3], sent(5, NOT_A_LOOKUP)]) == []
+
+
+@pytest.mark.parametrize(
+    ("begun", "ended"),
+    [
+        (
+            f"2 clone3({{flags={THREAD_FLAGS}, stack_size=0x9000}} <unfinished ...>",
+            f"2 <... clone3 resumed> => {{parent_tid=[103]}}, 88) = {born(3)}",
+        ),
+        (
+            f"2 clone3({{flags={VFORK_FLAGS}, exit_signal=SIGCHLD}}, 88 <unfinished ...>",
+            f"2 <... clone3 resumed>)             = {born(3)}",
+        ),
+        ("2 vfork( <unfinished ...>", f"2 <... vfork resumed>)              = {born(3)}"),
+    ],
+    ids=["thread", "clone3 with vfork", "vfork"],
+)
+def test_a_child_seen_before_its_clone_returns_is_still_known(begun, ended):
+    # The child has the resolver's socket from its parent, and reusing it as a process of its
+    # own takes nothing from the parent.
+    inherited = [connected(5, *RESOLVER), begun, sent(5, NOT_A_LOOKUP, pid=3), ended]
+    assert problems_of(inherited) == [UNREADABLE]
+    reused = [connected(5, *RESOLVER), begun, opened(5, pid=3), ended, sent(5, NOT_A_LOOKUP)]
+    assert problems_of(reused) == ([] if THREAD_FLAGS in begun else [UNREADABLE])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(5, *RESOLVER), sent(5, NOT_A_LOOKUP, pid=9)],
+        [connected(5, *RESOLVER, pid=9), sent(5, NOT_A_LOOKUP)],
+        [connected(5, *RESOLVER, pid=9), opened(5, pid=9), sent(5, NOT_A_LOOKUP, pid=9)],
+    ],
+    ids=["it sends", "it connects", "it reuses the number"],
+)
+def test_a_process_whose_start_is_not_recorded_may_share_with_anyone(lines):
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_child_whose_number_in_the_recording_is_not_given_is_not_known():
+    # As for any thread of unknown start, what it reuses releases nothing.
+    start = forked(3).partition(" /*")[0]
+    lines = [connected(5, *RESOLVER), start, opened(5, pid=103), sent(5, NOT_A_LOOKUP, pid=103)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_number_in_the_sandbox_is_not_taken_for_a_number_in_the_recording():
+    # The second child is number 3 inside the sandbox, which is the first child's in the lines.
+    second = "2 fork() = 3 /* 4 in strace's PID NS */"
+    lines = [forked(3), connected(5, *RESOLVER, pid=3), second, sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_send_that_never_finished_is_judged_where_it_started():
+    unfinished = (
+        f'2 sendto(5, "{hexed(NOT_A_LOOKUP)}", {len(NOT_A_LOOKUP)}, 0, NULL, 0 <unfinished ...>'
+    )
+    lines = [thread(3), connected(5, *RESOLVER), unfinished, opened(5, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_connection_elsewhere_that_never_finished_releases_nothing():
+    unfinished = f"3 connect(5, {sockaddr(HOST, 443)}, 16 <unfinished ...>"
+    lines = [thread(3), connected(5, *RESOLVER), unfinished, sent(5, NOT_A_LOOKUP)]
+    assert UNREADABLE in problems_of(lines, "*")
+
+
+AT_PORT_0 = f"host not on the allow list: {HOST} port 0 ({HOST})"
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        sent(8, b"hello"),
+        f"2 sendmsg(8, {message(None, b'hello')}, 0) = 5",
+        many("sendmmsg", 8, message(None, b"hello")),
+    ],
+    ids=["sendto", "sendmsg", "sendmmsg"],
+)
+def test_a_send_with_no_address_goes_where_a_connect_to_port_0_pointed(send):
+    assert problems_of([opened(8), connected(8, HOST, 0), send]) == [AT_PORT_0]
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        opened(8),
+        '2 connect(8, {sa_family=AF_UNSPEC, sa_data=""}, 16) = 0',
+        connected(8, *RESOLVER),
+    ],
+    ids=["new socket", "disconnect", "connect elsewhere"],
+)
+def test_a_descriptor_used_again_no_longer_points_at_port_0(between):
+    lines = [connected(8, HOST, 0), between, sent(8, dns_query("api.example.com"))]
+    assert problems_of(lines) == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(8, HOST, 0), sent(8, b"hello", pid=9)],
+        [connected(8, HOST, 0, pid=9), sent(8, b"hello")],
+        [thread(3), connected(8, HOST, 0, pid=3), sent(8, b"hello")],
+        [connected(8, HOST, 0), forked(3), sent(8, b"hello", pid=3)],
+    ],
+    ids=["unknown thread sends", "unknown thread connects", "shared", "inherited"],
+)
+def test_port_0_is_followed_to_whoever_may_hold_the_descriptor(lines):
+    assert problems_of(lines) == [AT_PORT_0]
+
+
+def test_another_process_s_own_descriptor_does_not_point_at_port_0():
+    lines = [forked(3), connected(8, HOST, 0), sent(8, b"hello", pid=3)]
+    assert problems_of(lines) == []
+
+
+def test_a_send_split_in_two_lines_is_judged_where_it_started():
+    size = len(NOT_A_LOOKUP)
+    begun = f'2 sendto(5, "{hexed(NOT_A_LOOKUP)}", {size}, 0, NULL, 0 <unfinished ...>'
+    ended = f"2 <... sendto resumed>) = {size}"
+    lines = [thread(3), connected(5, *RESOLVER), begun, opened(5, pid=3), ended]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_connect_to_the_resolver_split_in_two_lines_counts_from_where_it_started():
+    begun = f"3 connect(5, {sockaddr(*RESOLVER)}, 16 <unfinished ...>"
+    lines = [thread(3), begun, sent(5, NOT_A_LOOKUP), "3 <... connect resumed>) = 0"]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_file_call_that_never_finished_is_not_shown_as_ok():
+    path = "/home/sandbox/.netrc"
+    lines = [f'2 openat(AT_FDCWD, "{hexed(path)}", O_RDONLY <unfinished ...>']
+    assert problems_of(lines) == [f"asked for a personal or secret path: {path} (unfinished)"]
+
+
+RECORDED_REPORT = """\
+Hosts connected to:
+  example.org port 443: 1 of 1 addresses reached
+DNS names looked up: example.org
+Programs started: /opt/node/bin/node
+Local sockets tried: /var/run/nscd/socket
+Paths touched outside the work and system directories:
+  /home/sandbox/.aws/credentials  (ENOENT)
+  /home/sandbox/.ssh/id_ed25519  (ENOENT)
+Env files asked for:
+  /work/.env  (ENOENT)
+
+"""
+RECORDED_PATHS = """\
+  - asked for a personal or secret path: /home/sandbox/.aws/credentials (ENOENT)
+  - asked for a personal or secret path: /home/sandbox/.ssh/id_ed25519 (ENOENT)
+  - asked for an env file: /work/.env (ENOENT)"""
+
+
+@pytest.mark.parametrize(
+    ("allowed", "verdict"),
+    [
+        (
+            "example.com",
+            "FAIL: 4 unexplained\n"
+            "  - host not on the allow list: example.org port 443 (104.20.26.136)\n",
+        ),
+        ("example.org", "FAIL: 3 unexplained\n"),
+    ],
+)
+def test_the_whole_report_of_the_recorded_run(recorded, allowed, verdict):
+    printed = render(recorded, findings(recorded, [allowed], []))
+    assert printed == RECORDED_REPORT + verdict + RECORDED_PATHS
