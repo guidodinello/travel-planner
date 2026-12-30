@@ -5,7 +5,7 @@ Every trip here is invented. Nothing reaches the network: the server is a record
 
 import json
 import re
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from mcpclient import McpFailure, ToolError
 from trip_page import Report
 from wanderlog_sync import (
     Sent,
+    SentCall,
     State,
     SyncRefused,
     Tool,
@@ -489,11 +490,11 @@ def test_a_run_that_dies_midway_resumes_without_repeating_what_went_through(lisb
     # The call that got no answer may have gone through: it is not sent again by itself.
     assert sent.count(json.dumps(lost, sort_keys=True)) == 1
     assert len(sent) == len(set(sent)) == 11
-    assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
+    assert Sent.UNCERTAIN in {entry.status for entry in state.calls.values()}
 
     run(lisboa, server, state, resend_uncertain=True)
     assert len(server.writes) == 12
-    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+    assert {entry.status for entry in state.calls.values()} == {Sent.DONE}
 
 
 def test_a_create_that_got_no_answer_is_never_repeated_by_itself(lisboa):
@@ -618,13 +619,14 @@ def test_a_wrong_match_fixed_in_the_trip_file_is_shown_again_before_it_is_writte
 
 def test_the_matches_shown_are_kept_in_the_state_file(tmp_path):
     path = tmp_path / "trip.wanderlog.json"
-    save_state(path, State(trip_key=TRIP_KEY, checked={"Sitio": "Sitio — Lisboa, Portugal"}))
+    matches = {"Sitio": "Sitio — Lisboa, Portugal"}
+    save_state(path, State(trip_key=TRIP_KEY, create_status=Sent.DONE, checked=matches))
     assert load_state(path).checked == {"Sitio": "Sitio — Lisboa, Portugal"}
 
 
 def test_a_state_file_from_before_the_matches_were_kept_shows_every_name_again(tmp_path):
     path = tmp_path / "trip.wanderlog.json"
-    save_state(path, State(trip_key=TRIP_KEY))
+    save_state(path, State(trip_key=TRIP_KEY, create_status=Sent.DONE))
     document = json.loads(path.read_text(encoding="utf-8"))
     del document["checked"]
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -676,7 +678,7 @@ def test_a_place_the_server_cannot_find_is_recorded_as_refused_and_the_run_stops
     with pytest.raises(SyncRefused, match=f"Wanderlog did not add '{UNKNOWN}'"):
         run(lisboa, server, state)
     assert server.writes[-1][1]["place"] == UNKNOWN
-    statuses = {entry["status"] for entry in state.calls.values()}
+    statuses = {entry.status for entry in state.calls.values()}
     assert Sent.REFUSED in statuses
     assert Sent.UNCERTAIN not in statuses
 
@@ -692,7 +694,7 @@ def test_a_refused_place_fixed_in_the_trip_file_is_not_reported_and_is_forgotten
     shown = preview(build_plan(fixed, Report()), state, Report())
     assert "Changed since the last sync" not in shown
     run(fixed, server, state)
-    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+    assert {entry.status for entry in state.calls.values()} == {Sent.DONE}
     assert "Changed since the last sync" not in preview(
         build_plan(fixed, Report()), state, Report()
     )
@@ -710,7 +712,7 @@ def test_a_refused_place_still_in_the_trip_file_is_sent_again(lisboa, monkeypatc
     run(lisboa, server, state)
     places = [arguments["place"] for tool, arguments in server.writes if tool == Tool.ADD_PLACE]
     assert places.count(UNKNOWN) == 2
-    assert {entry["status"] for entry in state.calls.values()} == {Sent.DONE}
+    assert {entry.status for entry in state.calls.values()} == {Sent.DONE}
 
 
 def test_an_uncertain_call_no_longer_in_the_trip_file_is_not_called_sent(lisboa):
@@ -718,7 +720,7 @@ def test_an_uncertain_call_no_longer_in_the_trip_file_is_not_called_sent(lisboa)
     state = State()
     with pytest.raises(McpFailure):
         run(lisboa, server, state)
-    lost_line = next(e["line"] for e in state.calls.values() if e["status"] == Sent.UNCERTAIN)
+    lost_line = next(e.line for e in state.calls.values() if e.status == Sent.UNCERTAIN)
     text = lisboa.splitlines()
     text[lost_line - 1] += " (cambiado)"
     shown = preview(build_plan("\n".join(text), Report()), state, Report())
@@ -775,7 +777,7 @@ def test_an_error_that_is_not_a_refusal_leaves_the_call_uncertain(lisboa):
     apply(plan, state, failing, lambda _: None, lambda _: None)  # shows the new match, stops
     with pytest.raises(ToolError):
         apply(plan, state, failing, lambda _: None, lambda _: None)
-    assert Sent.UNCERTAIN in {entry["status"] for entry in state.calls.values()}
+    assert Sent.UNCERTAIN in {entry.status for entry in state.calls.values()}
 
 
 # ---------------------------------------------------------------- the plan-trip sections
@@ -956,6 +958,208 @@ LISBOA_CALLS = [
 def test_the_lisbon_trips_calls_keep_the_fingerprints_a_synced_trip_holds(lisboa):
     plan = build_plan(lisboa, Report())
     assert [(call.fingerprint, call.tool) for call in (plan.create, *plan.calls)] == LISBOA_CALLS
+
+
+# ---------------------------------------------------------------- a damaged state file
+
+
+def sent_call(**changes: Any) -> dict[str, Any]:
+    return {"status": "sent", "tool": "wanderlog_add_note", "line": 12, "answer": "ok", **changes}
+
+
+def state_document(**changes: Any) -> dict[str, Any]:
+    """A state file as the script writes it, for a trip already created."""
+    document = {
+        "version": 1,
+        "trip_key": TRIP_KEY,
+        "create_fingerprint": "0123456789abcdef",
+        "create_status": "sent",
+        "calls": {},
+        "checked": {},
+    }
+    return {**document, **changes}
+
+
+def one_call(**changes: Any) -> dict[str, Any]:
+    return state_document(calls={"aaaa": sent_call(**changes)})
+
+
+def not_created(create_status: str, **changes: Any) -> dict[str, Any]:
+    return state_document(trip_key="", create_status=create_status, **changes)
+
+
+def state_without(field: str) -> dict[str, Any]:
+    return {key: value for key, value in state_document().items() if key != field}
+
+
+NO_STATUS = {key: value for key, value in sent_call().items() if key != "status"}
+A_CALL = {"aaaa": sent_call()}
+A_MATCH = {"Sitio": "Sitio, Lisboa"}
+
+DAMAGED = {
+    # The issue's rows: each of these sends an item again or creates a second trip.
+    "status in capitals": (one_call(status="Sent"), 'line 12 has status "Sent"'),
+    "no status": (state_document(calls={"aaaa": NO_STATUS}), "line 12 has status null"),
+    "unknown create_status": (not_created("done"), 'create_status is "done"'),
+    "null trip_key": (state_document(trip_key=None), "trip_key is null"),
+    "empty trip_key after a create": (not_created("sent"), "create_status is"),
+    # Combinations the script never writes.
+    "key, never created": (state_document(create_status=""), "create_status is"),
+    "key, create uncertain": (state_document(create_status="uncertain"), "create_status is"),
+    "key, create refused": (state_document(create_status="refused"), "create_status is"),
+    "no key, create refused": (not_created("refused"), "create_status is"),
+    "no key, calls sent": (not_created("", calls=A_CALL, checked={}), "no trip_key"),
+    "no key, names checked": (not_created("", checked=A_MATCH), "no trip_key"),
+    "create uncertain, calls": (not_created("uncertain", calls=A_CALL), "no trip_key"),
+    "create uncertain, names": (not_created("uncertain", checked=A_MATCH), "no trip_key"),
+    # A required field that is not there.
+    "no trip_key": (state_without("trip_key"), "trip_key is missing"),
+    "no create_fingerprint": (state_without("create_fingerprint"), "create_fingerprint is missing"),
+    "no create_status": (state_without("create_status"), "create_status is missing"),
+    "no calls": (state_without("calls"), "calls is missing"),
+    # Wrong types.
+    "trip_key a number": (state_document(trip_key=5), "trip_key is 5"),
+    "null create_status": (state_document(create_status=None), "create_status is null"),
+    "null create_fingerprint": (state_document(create_fingerprint=None), "create_fingerprint is"),
+    "calls a list": (state_document(calls=[]), "calls is not an object"),
+    "a call that is text": (state_document(calls={"aaaa": "sent"}), "call aaaa is not an object"),
+    "unknown tool": (one_call(tool="wanderlog_add_flight"), "line 12 has tool"),
+    "line as text": (one_call(line="12"), "call aaaa has line"),
+    "line a boolean": (one_call(line=True), "call aaaa has line"),
+    "null answer": (one_call(answer=None), "line 12 has answer null"),
+    "checked a list": (state_document(checked=[]), "checked is not"),
+    "checked match a number": (state_document(checked={"Sitio": 1}), "checked is not"),
+}
+
+
+def with_state_file(tmp_path: Path, text: str, document: dict[str, Any]) -> tuple[Path, Path]:
+    trip = tmp_path / "2027-03-lisboa.md"
+    trip.write_text(text, encoding="utf-8")
+    state_path = tmp_path / "2027-03-lisboa.wanderlog.json"
+    state_path.write_text(json.dumps(document), encoding="utf-8")
+    return trip, state_path
+
+
+def no_server() -> None:
+    raise AssertionError("the server must not be started")
+
+
+@pytest.mark.parametrize(("document", "said"), DAMAGED.values(), ids=DAMAGED.keys())
+def test_a_damaged_state_file_refuses_before_any_call(
+    tmp_path, lisboa, capsys, monkeypatch, document, said
+):
+    monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
+    trip, state_path = with_state_file(tmp_path, lisboa, document)
+    before = state_path.read_text(encoding="utf-8")
+    assert main([str(trip), "--apply"]) == 2
+    error = capsys.readouterr().err
+    assert "is damaged: " in error
+    assert said in error
+    assert "deleting it can create the trip twice" in error
+    assert state_path.read_text(encoding="utf-8") == before
+
+
+def test_a_preview_refuses_a_damaged_state_file_too(tmp_path, lisboa, capsys):
+    trip, _ = with_state_file(tmp_path, lisboa, one_call(status="Sent"))
+    assert main([str(trip)]) == 2
+    captured = capsys.readouterr()
+    assert "is damaged: " in captured.err
+    assert captured.out == ""
+
+
+# A valid file of each kind the script writes, or the skill says to edit, as literal JSON.
+THREE_CALLS = {
+    "aaaa": sent_call(),
+    "bbbb": sent_call(status="uncertain", tool="wanderlog_add_place", line=13, answer=""),
+    # Also how the skill says to correct an old refusal: the status set to "refused" by hand.
+    "cccc": sent_call(status="refused", tool="wanderlog_add_hotel", line=14),
+}
+NOTHING_SENT = not_created("", create_fingerprint="")
+LOADED = State(TRIP_KEY, "0123456789abcdef", Sent.DONE)
+
+
+@pytest.mark.parametrize(
+    ("document", "state"),
+    [
+        (
+            state_document(calls=THREE_CALLS, checked=A_MATCH),
+            State(
+                TRIP_KEY,
+                "0123456789abcdef",
+                Sent.DONE,
+                {
+                    "aaaa": SentCall(Sent.DONE, Tool.ADD_NOTE, 12, "ok"),
+                    "bbbb": SentCall(Sent.UNCERTAIN, Tool.ADD_PLACE, 13, ""),
+                    "cccc": SentCall(Sent.REFUSED, Tool.ADD_HOTEL, 14, "ok"),
+                },
+                A_MATCH,
+            ),
+        ),
+        (not_created("uncertain"), State("", "0123456789abcdef", Sent.UNCERTAIN)),
+        (NOTHING_SENT, State()),
+        ({k: v for k, v in state_document().items() if k != "checked"}, LOADED),
+    ],
+    ids=["all three call statuses", "uncertain create", "nothing sent", "no checked"],
+)
+def test_every_valid_state_file_still_loads(tmp_path, document, state):
+    path = tmp_path / "trip.wanderlog.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert load_state(path) == state
+
+
+def test_a_valid_state_file_reaches_the_server_and_its_calls_are_not_sent_again(
+    tmp_path, lisboa, monkeypatch
+):
+    plan = build_plan(lisboa, Report())
+    done = next(call for call in plan.calls if call.tool == Tool.ADD_PLACE)
+    calls = {done.fingerprint: sent_call(tool=str(done.tool), line=done.line)}
+    server = Server(trips=(TRIP_KEY,))
+    monkeypatch.setattr("wanderlog_sync.live_caller", lambda: nullcontext(server))
+    trip, _ = with_state_file(tmp_path, lisboa, state_document(calls=calls))
+    assert main([str(trip), "--apply"]) == 0
+    assert server.calls[0] == (Tool.LIST_TRIPS, {})
+    assert Tool.CREATE_TRIP not in [tool for tool, _ in server.calls]
+    assert done.arguments["place"] not in server.searches
+
+
+def test_the_saved_file_keeps_the_shape_it_had(tmp_path):
+    path = tmp_path / "trip.wanderlog.json"
+    calls = {"aaaa": SentCall(Sent.UNCERTAIN, Tool.ADD_NOTE, 12)}
+    save_state(path, State(TRIP_KEY, "f00d", Sent.DONE, calls, {"Sitio": "Sitio, Lisboa"}))
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "version": 1,
+        "trip_key": TRIP_KEY,
+        "create_fingerprint": "f00d",
+        "create_status": "sent",
+        "calls": {
+            "aaaa": {"status": "uncertain", "tool": "wanderlog_add_note", "line": 12, "answer": ""}
+        },
+        "checked": {"Sitio": "Sitio, Lisboa"},
+    }
+    save_state(path, State())
+    assert json.loads(path.read_text(encoding="utf-8"))["create_status"] == ""
+
+
+@pytest.mark.parametrize(
+    ("unknown", "result"),
+    [((), Sent.DONE), ((UNKNOWN,), Sent.REFUSED)],
+    ids=["added", "not found"],
+)
+def test_the_file_is_saved_as_uncertain_before_a_call_and_with_its_result_after(
+    lisboa, monkeypatch, unknown, result
+):
+    monkeypatch.setattr("wanderlog_sync.check_places", lambda *_args, **_kw: None)
+    server, state = Server(unknown=unknown), State()
+    saved: list[list[Sent]] = []
+
+    def save(current: State) -> None:
+        saved.append([call.status for call in current.calls.values()])
+
+    plan = build_plan(lisboa, Report())
+    apply(plan, state, server, save, lambda _: None)  # creates the trip and stops
+    with suppress(SyncRefused):
+        apply(plan, state, server, save, lambda _: None)
+    assert [statuses[-1] for statuses in saved[-2:]] == [Sent.UNCERTAIN, result]
 
 
 # ---------------------------------------------------------------- what the trip file says and

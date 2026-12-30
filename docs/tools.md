@@ -268,7 +268,14 @@ Notes from the last check:
   `.mcp.json` starts `scripts/kombo_trains.py`, which makes the same call and returns the
   trips as JSON. Whether Claude Code shows `_meta` was not tested: the pictures alone make
   the raw answer unfit to pass on. Kombo marks local times as UTC; the wrapper drops the
-  mark. Every link carries Kombo's partner tag, passed on as returned. Its legal notice
+  mark. A time with a numeric offset is not read: none has been seen, and whose clock it would
+  follow is a guess. An offer is left out and counted when its departure or arrival is not
+  such a time, or its price is not a number above 0 with a currency; more than half left out
+  is an error. A train with no price is kept, with a note that says whether Kombo gave none
+  or the price field was missing from the answer. Any other field that is missing or of
+  another type comes back `null`. The types were checked on 2026-12-30 against three
+  real searches (Rome to Naples and Barcelona to Lyon by train, Madrid to Lisbon by bus; 42
+  offers). Every link carries Kombo's partner tag, passed on as returned. Its legal notice
   allows personal and private use, so `scripts/trip_site.py` leaves its prices and links out
   of the public trip site until the owner decides (the orchestrator's choice, 2026-12-30). On
   2026-12-10 one fare was far off the operator's: a
