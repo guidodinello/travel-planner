@@ -36,8 +36,9 @@ OPENER = urllib.request.build_opener(_NoRedirect())
 
 
 def fetch(url: str, *, who: str, headers: Mapping[str, str], timeout: float) -> Reply:
-    """The server's answer, an HTTP error included, with its body and Retry-After. A redirect
-    or a connection that fails at any point is a SourceError that names `who`."""
+    """The server's answer, an HTTP error included, with its body and Retry-After. A redirect,
+    a connection that fails at any point, or a header or answer that urllib cannot handle is a
+    SourceError that names `who`."""
     request = urllib.request.Request(url, headers=dict(headers))
     timed_out = f"{who} did not answer within {timeout:g} s"
     try:
@@ -68,6 +69,12 @@ def fetch(url: str, *, who: str, headers: Mapping[str, str], timeout: float) -> 
         raise SourceError(f"{who} could not be reached: {error.reason}") from error
     except (OSError, http.client.HTTPException) as error:
         raise SourceError(f"the answer from {who} broke off: {error!r}") from error
+    except ValueError as error:
+        # A redirect target urllib cannot parse, or a header it cannot send. The error can hold
+        # that whole header, the contact in it included, so neither its text nor it is kept.
+        raise SourceError(
+            f"{who} could not be asked, or its answer could not be read ({type(error).__name__})"
+        ) from None
 
 
 def http_get(url: str, timeout: float, *, agent: str) -> bytes:

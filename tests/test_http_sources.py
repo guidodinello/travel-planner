@@ -8,6 +8,7 @@ import http.server
 import re
 import socket
 import threading
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -55,6 +56,15 @@ class Redirecting(Quiet):
     def do_GET(self) -> None:  # noqa: N802
         self.send_response(302)
         self.send_header("Location", "http://127.0.0.1:1/elsewhere")
+        self.end_headers()
+
+
+class BadRedirect(Quiet):
+    """A redirect whose target cannot be parsed: urllib raises before it can be refused."""
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(302)
+        self.send_header("Location", "http://[bad")
         self.end_headers()
 
 
@@ -129,6 +139,33 @@ def test_a_redirect_is_an_error_naming_the_source(script: Script) -> None:
         said = f"{script.named(url)} answered HTTP 302, a redirect to"
         with pytest.raises(script.error, match=re.escape(said)):
             script.read(url, 5.0)
+
+
+def test_a_redirect_target_that_cannot_be_parsed_is_an_error_naming_the_source(
+    script: Script,
+) -> None:
+    with serving(BadRedirect) as url:
+        said = f"{script.named(url)} could not be asked, or its answer could not be read"
+        with pytest.raises(script.error, match=re.escape(said)):
+            script.read(url, 5.0)
+
+
+# Printable, so the guard on the contact lets it through, but no HTTP header can carry it.
+UNSENDABLE = "https://example.org/a\u2192b"
+
+
+def test_a_contact_no_header_can_carry_is_an_error_that_does_not_repeat_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRANSITOUS_CONTACT", UNSENDABLE)
+    with serving(Dropping) as url:
+        monkeypatch.setattr(transitous, "API", url)
+        with pytest.raises(
+            RuntimeError, match="^Transitous: Transitous could not be asked"
+        ) as said:
+            transitous.find_place("Roma")
+    # The whole traceback, as a server log would print it.
+    assert "example.org" not in "".join(traceback.format_exception(said.value))
 
 
 @FILE_READERS
