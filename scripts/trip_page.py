@@ -27,9 +27,11 @@ import html
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from difflib import SequenceMatcher
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -43,6 +45,11 @@ SECTION_DAYS = "Day by day"
 SECTION_BUDGET = "Budget"
 SECTION_QUESTIONS = "Open questions"
 COMPARED_SECTIONS = {"Flights": "Vuelos", "Lodging": "Alojamiento"}
+
+# The fields of "Basics" that a script reads. The others are for the owner.
+FIELD_DATES, FIELD_TRAVELLERS = "Dates", "Travellers"
+FIELD_DESTINATION = "Wanderlog destination"  # read by scripts/wanderlog_sync.py
+BASIC_FIELDS = (FIELD_DATES, FIELD_TRAVELLERS, FIELD_DESTINATION)
 
 # A decision with one of these values is still open.
 OPEN_DECISIONS = {"", "open", "abierta", "abierto", "a definir"}
@@ -293,6 +300,11 @@ HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
 HEADING3 = re.compile(r"^###\s+(.*?)\s*$")
 DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
 BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
+# The start of a "Basics" field written another way: another bullet or none, the colon outside
+# the bold, no bold.
+BASIC_LOOSE = re.compile(
+    r"^\s*(?:(?:[-+*>]|\d+[.)])\s*)*[*_`]*\s*(?P<name>[^\W\d_][^:=*_`]*?)\s*(?:[*_`]|[:=])"
+)
 ITEM = re.compile(r"^- (.*)$")
 SUB_LINE = re.compile(r"^\s{2,}- (.*)$")
 SUB_KEYED = re.compile(r"^([A-Za-z]+):\s*(.*)$")
@@ -312,6 +324,27 @@ def clean(text: str) -> str:
     """The text, or nothing if it is still a placeholder from the template."""
     text = text.strip()
     return "" if PLACEHOLDER.search(text) else text
+
+
+def fold(text: str) -> str:
+    """Lowercase without accents, for matching names and making ids."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+# How alike two names must be for one to be a typo of the other: "Links" and "Link", "Travelers"
+# and "Travellers", but not "Place" and "Page".
+ALIKE = 0.8
+
+
+def closest(written: str, names: Iterable[str]) -> str | None:
+    """The one of `names` that `written` is, but for capitals, accents or a typo."""
+
+    def likeness(name: str) -> float:
+        return SequenceMatcher(None, fold(written.strip()), fold(name)).ratio()
+
+    best = max(names, key=likeness, default=None)
+    return best if best is not None and likeness(best) >= ALIKE else None
 
 
 def sections(lines: list[str]) -> dict[str, list[Line]]:
@@ -334,6 +367,88 @@ def parse_date(text: str) -> date | None:
         return date.fromisoformat(match.group())
     except ValueError:
         return None
+
+
+class FieldFault(StrEnum):
+    MISSING = "missing"
+    MISTYPED = "mistyped"
+    REPEATED = "repeated"
+
+
+@dataclass(frozen=True, slots=True)
+class FieldProblem:
+    """What is wrong with a field of "Basics". It holds no text of the file."""
+
+    field: str
+    fault: FieldFault
+    line: int  # 0: the field is not in the file
+    others: tuple[int, ...] = ()  # repeated: the other lines it is on
+
+    def __str__(self) -> str:
+        if self.fault is FieldFault.MISSING:
+            return f"no '- **{self.field}:** ...' line under '## {SECTION_BASICS}'"
+        if self.fault is FieldFault.MISTYPED:
+            return (
+                f"not read: it looks like the '{self.field}' field, which is written "
+                f"'- **{self.field}:** ...'"
+            )
+        lines = "line" if len(self.others) == 1 else "lines"
+        return (
+            f"'{self.field}' is under '## {SECTION_BASICS}' more than once "
+            f"(also on {lines} {', '.join(map(str, self.others))})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Basics:
+    """The fields of "Basics" a script reads: every readable line of each, in file order, and
+    what is wrong with them. Which line counts, and where a problem is said, is the reader's."""
+
+    fields: dict[str, tuple[Line, ...]]
+    problems: tuple[FieldProblem, ...]
+
+    def problem(self, name: str) -> FieldProblem | None:
+        """The field's first problem, the one the owner fixes first."""
+        return next((problem for problem in self.problems if problem.field == name), None)
+
+    def last(self, name: str) -> Line:
+        lines = self.fields[name]
+        return lines[-1] if lines else Line("", 0)
+
+    def note(self, name: str, used: str, report: Report) -> None:
+        """The field's problem as a note; `used` says which line of a repeated one counts."""
+        for problem in self.problems:
+            if problem.field == name:
+                repeated = problem.fault is FieldFault.REPEATED
+                report.note(
+                    problem.line, f"{problem}: the {used} one is used" if repeated else str(problem)
+                )
+
+
+def read_basics(parts: dict[str, list[Line]]) -> Basics:
+    """The one reader of "Basics". A field still holding its `<placeholder>` is read as empty,
+    not as missing. `Wanderlog destination` is optional, and read in any case."""
+    found: dict[str, list[Line]] = {name: [] for name in BASIC_FIELDS}
+    problems = []
+    for line in parts.get(SECTION_BASICS, []):
+        match = BASIC.match(line.text)
+        name = match.group(1) if match else ""
+        if name.strip().lower() == FIELD_DESTINATION.lower():
+            name = FIELD_DESTINATION
+        if match and name in found:
+            found[name].append(Line(clean(match.group(2)), line.number))
+        elif loose := BASIC_LOOSE.match(line.text):
+            meant = closest(loose.group("name"), BASIC_FIELDS)
+            if meant:
+                problems.append(FieldProblem(meant, FieldFault.MISTYPED, line.number))
+    mistyped = {problem.field for problem in problems}
+    for name, lines in found.items():
+        if len(lines) > 1:
+            *others, last = (line.number for line in lines)
+            problems.append(FieldProblem(name, FieldFault.REPEATED, last, tuple(others)))
+        elif not lines and name not in mistyped and name != FIELD_DESTINATION:
+            problems.append(FieldProblem(name, FieldFault.MISSING, 0))
+    return Basics({name: tuple(lines) for name, lines in found.items()}, tuple(problems))
 
 
 def parse_table(body: list[Line]) -> list[Option]:
@@ -492,11 +607,8 @@ def parse(text: str, report: Report) -> Trip:
         if raw.startswith("Last updated:"):
             updated = Line(clean(raw.split(":", 1)[1]), number)
 
-    basics: dict[str, Line] = {}
-    for line in parts.get(SECTION_BASICS, []):
-        match = BASIC.match(line.text)
-        if match:
-            basics[match.group(1)] = Line(clean(match.group(2)), line.number)
+    basics = read_basics(parts)
+    basics.note(FIELD_DATES, "last", report)
 
     total = Line("", 0)
     for option in parse_table(parts.get(SECTION_BUDGET, [])):
@@ -523,8 +635,8 @@ def parse(text: str, report: Report) -> Trip:
     return Trip(
         title=title,
         updated=updated,
-        dates=basics.get("Dates", Line("", 0)),
-        travellers=basics.get("Travellers", Line("", 0)),
+        dates=basics.last(FIELD_DATES),
+        travellers=basics.last(FIELD_TRAVELLERS),
         total=total,
         days=parse_days(parts.get(SECTION_DAYS, []), report),
         comparisons=tuple(comparisons),
@@ -1180,6 +1292,10 @@ def render(screened: Screened, report: Report) -> str:
 def build(text: str) -> tuple[str, Report]:
     """The page for a trip file's text, and the run report."""
     report = Report()
+    basics = read_basics(sections(text.splitlines()))
+    # A missing `Travellers` is what the line about the total per person says.
+    if (problem := basics.problem(FIELD_TRAVELLERS)) and problem.fault is not FieldFault.MISSING:
+        basics.note(FIELD_TRAVELLERS, "last", report)
     screened = screen(parse(text, report), report)
     return render(screened, report), report
 

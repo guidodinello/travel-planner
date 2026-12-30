@@ -684,3 +684,68 @@ def test_the_plan_trip_sections_never_reach_the_page():
     assert "CANARIO" not in page
     assert "example.com" not in page
     assert page == build(text)[0]
+
+
+# ---------------------------------------------------------------------------------------
+# What the trip file says and the script cannot read
+# ---------------------------------------------------------------------------------------
+
+
+def lines_about(report, number: int) -> list[str]:
+    """The report's lines about one line of the trip file, of any kind."""
+    entries = [*report.omitted, *report.notes, *report.warnings]
+    return [entry for entry in entries if entry.startswith(f"line {number}:")]
+
+
+@pytest.mark.parametrize("field", ["Dates", "Travellers"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        "- **{field}**: {value}",
+        "* **{field}:** {value}",
+        "- {field}: {value}",
+        "-**{field}:** {value}",
+    ],
+)
+def test_a_basics_field_that_is_almost_right_is_reported_and_not_read(field, written):
+    good = trip()
+    line = next(line for line in good.splitlines() if line.startswith(f"- **{field}:**"))
+    value = line.split(":** ")[1]
+    text = good.replace(line, written.format(field=field, value=value))
+
+    page, report = build(text)
+
+    [entry] = lines_about(report, good.splitlines().index(line) + 1)
+    assert f"looks like the '{field}' field" in entry
+    assert value not in entry
+    assert ("Fechas a definir" if field == "Dates" else "<dd>A definir</dd>") in page
+
+
+@pytest.mark.parametrize("name", ["travellers", "Travelers", "Traveller", "Travellers "])
+def test_a_basics_field_with_a_misspelt_name_is_reported(name):
+    _, report = build(trip().replace("**Travellers:**", f"**{name}:**"))
+
+    [entry] = lines_about(report, 6)
+    assert "looks like the 'Travellers' field" in entry
+
+
+def test_a_basics_field_written_twice_is_reported_once_and_the_last_one_is_shown():
+    text = trip().replace("- **Travellers:**", "- **Travellers:** 5 adultos\n- **Travellers:**")
+
+    page, report = build(text)
+
+    assert "2 adultos; Ana y Luis" in page
+    assert [note for note in report.notes if "Travellers" in note] == [
+        "line 7: 'Travellers' is under '## Basics' more than once (also on line 6): "
+        "the last one is used"
+    ]
+
+
+def test_a_missing_dates_line_is_reported_and_a_placeholder_is_not():
+    missing = build(trip().replace("- **Dates:** 2027-03-12 to 2027-03-20 (fixed)\n", ""))[1]
+    placeholder = build(trip().replace("2027-03-12 to 2027-03-20 (fixed)", "<from> to <to>"))[1]
+
+    assert [n for n in missing.notes if "Dates" in n] == [
+        "no '- **Dates:** ...' line under '## Basics'"
+    ]
+    assert not [n for n in placeholder.notes if "Dates" in n]

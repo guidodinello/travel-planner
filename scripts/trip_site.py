@@ -248,7 +248,6 @@ import json
 import math
 import re
 import sys
-import unicodedata
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -267,6 +266,7 @@ from trip_page import (
     COL_SEARCHED,
     COL_SOURCE,
     CURRENCIES,
+    FIELD_TRAVELLERS,
     HEADING3,
     ISO_DATE,
     LINK_PARAMETER_WORDS,
@@ -276,6 +276,7 @@ from trip_page import (
     PRICE_LINE,
     TEXT_RULES,
     URL,
+    FieldFault,
     Kind,
     Line,
     Option,
@@ -283,11 +284,13 @@ from trip_page import (
     Rule,
     clean,
     first_url,
+    fold,
     link_label,
     output_refusal,
     parse,
     parse_subsections,
     parse_table,
+    read_basics,
     screen,
     screen_link,
     screen_text,
@@ -494,12 +497,6 @@ def public_link_reason(url: str) -> str | None:
     if any(word in name for name in names for word in LINK_PARAMETER_WORDS):
         return "the link's fragment carries a booking or personal parameter"
     return None
-
-
-def fold(text: str) -> str:
-    """Lowercase without accents, for matching names and making ids."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 
 # --------------------------------------------------------------------------------------
@@ -3041,28 +3038,37 @@ def build(
     lines = text.splitlines()
     parts = sections(lines)
     page = read_page(parts, report)
-    travellers = next(
-        (line for line in parts.get("Basics", []) if line.text.startswith("- **Travellers:**")),
-        None,
-    )
-    travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
+    basics = read_basics(parts)
+    travellers = basics.fields[FIELD_TRAVELLERS]
     # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
     # written as a sentence it gives words that are not names, so then only without that list.
-    listed = traveller_names(travellers_text)
-    if not (";" in travellers_text or not page.private_words):
-        listed = ()
+    # Each line is read on its own: a `;` in one says nothing of the other.
+    listed = tuple(
+        name
+        for line in travellers
+        if ";" in line.text or not page.private_words
+        for name in traveller_names(line.text)
+    )
     names = tuple(dict.fromkeys(page.private_words + listed))
     if names:
         report.notes.append(f"names checked for: {', '.join(names)}")
-    else:
-        unnamed = (
-            "no traveller's name found in Travellers and Private words is empty, "
-            "so no text is checked for one"
-        )
-        if travellers:
-            report.warn(travellers.number, unnamed)
+    # A `Travellers` that is not read is approved by the owner, never passed over in silence:
+    # the check for names is weaker than it looks.
+    if problem := basics.problem(FIELD_TRAVELLERS):
+        said = f"{problem}: "
+        if problem.fault is FieldFault.REPEATED:
+            said += "the names of all are checked for" if names else "no name was found in them"
         else:
-            report.warnings.append(unnamed)
+            said += "no name in it is checked for"
+        if not names:
+            said += ", and Private words is empty, so no text is checked for a traveller's name"
+        report.warnings.append(f"line {problem.line}: {said}" if problem.line else said)
+    elif not names:
+        report.warn(
+            travellers[0].number,
+            "no traveller's name found in Travellers and Private words is empty, "
+            "so no text is checked for one",
+        )
     screener = Screener(report, names)
 
     stops = parse_stops(page.stops, screener)

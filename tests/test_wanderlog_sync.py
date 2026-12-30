@@ -955,3 +955,30 @@ LISBOA_CALLS = [
 def test_the_lisbon_trips_calls_keep_the_fingerprints_a_synced_trip_holds(lisboa):
     plan = build_plan(lisboa, Report())
     assert [(call.fingerprint, call.tool) for call in (plan.create, *plan.calls)] == LISBOA_CALLS
+
+
+# ---------------------------------------------------------------- what the trip file says and
+# the script cannot read
+
+
+def test_a_mistyped_destination_field_is_named_when_the_sync_is_refused(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination**: Porto, Portugal\n"
+    trip.write_text(oporto("", basics=basics), encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    err = capsys.readouterr().err
+    assert "no destination for Wanderlog" in err
+    assert "line 8: not read: it looks like the 'Wanderlog destination' field" in err
+
+
+def test_a_destination_written_twice_is_reported_and_the_first_is_used():
+    report = Report()
+    basics = "- **Wanderlog destination:** Porto, Portugal\n- **Wanderlog destination:** Lisbon\n"
+
+    plan = build_plan(oporto("", basics=basics), report)
+
+    assert plan.create.arguments["destination"] == "Porto, Portugal"
+    [note] = [n for n in report.notes if "Wanderlog destination" in n]
+    assert note.startswith("line 9:") and note.endswith("the first one is used")

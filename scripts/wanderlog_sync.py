@@ -35,10 +35,9 @@ from typing import Any
 
 from mcpclient import MCP_CONFIG, McpFailure, ToolError, call_tool, handshake, open_session
 from trip_page import (
-    BASIC,
+    FIELD_DESTINATION,
     ISO_DATE,
     KINDS,
-    SECTION_BASICS,
     URL,
     Day,
     Item,
@@ -48,6 +47,7 @@ from trip_page import (
     output_refusal,
     parse,
     parse_date,
+    read_basics,
     screen,
     sections,
     text_reason,
@@ -55,10 +55,8 @@ from trip_page import (
 
 SERVER = "wanderlog"
 SECTION_WANDERLOG = "Wanderlog"
-# The Basics field that names the place Wanderlog looks the trip up by.
-DESTINATION_FIELD = "Wanderlog destination"
 NO_DESTINATION = (
-    f"no destination for Wanderlog. Add `- **{DESTINATION_FIELD}:** <city in English>, "
+    f"no destination for Wanderlog. Add `- **{FIELD_DESTINATION}:** <city in English>, "
     "<country>` under Basics (or pass --destination). It is never taken from the heading: "
     "Wanderlog takes the first place that matches the name, and no tool deletes a trip"
 )
@@ -238,13 +236,12 @@ def _stay_ends(days: tuple[Day, ...], last_day: date) -> dict[int, date]:
     return ends
 
 
-def destination_field(text: str) -> str:
-    """The `Wanderlog destination` field under Basics, or ""."""
-    for line in sections(text.splitlines()).get(SECTION_BASICS, []):
-        match = BASIC.match(line.text)
-        if match and match.group(1).strip().lower() == DESTINATION_FIELD.lower():
-            return clean(match.group(2))
-    return ""
+def destination_field(text: str, report: Report) -> str:
+    """The `Wanderlog destination` field under Basics, or "". Its first line counts."""
+    basics = read_basics(sections(text.splitlines()))
+    basics.note(FIELD_DESTINATION, "first", report)
+    lines = basics.fields[FIELD_DESTINATION]
+    return lines[0].text if lines else ""
 
 
 def build_plan(text: str, report: Report, title: str = "", destination: str = "") -> Plan:
@@ -266,7 +263,7 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         )
 
     trip = screen(parse(text, report), report).trip
-    destination = destination or destination_field(text)
+    destination = destination or destination_field(text, report)
     if not title:
         heading = HEADING1.search(text)
         title = clean(heading.group(1)) if heading else ""
@@ -695,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--destination",
         default="",
-        help=f"look the place up in Wanderlog by this name instead of the '{DESTINATION_FIELD}' "
+        help=f"look the place up in Wanderlog by this name instead of the '{FIELD_DESTINATION}' "
         "field under Basics",
     )
     args = parser.parse_args(argv)
@@ -724,6 +721,9 @@ def main(argv: list[str] | None = None) -> int:
         require_destination(plan, state)
     except SyncRefused as refused:
         print(f"wanderlog-sync: refused: {refused}", file=sys.stderr)
+        # The cause can be a line that was not read, and no preview is printed to say it.
+        if report.omitted or report.notes:
+            print(report.text(), file=sys.stderr)
         return 2
 
     print(preview(plan, state, report))

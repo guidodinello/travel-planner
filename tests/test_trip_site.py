@@ -660,6 +660,50 @@ def test_travellers_that_names_no_one_is_warned_about(atlas):
     assert "line 6: no traveller's name found in Travellers" in report
 
 
+ZOE = trip(
+    "| Lisboa | 2027-03-12 | 8 | flight | 38.71, -9.14 | |\n",
+    more="Private words: Benfica\n",
+    days="### Day 1, 2027-03-12\n\n- [activity] Cena con Zoe\n",
+).replace("2 adultos; Ana y Luis", "2 adultos; Zoe y Luis")
+
+
+def approvals(report: str) -> str:
+    """What the report asks the owner to approve before publishing."""
+    return report.split("Check before sharing")[1]
+
+
+def test_a_traveller_named_in_a_day_item_is_flagged(atlas):
+    assert "a day item holds 'Zoe'" in approvals(run(ZOE, atlas)[1])
+
+
+def test_a_travellers_line_that_cannot_be_read_is_a_warning_even_with_private_words(atlas):
+    _, report = run(ZOE.replace("**Travellers:**", "**Travellers**:"), atlas)
+
+    assert re.search(
+        r"line 6: .*looks like the 'Travellers' field.*no name in it is checked for",
+        approvals(report),
+    )
+    assert "Zoe" not in report
+    assert report.count("Travellers") == 2  # the field's name, twice in that one line
+
+
+def test_a_missing_travellers_line_is_a_warning_even_with_private_words(atlas):
+    text = ZOE.replace("- **Travellers:** 2 adultos; Zoe y Luis\n", "")
+    _, report = run(text, atlas)
+
+    assert "no '- **Travellers:** ...' line under '## Basics'" in approvals(report)
+
+
+@pytest.mark.parametrize("zoe_first", [True, False])
+def test_with_two_travellers_lines_the_names_of_both_are_checked(atlas, zoe_first):
+    zoe, other = "- **Travellers:** 2 adultos; Zoe y Luis\n", "- **Travellers:** 1 niña\n"
+    text = ZOE.replace(zoe, zoe + other if zoe_first else other + zoe)
+    _, report = run(text, atlas)
+
+    assert "a day item holds 'Zoe'" in approvals(report)
+    assert "line 7: 'Travellers' is under '## Basics' more than once" in approvals(report)
+
+
 def test_a_name_in_a_link_address_is_flagged_and_the_link_kept(atlas):
     days = "### Day 1, 2027-03-12\n\n- [activity] Paseo\n  - link: https://x.com/?pax=Ana+Gomez\n"
     data, report = run(trip(LISBOA_STOP, days=days), atlas)
