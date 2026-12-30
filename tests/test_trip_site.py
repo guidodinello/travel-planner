@@ -3661,3 +3661,44 @@ def test_the_columns_of_the_waypoints_are_checked(atlas):
     _, report = run(text, atlas)
 
     assert report.count("no 'Kind' column") == 1
+
+
+LESSER_HEADINGS = ["# Route", "# Tips", "##Open questions", "##Lodging", "  ## Budget", "# Pages"]
+
+
+@pytest.mark.parametrize("heading", LESSER_HEADINGS)
+def test_a_section_name_inside_page_never_puts_the_open_questions_on_the_site(atlas, heading):
+    text = trip(LISBOA_STOP).replace(
+        "## Page", "## Open questions\n\n- [ ] Algo entre nosotros\n\n## Page"
+    )
+    data, report = run(f"{text}\n{heading}\n\n### To decide\n\n#### Nota\n", atlas)
+
+    assert "entre nosotros" not in json.dumps(data, ensure_ascii=False)
+    assert "'Open questions' is not shown in place of 'To decide'" in report
+
+
+@pytest.mark.parametrize("heading", LESSER_HEADINGS)
+def test_a_section_name_inside_page_does_not_hide_the_private_words(atlas, heading):
+    more = f"{heading}\n\nPrivate words: Zutano\n"
+    items = "- [bus] Traslado\n  - note: Pasa a buscarnos Zutano.\n"
+    _, report = run(offers(items=items, more=more), atlas)
+
+    assert "names checked for: Zutano, Ana, Luis" in report
+    assert "a note holds 'Zutano'" in report
+
+
+@pytest.mark.parametrize("heading", ["# Route", "##Preferences"])
+def test_a_section_name_inside_basics_does_not_hide_the_travellers(atlas, heading):
+    text = trip(LISBOA_STOP).replace("- **Travellers:**", f"{heading}\n\n- **Travellers:**")
+
+    assert "names checked for: Ana, Luis" in run(text, atlas)[1]
+
+
+def test_a_section_name_inside_tips_is_reported_once(atlas):
+    text = trip(LISBOA_STOP).replace(
+        "## Page", "## Tips\n\n### Plata\n\n- Uno\n\n##Budget\n\n- Dos\n\n## Page"
+    )
+    _, report = run(text, atlas)
+
+    number = text.splitlines().index("##Budget") + 1
+    assert report.count(f"line {number}: ") == 1

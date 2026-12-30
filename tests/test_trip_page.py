@@ -1284,3 +1284,13 @@ def test_the_name_of_a_column_is_never_quoted():
 
     assert lines_about(report, 13)
     assert "X1234567" not in report.text() and "4111" not in report.text()
+
+
+def test_a_section_name_that_cuts_a_section_the_page_reads_is_always_reported():
+    text = trip().replace(
+        "## Budget", "## Open questions\n\n- [ ] Una\n\n# Route\n\n- [ ] Dos\n\n## Budget"
+    )
+    page, report = build(text)
+
+    assert "Una" in page and "Dos" not in page
+    assert "'## Route'" in lines_about(report, text.splitlines().index("# Route") + 1)[0]

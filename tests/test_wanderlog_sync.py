@@ -1114,3 +1114,11 @@ def test_no_mistyped_line_of_the_day_plan_gets_past_the_sync(lisboa):
             assert plan.unread, f"line {number + 1} written as {line!r}"
             tried += 1
     assert tried > 150
+
+
+@pytest.mark.parametrize("heading", ["# Wanderlog", "##Tips"])
+def test_a_section_name_above_the_wanderlog_link_does_not_hide_the_trip_already_made(heading):
+    link = "- Link: https://wanderlog.com/view/inventado/oporto\n"
+    text = oporto(ONE_DAY) + f"\n## Wanderlog\n\n{heading}\n\n{link}"
+
+    assert linked_already(text) == "https://wanderlog.com/view/inventado/oporto"

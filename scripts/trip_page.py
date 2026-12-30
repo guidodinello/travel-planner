@@ -432,9 +432,18 @@ def closest(written: str, names: Iterable[str]) -> str | None:
     return best if best is not None and likeness(best) >= ALIKE else None
 
 
+# The sections whose lines are shown as they come, where the rows or items of the next one would
+# pass for theirs. A section's heading written another way ends only these. "Page", "Basics" and
+# "Wanderlog" are never cut short: a private word, a traveller's name or the link to the trip
+# already made, below such a heading, would go unseen.
+CUT_SHORT = frozenset({*TABLE_SECTIONS, SECTION_DAYS, SECTION_QUESTIONS})
+# The sections where scripts/trip_site.py reports every heading it does not read.
+OWN_HEADINGS = frozenset({"Page", "Tips"})
+
+
 @dataclass(frozen=True, slots=True)
 class SectionHeading:
-    """A line that starts a section, or ends the one above it."""
+    """A line that starts a section, or looks like it was meant to."""
 
     line: int
     name: str  # as written
@@ -442,10 +451,15 @@ class SectionHeading:
     meant: str | None  # the known section this looks like and is not
     within: str  # the section the line is in
 
+    @property
+    def cuts(self) -> bool:
+        """Whether it ends the section it is in, with no other in its place."""
+        return not self.exact and self.within in CUT_SHORT
+
 
 def section_headings(lines: list[str]) -> list[SectionHeading]:
     """Every `##` heading, and the lines that look like a known section's and are written another
-    way (`##Lodging`, `# Lodging`). Those end the section above, whose text would go on in them."""
+    way (`##Lodging`, `# Lodging`)."""
     exact = {
         number: match.group(1)
         for number, raw in enumerate(lines, start=1)
@@ -473,18 +487,19 @@ def section_headings(lines: list[str]) -> list[SectionHeading]:
             and (like := meant(loose.group(1)))
         ):
             found.append(SectionHeading(number, loose.group(1), False, like, within))
-            within = ""
+            within = "" if found[-1].cuts else within
     return found
 
 
 def sections(lines: list[str]) -> dict[str, list[Line]]:
     """The lines under each `##` heading, by its name as written. What is under a known section's
-    heading written another way is in none."""
+    heading written another way is in none, or stays in a section that is not `CUT_SHORT`."""
     starts = {heading.line: heading for heading in section_headings(lines)}
     found: dict[str, list[Line]] = {}
     current: list[Line] | None = None
     for number, raw in enumerate(lines, start=1):
-        if heading := starts.get(number):
+        heading = starts.get(number)
+        if heading and (heading.exact or heading.cuts):
             current = found.setdefault(heading.name, []) if heading.exact else None
         elif current is not None:
             current.append(Line(raw.rstrip("\n"), number))
@@ -499,8 +514,10 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
     seen = set()
     after_day = False  # below a `## Day N`, already reported with the days after it
     for heading in headings:
+        if not heading.exact and heading.within in OWN_HEADINGS & reads:
+            continue
         seen.add(heading.meant or heading.name)
-        cuts_days = heading.within == SECTION_DAYS and not heading.exact
+        cuts_days = heading.cuts and heading.within == SECTION_DAYS
         if heading.exact and SECTION_DAY.match(heading.name):
             seen.add(SECTION_DAYS)
             if not after_day:
@@ -513,7 +530,7 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
             after_day = True
             continue
         after_day = False
-        if heading.meant and (heading.meant in reads or cuts_days):
+        if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
             report.note(
                 heading.line,
                 f"a heading that is not read, what is under it is left out: it looks like "
