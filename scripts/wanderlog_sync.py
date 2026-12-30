@@ -36,7 +36,6 @@ from typing import Any
 from mcpclient import MCP_CONFIG, McpFailure, ToolError, call_tool, handshake, open_session
 from trip_page import (
     FIELD_DESTINATION,
-    ISO_DATE,
     KINDS,
     URL,
     Day,
@@ -276,12 +275,12 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
                 f"'{title}' instead. Pass --title to choose the name",
             )
 
-    dates = ISO_DATE.findall(trip.dates.text)
-    if len(dates) < 2:
-        raise SyncRefused("`Dates` under Basics needs two dates written as yyyy-mm-dd")
-    first, last = date.fromisoformat(dates[0]), date.fromisoformat(dates[1])
-    if last < first:
-        raise SyncRefused(f"`Dates` ends ({last}) before it starts ({first})")
+    if trip.when is None or trip.when.end is None:
+        raise SyncRefused(
+            "`Dates` under Basics needs two dates written as yyyy-mm-dd, in order, with any "
+            "remark in brackets"
+        )
+    first, last = trip.when.start, trip.when.end
 
     for day in trip.days:
         if day.when is None:

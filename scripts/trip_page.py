@@ -245,10 +245,19 @@ class Comparison:
 
 
 @dataclass(frozen=True, slots=True)
+class TripDates:
+    """The trip's first and last day, or its only date."""
+
+    start: date
+    end: date | None
+
+
+@dataclass(frozen=True, slots=True)
 class Trip:
     title: Line
     updated: Line
-    dates: Line
+    dates: Line  # as written
+    when: TripDates | None  # what `dates` says, if it is understood
     travellers: Line
     total: Line
     days: tuple[Day, ...]
@@ -367,6 +376,51 @@ def parse_date(text: str) -> date | None:
         return date.fromisoformat(match.group())
     except ValueError:
         return None
+
+
+BRACKETS = re.compile(r"\([^()]*\)")
+
+
+def read_dates(written: Line, report: Report) -> TripDates | None:
+    """The one reader of the `Dates` line: one date, or two in order. A remark in brackets is not
+    read, so it can hold a date. Anything else is reported and gives nothing; a line that is
+    empty or a placeholder gives nothing."""
+    if not written.text:
+        return None
+    text, removed = written.text, 1
+    while removed:
+        text, removed = BRACKETS.subn(" ", text)
+    text, _, unclosed = text.partition("(")
+    found = ISO_DATE.findall(text)
+    dates = [day for raw in found if (day := parse_date(raw))]
+    if ISO_DATE.search(unclosed):
+        wrong = "has a bracket that is not closed, with a date after it"
+    elif not found:
+        wrong = "holds no yyyy-mm-dd date"
+    elif len(dates) < len(found):
+        wrong = "holds a date that does not exist"
+    elif len(dates) > 2:
+        wrong = "holds more than two dates outside brackets"
+    elif dates[-1] < dates[0]:
+        wrong = "ends before it starts"
+    else:
+        return TripDates(dates[0], dates[1] if len(dates) == 2 else None)
+    report.note(
+        written.number,
+        f"Dates {wrong}, so it is not understood: the offline page shows it as written, the "
+        "trip site shows no dates and Wanderlog is not synced. Write '<from> to <to>', with any "
+        "remark in brackets",
+    )
+    return None
+
+
+def check_days(days: tuple[Day, ...], when: TripDates | None, report: Report) -> None:
+    """Report each day outside the trip. With no range to compare with, there is none."""
+    if when is None or when.end is None:
+        return
+    for day in days:
+        if day.when and not when.start <= day.when <= when.end:
+            report.note(day.line, "this day is outside the trip's dates: check both")
 
 
 class FieldFault(StrEnum):
@@ -571,6 +625,8 @@ def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
         if heading and items:
             number, day_number, label = heading
             when = parse_date(label)
+            if when is None and ISO_DATE.search(label):
+                report.note(number, "this day's date does not exist: the day is shown with no date")
             days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
         items = []
 
@@ -632,13 +688,19 @@ def parse(text: str, report: Report) -> Trip:
         if match and clean(match.group(1)):
             questions.append(Line(match.group(1).strip(), line.number))
 
+    dates = basics.last(FIELD_DATES)
+    when = read_dates(dates, report)
+    days = parse_days(parts.get(SECTION_DAYS, []), report)
+    check_days(days, when, report)
+
     return Trip(
         title=title,
         updated=updated,
-        dates=basics.last(FIELD_DATES),
+        dates=dates,
+        when=when,
         travellers=basics.last(FIELD_TRAVELLERS),
         total=total,
-        days=parse_days(parts.get(SECTION_DAYS, []), report),
+        days=days,
         comparisons=tuple(comparisons),
         questions=tuple(questions),
     )
@@ -919,11 +981,14 @@ def screen(trip: Trip, report: Report) -> Screened:
         if (kept := screen_text(question, "open question dropped", report))
     ]
 
+    dates = header(trip.dates, "Dates")
     return Screened(
         Trip(
             title=header(trip.title, "title"),
             updated=header(trip.updated, "Last updated"),
-            dates=header(trip.dates, "Dates"),
+            dates=dates,
+            # A line that is left out takes the dates read from it.
+            when=trip.when if dates.text else None,
             travellers=header(trip.travellers, "Travellers"),
             total=header(trip.total, "Budget total"),
             days=tuple(days),
@@ -980,19 +1045,11 @@ def short_date(day: date) -> str:
     return f"{day.day} {MONTHS[day.month - 1][:3]} {day.year}"
 
 
-def date_range(text: str) -> str:
-    """'2027-03-12 to 2027-03-20 (fixed)' as '12 al 20 de marzo de 2027'. Else as written."""
-    found = []
-    for raw in ISO_DATE.findall(text):
-        try:
-            found.append(date.fromisoformat(raw))
-        except ValueError:
-            return text
-    if len(found) == 1:
-        return long_date(found[0])
-    if len(found) != 2:
-        return text
-    start, end = found
+def date_range(when: TripDates) -> str:
+    """The trip's dates as '12 al 20 de marzo de 2027'."""
+    start, end = when.start, when.end
+    if end is None:
+        return long_date(start)
     if (start.year, start.month) == (end.year, end.month):
         return f"{start.day} al {long_date(end)}"
     return f"{long_date(start, year=start.year != end.year)} al {long_date(end)}"
@@ -1263,7 +1320,7 @@ def render(screened: Screened, report: Report) -> str:
         ("Estimado por persona", each or "A definir"),
     ]
     facts_html = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in facts)
-    when = date_range(trip.dates.text) if trip.dates.text else "Fechas a definir"
+    when = date_range(trip.when) if trip.when else trip.dates.text or "Fechas a definir"
     days = "".join(day_html(day, report) for day in trip.days) or (
         '<p class="empty">Todavía no armamos el plan día por día.</p>'
     )

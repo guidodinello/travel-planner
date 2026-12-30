@@ -268,7 +268,6 @@ from trip_page import (
     CURRENCIES,
     FIELD_TRAVELLERS,
     HEADING3,
-    ISO_DATE,
     LINK_PARAMETER_WORDS,
     LINK_TARGET,
     MD_LINK,
@@ -1709,21 +1708,15 @@ def days_json(
                     "items": items,
                 }
             )
-    # Only the dates themselves go out: the rest of the Dates line can hold private remarks.
-    found = [parse_iso(d) for d in ISO_DATE.findall(trip.dates.text)]
-    if None in found:
-        report.note(
-            trip.dates.number, "Dates holds a date that does not exist, start and end left out"
-        )
-        found = []
-    elif not found:
-        report.note(trip.dates.number, "Dates holds no yyyy-mm-dd date, the page shows none")
+    if parsed.dates.number and not parsed.dates.text:
+        report.note(parsed.dates.number, "Dates holds no yyyy-mm-dd date, the site shows none")
     header = {
         "title": again(trip.title, "the title"),
         "updated": parse_iso(trip.updated.text),
+        # Only the dates themselves go out: the rest of the line can hold private remarks.
         "dates": {
-            "start": found[0] if found else None,
-            "end": found[-1] if len(found) > 1 else None,
+            "start": trip.when.start if trip.when else None,
+            "end": trip.when.end if trip.when else None,
         },
         "questions": list(trip.questions),
     }
@@ -3059,7 +3052,7 @@ def build(
         if problem.fault is FieldFault.REPEATED:
             said += "the names of all are checked for" if names else "no name was found in them"
         else:
-            said += "no name in it is checked for"
+            said += "no name is read from it"
         if not names:
             said += ", and Private words is empty, so no text is checked for a traveller's name"
         report.warnings.append(f"line {problem.line}: {said}" if problem.line else said)

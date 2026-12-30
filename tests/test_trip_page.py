@@ -749,3 +749,66 @@ def test_a_missing_dates_line_is_reported_and_a_placeholder_is_not():
         "no '- **Dates:** ...' line under '## Basics'"
     ]
     assert not [n for n in placeholder.notes if "Dates" in n]
+
+
+# What each output does with a `Dates` line: the page's header, or None for "as written".
+UNREAD_DATES = [
+    ("2027-03-12 or 2027-03-13 to 2027-03-20", "holds more than two dates"),
+    ("2027-03-20 to 2027-03-12", "ends before it starts"),
+    ("2027-03-12 to 2027-02-30", "holds a date that does not exist"),
+    ("en marzo", "holds no yyyy-mm-dd date"),
+    ("2027-03-12 to 2027-03-20 (or 2027-03-21", "has a bracket that is not closed, with a date"),
+]
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("2027-03-12 to 2027-03-20 (fixed on 2026-12-01)", "12 al 20 de marzo de 2027"),
+        ("2027-03-12 (viernes) to 2027-03-20 (sábado)", "12 al 20 de marzo de 2027"),
+        ("2027-03-12 to 2027-03-20 (fixed (since 2026-12-01))", "12 al 20 de marzo de 2027"),
+        ("2027-03-12 to 2027-03-20 (fixed", "12 al 20 de marzo de 2027"),
+        ("2027-03-12 to 2027-04-02", "12 de marzo al 2 de abril de 2027"),
+        ("2027-03-12", "12 de marzo de 2027"),
+    ],
+)
+def test_a_remark_in_brackets_after_the_dates_can_hold_a_date(written, shown):
+    page, report = build(trip().replace("2027-03-12 to 2027-03-20 (fixed)", written))
+
+    assert f'<p class="when">{shown}</p>' in page
+    assert "Dates" not in report.text()
+
+
+@pytest.mark.parametrize(("written", "why"), UNREAD_DATES)
+def test_dates_that_are_not_understood_are_shown_as_written_and_reported_once(written, why):
+    page, report = build(
+        trip("- [flight] Vuelo\n").replace("2027-03-12 to 2027-03-20 (fixed)", written)
+    )
+
+    assert f'<p class="when">{written}</p>' in page
+    [entry] = lines_about(report, 5)
+    assert f"Dates {why}" in entry
+    assert not [note for note in report.notes if "outside the trip" in note]
+
+
+@pytest.mark.parametrize(
+    ("day", "why"),
+    [
+        ("2027-02-30", "this day's date does not exist"),
+        ("2028-03-12", "this day is outside the trip's dates"),
+    ],
+)
+def test_a_day_that_does_not_exist_or_is_outside_the_trip_is_reported_once(day, why):
+    text = trip("- [flight] Vuelo\n").replace("### Day 1, 2027-03-12", f"### Day 1, {day}")
+
+    page, report = build(text)
+
+    assert "Vuelo" in page
+    [entry] = lines_about(report, 9)
+    assert why in entry
+
+
+def test_a_day_is_not_compared_with_a_trip_of_one_date():
+    text = trip("- [flight] Vuelo\n").replace("2027-03-12 to 2027-03-20 (fixed)", "2027-03-01")
+
+    assert not lines_about(build(text)[1], 9)

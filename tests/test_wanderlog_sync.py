@@ -960,6 +960,8 @@ def test_the_lisbon_trips_calls_keep_the_fingerprints_a_synced_trip_holds(lisboa
 # ---------------------------------------------------------------- what the trip file says and
 # the script cannot read
 
+ONE_DAY = "### Day 1, 2027-05-01\n- 10:00 [activity] Paseo\n"
+
 
 def test_a_mistyped_destination_field_is_named_when_the_sync_is_refused(tmp_path, capsys):
     trip = tmp_path / "2027-05-oporto.md"
@@ -982,3 +984,39 @@ def test_a_destination_written_twice_is_reported_and_the_first_is_used():
     assert plan.create.arguments["destination"] == "Porto, Portugal"
     [note] = [n for n in report.notes if "Wanderlog destination" in n]
     assert note.startswith("line 9:") and note.endswith("the first one is used")
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "2027-05-01 or 2027-05-02 to 2027-05-06",
+        "2027-05-06 to 2027-05-01",
+        "2027-05-01 to 2027-05-32",
+        "2027-05-01",
+    ],
+)
+def test_dates_that_are_not_understood_are_refused(written):
+    text = oporto(ONE_DAY).replace("2027-05-01 to 2027-05-06 (fixed)", written)
+
+    with pytest.raises(SyncRefused, match="`Dates` under Basics needs two dates"):
+        build_plan(text, Report())
+
+
+def test_the_refusal_comes_with_the_line_that_says_what_is_wrong_with_the_dates(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    text = oporto(ONE_DAY, basics=basics).replace("2027-05-01 to", "2027-05-01 or 2027-05-02 to")
+    trip.write_text(text, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    assert "line 7: Dates holds more than two dates" in capsys.readouterr().err
+
+
+def test_a_date_in_a_remark_changes_nothing_that_is_sent():
+    plain, remark = (
+        build_plan(oporto(ONE_DAY).replace("(fixed)", note), Report())
+        for note in ("(fixed)", "(fixed on 2026-12-01)")
+    )
+
+    assert plain == remark

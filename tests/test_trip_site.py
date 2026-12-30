@@ -680,7 +680,7 @@ def test_a_travellers_line_that_cannot_be_read_is_a_warning_even_with_private_wo
     _, report = run(ZOE.replace("**Travellers:**", "**Travellers**:"), atlas)
 
     assert re.search(
-        r"line 6: .*looks like the 'Travellers' field.*no name in it is checked for",
+        r"line 6: .*looks like the 'Travellers' field.*no name is read from it",
         approvals(report),
     )
     assert "Zoe" not in report
@@ -1144,11 +1144,51 @@ def test_the_dates_line_reaches_the_page_only_as_its_dates(atlas):
     assert "vacaciones" not in page and "jefe" not in page and "fixed" not in page
 
 
+def test_a_remark_with_a_date_does_not_change_the_dates_of_the_trip(atlas):
+    text = trip(LISBOA_STOP).replace("(fixed)", "(fixed on 2026-12-01)")
+    data, report = run(text, atlas)
+
+    assert data["dates"] == {"start": "2027-03-12", "end": "2027-03-20"}
+    assert "Dates" not in report
+
+
+@pytest.mark.parametrize(
+    "written", ["2027-03-12 or 2027-03-13 to 2027-03-20", "2027-03-20 to 2027-03-12"]
+)
+def test_dates_that_are_not_understood_are_left_out_and_reported_once(atlas, written):
+    text = trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20 (fixed)", written)
+    data, report = run(text, atlas)
+
+    assert data["dates"] == {"start": None, "end": None}
+    assert report.count("line 5: ") == 1
+
+
+def test_a_trip_of_one_date_has_a_start_and_no_end(atlas):
+    text = trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20 (fixed)", "2027-03-12")
+
+    assert run(text, atlas)[0]["dates"] == {"start": "2027-03-12", "end": None}
+
+
+def test_dates_the_privacy_rules_leave_out_do_not_reach_the_site(atlas):
+    text = trip(LISBOA_STOP).replace("(fixed)", "(tarjeta 4111 1111 1111 1111)")
+    data, report = run(text, atlas)
+
+    assert data["dates"] == {"start": None, "end": None}
+    assert report.count("line 5: ") == 1 and "4111" not in report
+
+
+def test_dates_left_as_the_placeholder_are_reported_on_the_site(atlas):
+    text = trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20 (fixed)", "<from> to <to>")
+
+    assert "line 5: Dates holds no yyyy-mm-dd date" in run(text, atlas)[1]
+
+
 def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
     data, report = run(trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20", "en marzo"), atlas)
 
     assert data["dates"] == {"start": None, "end": None}
-    assert "line 5: Dates holds no yyyy-mm-dd date, the page shows none" in report
+    assert report.count("Dates") == 1
+    assert "line 5: Dates holds no yyyy-mm-dd date" in report
 
 
 def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
