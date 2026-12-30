@@ -22,16 +22,17 @@ import re
 import shutil
 import statistics
 import tempfile
-import urllib.error
-import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+import http_source
 from fastmcp import FastMCP
+from http_source import SourceError
 from italy_places import key, places
 
 BASE = "https://www.mimit.gov.it/images/exportCSV"
@@ -87,38 +88,9 @@ ATTRIBUTION = (
 )
 
 
-class SourceError(Exception):
-    """The source failed: never to be read as "no prices"."""
-
-
 # --- the files ---------------------------------------------------------------------------------
 
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect comes back as the 3xx it is: no request ever goes to another host."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = urllib.request.build_opener(_NoRedirect())
-
-
-def http_get(url: str, timeout: float) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with OPENER.open(request, timeout=timeout) as response:
-            return response.read()
-    except urllib.error.HTTPError as error:
-        if 300 <= error.code < 400:
-            raise SourceError(
-                f"HTTP {error.code} from {url}, a redirect to "
-                f"{error.headers.get('Location')!r}; redirects are not followed"
-            ) from error
-        raise SourceError(f"HTTP {error.code} from {url}") from error
-    except (urllib.error.URLError, TimeoutError) as error:
-        reason = getattr(error, "reason", error)
-        raise SourceError(f"no answer from {url} ({reason})") from error
+http_get = partial(http_source.http_get, agent=USER_AGENT)
 
 
 @dataclass(frozen=True, slots=True)

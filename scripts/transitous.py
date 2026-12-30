@@ -16,15 +16,11 @@ there is no service.
     uv run --frozen python scripts/transitous.py      started by .mcp.json as `transitous`
 """
 
-import http.client
 import json
 import os
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from datetime import date as Date
 from email.utils import parsedate_to_datetime
@@ -32,6 +28,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from fastmcp import FastMCP
+from http_source import Reply, SourceError, fetch
 
 API = "https://api.transitous.org/api"
 APP = "travel-planner-transit"
@@ -72,17 +69,6 @@ CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 LOCATION_TYPES = ("STOP", "PLACE", "ADDRESS")
 
 
-class SourceError(Exception):
-    """Transitous failed or could not be asked: never to be read as "no journey"."""
-
-
-@dataclass(frozen=True, slots=True)
-class Reply:
-    status: int
-    body: bytes
-    retry_after: str | None = None
-
-
 def user_agent(contact: str | None) -> str:
     """The policy's User-Agent: app, version, contact. No contact means no request (fail closed)."""
     contact = (contact or "").strip()
@@ -99,52 +85,9 @@ def user_agent(contact: str | None) -> str:
     return f"{APP}/{VERSION} (+{contact})"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect comes back as the 3xx it is: no request ever goes to another host."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = urllib.request.build_opener(_NoRedirect())
-
-
-MAX_ECHO = 200
-TIMED_OUT = f"Transitous did not answer within {REQUEST_TIMEOUT_S:.0f} s"
-
-
 def http_fetch(url: str, agent: str) -> Reply:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": agent, "Accept": "application/json"}
-    )
-    try:
-        with OPENER.open(request, timeout=REQUEST_TIMEOUT_S) as response:
-            return Reply(response.status, response.read())
-    except urllib.error.HTTPError as error:
-        if 300 <= error.code < 400:
-            location = repr(error.headers.get("Location"))
-            if len(location) > MAX_ECHO:
-                location = location[:MAX_ECHO] + "..."
-            raise SourceError(
-                f"Transitous answered HTTP {error.code}, a redirect to {location}; redirects "
-                "are not followed"
-            ) from error
-        try:
-            body = error.read() or b""
-        except (OSError, http.client.HTTPException) as broken:
-            raise SourceError(
-                f"Transitous answered HTTP {error.code}, and its answer broke off or stalled "
-                f"while it was read: {broken!r}"
-            ) from broken
-        return Reply(error.code, body, error.headers.get("Retry-After"))
-    except TimeoutError as error:
-        raise SourceError(TIMED_OUT) from error
-    except urllib.error.URLError as error:
-        if isinstance(error.reason, TimeoutError):
-            raise SourceError(TIMED_OUT) from error
-        raise SourceError(f"Transitous could not be reached: {error.reason}") from error
-    except (OSError, http.client.HTTPException) as error:
-        raise SourceError(f"Transitous' answer broke off: {error!r}") from error
+    headers = {"User-Agent": agent, "Accept": "application/json"}
+    return fetch(url, who="Transitous", headers=headers, timeout=REQUEST_TIMEOUT_S)
 
 
 Fetch = Callable[[str, str], Reply]

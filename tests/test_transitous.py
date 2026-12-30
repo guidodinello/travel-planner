@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 from collections.abc import Iterator
 
+import http_source
 import pytest
 import transitous
 from transitous import (
@@ -552,7 +553,7 @@ class Response:
 
 
 class Opener:
-    """Stands in for the module's no-redirect opener, keeping each request and its timeout."""
+    """Stands in for the no-redirect opener, keeping each request and its timeout."""
 
     def __init__(self, outcome: object) -> None:
         self.outcome = outcome
@@ -567,7 +568,7 @@ class Opener:
 
 def test_the_tool_sends_the_contact_from_the_environment_with_a_timeout(monkeypatch):
     opener = Opener([])
-    monkeypatch.setattr(transitous, "OPENER", opener)
+    monkeypatch.setattr(http_source, "OPENER", opener)
     monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
     transitous.find_place("Roma")
     [(request, timeout)] = opener.opened
@@ -579,7 +580,7 @@ def test_the_tool_sends_the_contact_from_the_environment_with_a_timeout(monkeypa
 
 def test_the_tool_without_the_environment_contact_sends_nothing(monkeypatch):
     opener = Opener([])
-    monkeypatch.setattr(transitous, "OPENER", opener)
+    monkeypatch.setattr(http_source, "OPENER", opener)
     monkeypatch.delenv("TRANSITOUS_CONTACT", raising=False)
     with pytest.raises(RuntimeError, match="TRANSITOUS_CONTACT is not set"):
         transitous.find_place("Roma")
@@ -596,7 +597,7 @@ def test_the_tool_without_the_environment_contact_sends_nothing(monkeypatch):
     ],
 )
 def test_a_network_failure_is_a_source_error(monkeypatch, failure, said):
-    monkeypatch.setattr(transitous, "OPENER", Opener(failure))
+    monkeypatch.setattr(http_source, "OPENER", Opener(failure))
     with pytest.raises(SourceError, match=said):
         http_fetch("https://api.transitous.org/api/v1/geocode?text=x", "agent")
 
@@ -805,7 +806,7 @@ def test_find_place_still_says_it_was_capped_when_a_place_was_left_out():
     ids=["find_place", "plan_journey"],
 )
 def test_both_tools_name_transitous_when_it_fails(monkeypatch, call):
-    monkeypatch.setattr(transitous, "OPENER", Opener(urllib.error.URLError("no route")))
+    monkeypatch.setattr(http_source, "OPENER", Opener(urllib.error.URLError("no route")))
     monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
     with pytest.raises(RuntimeError, match=r"^Transitous: Transitous could not be reached"):
         call()
