@@ -17,13 +17,18 @@ there is no service.
 """
 
 import json
+import math
 import os
 import re
 import urllib.parse
 from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time
 from datetime import date as Date
 from email.utils import parsedate_to_datetime
+from enum import Enum
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -38,6 +43,10 @@ REQUEST_TIMEOUT_S = 30.0
 MAX_PLACES = 10
 # More than this share of a list unreadable: the format, not the items, is wrong.
 MOST = 0.5
+# How much of a value an error repeats.
+MAX_SHOWN = 40
+# Legs with no line: on foot or by the traveller's own wheels.
+STREET = ("WALK", "BIKE", "CAR")
 
 ATTRIBUTION = {
     "timetables": "Transitous, from public sources listed at https://transitous.org/sources/",
@@ -147,61 +156,220 @@ def explain(status: int, said: Any, retry_after: str | None = None) -> str:
     return f'Transitous answered HTTP {status} and said: "{said}"'
 
 
-# --- what a result cannot do without ------------------------------------------------------
+# --- reading an answer --------------------------------------------------------------------
+# Each item is read once into a typed value. What cannot be read is unknown (None), or leaves
+# its item out and counted: never zero, false, or a place to plan from.
 
 
-def complete(
-    items: list[dict[str, Any]],
-    has_fields: Callable[[dict[str, Any]], bool],
-    what: str,
-    fields: str,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """The items that have their main fields, and a sentence counting the others, if any.
-    When most lack them it is an error: a blank must not read as an answer."""
-    kept = [item for item in items if has_fields(item)]
-    lost = len(items) - len(kept)
-    if lost > MOST * len(items):
+class Unreadable(Exception):
+    """One item of a list cannot be read. Not a SourceError, which fails the whole answer."""
+
+
+def echo(value: Any) -> str:
+    """A value of the answer as an error repeats it, cut: it is the source's text."""
+    shown = repr(value)
+    return shown if len(shown) <= MAX_SHOWN else shown[:MAX_SHOWN] + "..."
+
+
+def text_of(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def amount(value: Any) -> float | None:
+    """A finite number, 0 or more."""
+    return value if type(value) in (int, float) and 0 <= value < math.inf else None
+
+
+def degrees(value: Any, most: float) -> float | None:
+    return value if type(value) in (int, float) and -most <= value <= most else None
+
+
+def read_all[Item](
+    items: list[Any], read: Callable[[Any], Item], what: str
+) -> tuple[list[Item], str | None]:
+    """The items that can be read, and a sentence counting the others, if any. When most
+    cannot be read it is an error: a blank must not read as an answer."""
+    kept: list[Item] = []
+    reasons: list[str] = []
+    for item in items:
+        try:
+            kept.append(read(item))
+        except Unreadable as reason:
+            reasons.append(str(reason))
+    if not reasons:
+        return kept, None
+    lost = f"{len(reasons)} of {len(items)} {what}"
+    if len(reasons) > MOST * len(items):
         raise SourceError(
-            f"{lost} of {len(items)} {what} from Transitous have no {fields}; its format may "
-            "have changed"
+            f"{lost} from Transitous cannot be read; its format may have changed. The first: "
+            f"{reasons[0]}"
         )
-    return kept, f"{lost} of {len(items)} {what} left out: no {fields}" if lost else None
+    return kept, f"{lost} left out. The first: {reasons[0]}"
+
+
+# --- time zones ---------------------------------------------------------------------------
+
+
+def known_zone(name: str) -> ZoneInfo | None:
+    """The zone of that name, or None for a name that is not one."""
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        if not available_timezones():
+            raise SourceError(
+                "this machine has no time-zone database: install the system's tzdata, or the "
+                "Python package tzdata"
+            ) from error
+        return None
+
+
+def zone(name: str) -> ZoneInfo:
+    found = known_zone(name)
+    if found is None:
+        raise SourceError(f"unknown time zone {name!r}; pass `timezone` from `find_place`")
+    return found
+
+
+def zone_name(value: Any) -> str | None:
+    """A time zone named in an answer, or None when there is none that can be used."""
+    return value if isinstance(value, str) and value and known_zone(value) else None
+
+
+def own_zone(place: dict[str, Any]) -> str | None:
+    """The zone of a leg's end. None when it has none; one that cannot be read is not guessed."""
+    value = place.get("tz")
+    if value is None or value == "":
+        return None
+    name = zone_name(value)
+    if name is None:
+        raise Unreadable(f"Transitous gave a place the time zone {echo(value)}, not a known one")
+    return name
+
+
+def moment(stamp: Any) -> datetime | None:
+    """A time of the answer. None when there is none; one that cannot be read, or says no
+    zone, is never UTC passed off as local time."""
+    if stamp is None or stamp == "":
+        return None
+    try:
+        found = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise Unreadable(f"Transitous gave a time that cannot be read ({echo(stamp)})") from error
+    if found.tzinfo is None:
+        raise Unreadable(f"Transitous gave a time with no zone or offset ({echo(stamp)})")
+    return found
+
+
+def clock(stamp: Any, timezone: str, asked: str) -> str | None:
+    """`2027-03-10T08:05:00Z` as the place's own clock reads it, without the offset. A time
+    in another zone than the one asked names its zone. No time stays None."""
+    at = moment(stamp)
+    if at is None:
+        return None
+    try:
+        shown = at.astimezone(zone(timezone)).strftime("%Y-%m-%d %H:%M")
+    except OverflowError as error:
+        raise Unreadable(f"Transitous gave a time out of range ({echo(stamp)})") from error
+    return shown if timezone == asked else f"{shown} {timezone}"
+
+
+def query_time(day: str, at: str, timezone: str) -> str:
+    """A local date and time as the offset timestamp MOTIS wants, in that place's own zone.
+
+    A time the clock change skips (02:30 on the spring night) or reads twice (02:30 on the
+    autumn night) is refused: either reading of it would be a guess.
+    """
+    try:
+        when_day = Date.fromisoformat(day)
+    except ValueError as error:
+        raise SourceError("date must be YYYY-MM-DD") from error
+    if not CLOCK.fullmatch(at):
+        raise SourceError("time must be HH:MM, 24-hour, local to the place")
+    place_zone = zone(timezone)
+    wall = datetime.combine(when_day, time.fromisoformat(at))
+    first = wall.replace(tzinfo=place_zone, fold=0)
+    if first.utcoffset() != wall.replace(tzinfo=place_zone, fold=1).utcoffset():
+        if first.astimezone(UTC).astimezone(place_zone).replace(tzinfo=None) != wall:
+            raise SourceError(
+                f"{day} {at} does not exist in {timezone}: the clocks skip it that night. "
+                "Ask for a time an hour later or earlier"
+            )
+        raise SourceError(
+            f"{day} {at} happens twice in {timezone}: the clocks go back that night. "
+            "Ask for a time an hour later or earlier"
+        )
+    return first.isoformat()
 
 
 # --- find_place ---------------------------------------------------------------------------
 
 
-def match(found: dict[str, Any]) -> dict[str, Any]:
+@dataclass(frozen=True, slots=True)
+class Match:
     """One geocode match, with where it is spelled out: the same name can be in two countries."""
-    areas = [area.get("name") for area in found.get("areas") or [] if area.get("name")]
-    is_stop = found.get("type") == "STOP"
-    return {
-        "name": found.get("name"),
-        "kind": found.get("type"),
-        "place": found.get("id") if is_stop else f"{found.get('lat')},{found.get('lon')}",
-        "country": found.get("country"),
-        "areas": areas,
-        "timezone": found.get("tz"),
-        "modes": found.get("modes"),
-        "lat": found.get("lat"),
-        "lon": found.get("lon"),
-    }
+
+    name: str | None
+    kind: str | None
+    place: str  # what `plan_journey` takes: a stop's id, else its coordinates
+    country: str | None
+    areas: list[str] | None
+    timezone: str | None
+    modes: list[str] | None
+    lat: float | None
+    lon: float | None
+
+    def as_answer(self) -> dict[str, Any]:
+        shown = asdict(self)
+        if self.areas is None:
+            del shown["areas"]
+        return shown
 
 
-def locatable(found: dict[str, Any]) -> bool:
+def area_names(value: Any) -> list[str] | None:
+    """The areas a match is in, or None when none can be read: [] would read as "in none"."""
+    if not isinstance(value, list):
+        return None
+    names = [
+        name for area in value if isinstance(area, dict) and (name := text_of(area.get("name")))
+    ]
+    return names if names or not value else None
+
+
+def read_match(found: Any) -> Match:
     """A stop is planned from by its id, anything else by its coordinates (0 is one)."""
-    if found.get("type") == "STOP":
-        return bool(found.get("id"))
-    return found.get("lat") is not None and found.get("lon") is not None
+    if not isinstance(found, dict):
+        raise Unreadable("Transitous gave a match that is not a place")
+    kind = text_of(found.get("type"))
+    lat, lon = degrees(found.get("lat"), 90), degrees(found.get("lon"), 180)
+    if kind == "STOP":
+        place = text_of(found.get("id"))
+        if place is None:
+            raise Unreadable("Transitous gave a stop with no id")
+    elif lat is None or lon is None:
+        raise Unreadable("Transitous gave a place with no usable coordinates")
+    else:
+        place = f"{lat},{lon}"
+    modes = found.get("modes")
+    return Match(
+        name=text_of(found.get("name")),
+        kind=kind,
+        place=place,
+        country=text_of(found.get("country")),
+        areas=area_names(found.get("areas")),
+        timezone=text_of(found.get("tz")),
+        modes=modes if isinstance(modes, list) and all(map(text_of, modes)) else None,
+        lat=lat,
+        lon=lon,
+    )
 
 
 def places_of(answer: Any) -> tuple[list[dict[str, Any]], str | None]:
-    if not isinstance(answer, list) or not all(isinstance(found, dict) for found in answer):
+    if not isinstance(answer, list):
         raise SourceError(
             "Transitous' geocode answer is not a list of places; its format may have changed"
         )
-    kept, left_out = complete(answer, locatable, "places", "stop id or coordinates")
-    return [match(found) for found in kept], left_out
+    matches, left_out = read_all(answer, read_match, "places")
+    return [found.as_answer() for found in matches], left_out
 
 
 def find_places(
@@ -248,195 +416,213 @@ def find_places(
 # --- plan_journey -------------------------------------------------------------------------
 
 
-def zone(name: str) -> ZoneInfo:
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as error:
-        if not available_timezones():
-            raise SourceError(
-                "this machine has no time-zone database: install the system's tzdata, or the "
-                "Python package tzdata"
-            ) from error
-        raise SourceError(
-            f"unknown time zone {name!r}; pass `timezone` from `find_place`"
-        ) from error
+class Cancelled(Enum):
+    """What the answer says of a leg or a stop, as `cancelled` shows it."""
+
+    NOT_SAID = False  # nothing is shown
+    YES = True
+    UNKNOWN = None  # something was there that cannot be read
 
 
-def query_time(day: str, clock: str, timezone: str) -> str:
-    """A local date and time as the offset timestamp MOTIS wants, in that place's own zone.
-
-    A time the clock change skips (02:30 on the spring night) or reads twice (02:30 on the
-    autumn night) is refused: either reading of it would be a guess.
-    """
-    try:
-        when_day = Date.fromisoformat(day)
-    except ValueError as error:
-        raise SourceError("date must be YYYY-MM-DD") from error
-    if not CLOCK.fullmatch(clock):
-        raise SourceError("time must be HH:MM, 24-hour, local to the place")
-    place_zone = zone(timezone)
-    wall = datetime.combine(when_day, time.fromisoformat(clock))
-    first = wall.replace(tzinfo=place_zone, fold=0)
-    if first.utcoffset() != wall.replace(tzinfo=place_zone, fold=1).utcoffset():
-        if first.astimezone(UTC).astimezone(place_zone).replace(tzinfo=None) != wall:
-            raise SourceError(
-                f"{day} {clock} does not exist in {timezone}: the clocks skip it that night. "
-                "Ask for a time an hour later or earlier"
-            )
-        raise SourceError(
-            f"{day} {clock} happens twice in {timezone}: the clocks go back that night. "
-            "Ask for a time an hour later or earlier"
-        )
-    return first.isoformat()
+def cancelled(value: Any) -> Cancelled:
+    if value is None or value is False:
+        return Cancelled.NOT_SAID
+    return Cancelled.YES if value is True else Cancelled.UNKNOWN
 
 
-def local(stamp: Any, timezone: str, asked: str) -> str | None:
-    """`2027-03-10T08:05:00Z` as the place's own clock reads it, without the offset. A time
-    in another zone than the one asked names its zone. No time stays None; a time that cannot
-    be read is an error, never UTC passed off as local time."""
-    if stamp is None:
-        return None
-    try:
-        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except (AttributeError, ValueError) as error:
-        raise SourceError(
-            f"Transitous gave a time that cannot be read ({stamp!r}); its format may have changed"
-        ) from error
-    if moment.tzinfo is None:
-        raise SourceError(f"Transitous gave a time with no zone or offset ({stamp!r})")
-    try:
-        shown = moment.astimezone(zone(timezone)).strftime("%Y-%m-%d %H:%M")
-    except SourceError as error:
-        raise SourceError(f"Transitous gave a place the time zone {timezone!r}: {error}") from error
-    return shown if timezone == asked else f"{shown} {timezone}"
+@dataclass(frozen=True, slots=True)
+class End:
+    """Where a leg starts or ends."""
+
+    name: str | None
+    zone: str | None  # its own; None for a coordinate
+    time: str | None  # at the clock `read_leg` chose for this end
+    platform: str | None
+    cancelled: Cancelled
+
+    def as_answer(self) -> dict[str, Any]:
+        shown: dict[str, Any] = {"name": self.name, "time": self.time}
+        if self.platform:
+            shown["platform"] = self.platform
+        if self.cancelled is not Cancelled.NOT_SAID:
+            shown["cancelled"] = self.cancelled.value
+        return shown
 
 
-def minutes(found: dict[str, Any], what: str) -> int:
-    seconds = found.get("duration")
-    if not isinstance(seconds, int | float) or isinstance(seconds, bool):
-        raise SourceError(f"Transitous gave {what} with no duration; its format may have changed")
+def read_end(place: dict[str, Any], key: str, tz: str, asked: str) -> End:
+    return End(
+        name=text_of(place.get("name")),
+        zone=own_zone(place),
+        time=clock(place.get(key), tz, asked),
+        platform=text_of(place.get("track")) or text_of(place.get("scheduledTrack")),
+        cancelled=cancelled(place.get("cancelled")),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Leg:
+    mode: str | None
+    start: End
+    end: End
+    clocks: tuple[str, str]  # the zone each end's time is shown in
+    minutes: int
+    metres: int | None
+    line: str | None
+    line_name: str | None
+    towards: str | None
+    operator: str | None
+    operator_url: str | None
+    stops_between: int | None
+    realtime: bool | None
+    cancelled: Cancelled
+    looped: bool
+    looped_since: str | None
+
+    def as_answer(self) -> dict[str, Any]:
+        shown: dict[str, Any] = {
+            "mode": self.mode,
+            "from": self.start.as_answer(),
+            "to": self.end.as_answer(),
+            "minutes": self.minutes,
+        }
+        if self.mode in STREET:
+            if self.metres is not None:
+                shown["metres"] = self.metres
+            return shown
+        named = {
+            "line": self.line,
+            "line_name": self.line_name,
+            "towards": self.towards,
+            "operator": self.operator,
+            "operator_url": self.operator_url,
+        }
+        shown |= {key: value for key, value in named.items() if value is not None}
+        shown["stops_between"] = self.stops_between
+        shown["realtime"] = self.realtime
+        if self.cancelled is not Cancelled.NOT_SAID:
+            shown["cancelled"] = self.cancelled.value
+        if self.looped:
+            shown["timetable_repeated_since"] = self.looped_since
+            shown["timetable_note"] = LOOPED
+        return shown
+
+
+def whole_minutes(found: dict[str, Any], what: str) -> int:
+    seconds = amount(found.get("duration"))
+    if seconds is None:
+        raise Unreadable(f"Transitous gave {what} with no readable duration")
     return round(seconds / 60)
 
 
-def objects(items: Any, what: str) -> list[dict[str, Any]]:
-    if items is None:
-        return []
-    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-        raise SourceError(
-            f"Transitous' {what} are not a list of objects; its format may have changed"
-        )
-    return items
-
-
-def stop(place: dict[str, Any], key: str, tz: str, asked: str) -> dict[str, Any]:
-    """A place on a leg, at its own clock (`tz`, chosen by `leg`)."""
-    shown = {"name": place.get("name"), "time": local(place.get(key), tz, asked)}
-    track = place.get("track") or place.get("scheduledTrack")
-    if track:
-        shown["platform"] = track
-    if place.get("cancelled"):
-        shown["cancelled"] = True
-    return shown
-
-
-def ends(found: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    start, end = found.get("from"), found.get("to")
+def read_leg(found: Any, asked: str) -> Leg:
+    """A coordinate end has no zone of its own: it takes the other end's, as a walk or a ride
+    to or from a stop stays in that stop's zone; with neither, the one asked."""
+    start, end = (found.get("from"), found.get("to")) if isinstance(found, dict) else (None, None)
     if not isinstance(start, dict) or not isinstance(end, dict):
-        raise SourceError(
-            "Transitous gave a leg whose start or end is not a place; its format may have changed"
-        )
-    return start, end
-
-
-def leg_zones(found: dict[str, Any], timezone: str) -> tuple[str, str]:
-    """Each end's zone. A coordinate end has none of its own: it takes the other end's, as a
-    walk or a ride to or from a stop stays in that stop's zone; with neither, the one asked."""
-    start, end = ends(found)
-    start_zone = start.get("tz") or end.get("tz") or timezone
-    return start_zone, end.get("tz") or start_zone
-
-
-def leg(found: dict[str, Any], timezone: str) -> dict[str, Any]:
-    start, end = ends(found)
-    start_zone, end_zone = leg_zones(found, timezone)
-    shown: dict[str, Any] = {
-        "mode": found.get("mode"),
-        "from": stop(start, "departure", start_zone, timezone),
-        "to": stop(end, "arrival", end_zone, timezone),
-        "minutes": minutes(found, "a leg"),
-    }
-    if found.get("mode") in ("WALK", "BIKE", "CAR"):
-        if found.get("distance") is not None:
-            shown["metres"] = round(found["distance"])
-        return shown
-    shown.update(
-        {
-            "line": found.get("displayName") or found.get("routeShortName"),
-            "line_name": found.get("routeLongName"),
-            "towards": found.get("headsign"),
-            "operator": found.get("agencyName"),
-            "operator_url": found.get("agencyUrl"),
-            "stops_between": len(found.get("intermediateStops") or []),
-            "realtime": bool(found.get("realTime")),
-        }
+        raise Unreadable("Transitous gave a leg whose start or end is not a place")
+    start_zone = own_zone(start) or own_zone(end) or asked
+    end_zone = own_zone(end) or start_zone
+    looped = found.get("loopedCalendarSince")
+    looped_since = None
+    # A date that cannot be read still says the timetable was repeated.
+    with suppress(Unreadable):
+        looped_since = clock(looped, start_zone, asked)
+    distance = amount(found.get("distance"))
+    stops = found.get("intermediateStops")
+    realtime = found.get("realTime")
+    return Leg(
+        mode=text_of(found.get("mode")),
+        start=read_end(start, "departure", start_zone, asked),
+        end=read_end(end, "arrival", end_zone, asked),
+        clocks=(start_zone, end_zone),
+        minutes=whole_minutes(found, "a leg"),
+        metres=None if distance is None else round(distance),
+        line=text_of(found.get("displayName")) or text_of(found.get("routeShortName")),
+        line_name=text_of(found.get("routeLongName")),
+        towards=text_of(found.get("headsign")),
+        operator=text_of(found.get("agencyName")),
+        operator_url=text_of(found.get("agencyUrl")),
+        stops_between=len(stops)
+        if isinstance(stops, list) and all(isinstance(stop, dict) for stop in stops)
+        else None,
+        realtime=realtime if isinstance(realtime, bool) else None,
+        cancelled=cancelled(found.get("cancelled")),
+        looped=looped is not None and looped != "",
+        looped_since=looped_since,
     )
-    if found.get("cancelled"):
-        shown["cancelled"] = True
-    if found.get("loopedCalendarSince"):
-        shown["timetable_repeated_since"] = local(
-            found["loopedCalendarSince"], start_zone, timezone
-        )
-        shown["timetable_note"] = LOOPED
-    return {key: value for key, value in shown.items() if value is not None}
 
 
-def whole(found: dict[str, Any]) -> bool:
-    """Whether a journey says when it leaves, when it arrives and how."""
-    return all(found.get(key) for key in ("startTime", "endTime", "legs"))
+@dataclass(frozen=True, slots=True)
+class Journey:
+    departs: str
+    arrives: str
+    minutes: int
+    changes: int | None
+    legs: tuple[Leg, ...]
+
+    def as_answer(self) -> dict[str, Any]:
+        return {
+            "departs": self.departs,
+            "arrives": self.arrives,
+            "minutes": self.minutes,
+            "changes": self.changes,
+            "legs": [leg.as_answer() for leg in self.legs],
+        }
 
 
-def journey(found: dict[str, Any], timezone: str) -> dict[str, Any]:
+def read_journey(found: Any, asked: str) -> Journey:
     """Departure at the first place's clock, arrival at the last one's: each names its zone
     when it is not the one asked."""
-    parts = objects(found.get("legs"), "legs of a journey")
-    first = leg_zones(parts[0], timezone)[0] if parts else timezone
-    last = leg_zones(parts[-1], timezone)[1] if parts else timezone
-    return {
-        "departs": local(found.get("startTime"), first, timezone),
-        "arrives": local(found.get("endTime"), last, timezone),
-        "minutes": minutes(found, "a journey"),
-        "changes": found.get("transfers"),
-        "legs": [leg(part, timezone) for part in parts],
-    }
+    if not isinstance(found, dict):
+        raise Unreadable("Transitous gave a journey that is not an object")
+    parts = found.get("legs")
+    if not isinstance(parts, list) or not parts:
+        raise Unreadable("Transitous gave a journey with no legs")
+    legs = tuple(read_leg(part, asked) for part in parts)
+    departs = clock(found.get("startTime"), legs[0].clocks[0], asked)
+    arrives = clock(found.get("endTime"), legs[-1].clocks[1], asked)
+    if departs is None or arrives is None:
+        raise Unreadable("Transitous gave a journey with no departure or arrival time")
+    changes = found.get("transfers")
+    return Journey(
+        departs=departs,
+        arrives=arrives,
+        minutes=whole_minutes(found, "a journey"),
+        changes=changes if type(changes) is int and changes >= 0 else None,
+        legs=legs,
+    )
 
 
 def read_as(place: Any) -> dict[str, Any] | None:
+    """The place Transitous read an end of the question as."""
     if not isinstance(place, dict):
         return None
-    shown = {"name": place.get("name"), "lat": place.get("lat"), "lon": place.get("lon")}
-    if place.get("stopId"):
-        shown["stop_id"] = place["stopId"]
-    if place.get("tz"):
-        shown["timezone"] = place["tz"]
+    shown = {
+        "name": text_of(place.get("name")),
+        "lat": degrees(place.get("lat"), 90),
+        "lon": degrees(place.get("lon"), 180),
+    }
+    if stop_id := text_of(place.get("stopId")):
+        shown["stop_id"] = stop_id
+    if timezone := zone_name(place.get("tz")):
+        shown["timezone"] = timezone
     return shown
 
 
-def anchor_zone(answer: dict[str, Any], arrive_by: bool) -> str | None:
+def anchor_zone(
+    asked_end: dict[str, Any] | None, journeys: list[Journey], arrive_by: bool
+) -> str | None:
     """The zone of the place the time was given for. A coordinate has none: then the zone of
     the first stop reached from it (or the last one before it, when arriving by), in a public
     transport journey or else in a walk or ride. None when none of those has one. The other
     end of the whole journey is never the anchor: it can be in another zone."""
-    side = "to" if arrive_by else "from"
-    if (answer.get(side) or {}).get("tz"):
-        return answer[side]["tz"]
-    for found in [*answer["itineraries"], *objects(answer.get("direct"), "walks or rides")]:
-        legs = objects(found.get("legs"), "legs of a journey")
-        for part in reversed(legs) if arrive_by else legs:
-            start, end = ends(part)
-            near, far = (end, start) if arrive_by else (start, end)
-            zone_name = near.get("tz") or far.get("tz")
-            if zone_name:
-                return zone_name
+    if asked_end and "timezone" in asked_end:
+        return asked_end["timezone"]
+    for found in journeys:
+        for leg in reversed(found.legs) if arrive_by else found.legs:
+            near, far = (leg.end, leg.start) if arrive_by else (leg.start, leg.end)
+            if name := near.zone or far.zone:
+                return name
     return None
 
 
@@ -445,43 +631,49 @@ def journeys_of(answer: Any, timezone: str, arrive_by: bool) -> dict[str, Any]:
         raise SourceError(
             "Transitous' plan answer has no journey list; its format may have changed"
         )
-    fields = "departure, arrival or legs"
-    itineraries, lost_journeys = complete(
-        objects(answer["itineraries"], "journeys"), whole, "journeys", fields
-    )
-    direct, lost_walks = complete(
-        objects(answer.get("direct"), "walks or rides"), whole, "walks or rides", fields
-    )
-    found_zone = anchor_zone({**answer, "itineraries": itineraries, "direct": direct}, arrive_by)
+    direct = answer.get("direct")
+    if direct is None:
+        direct = []
+    if not isinstance(direct, list):
+        raise SourceError("Transitous' walks or rides are not a list; its format may have changed")
+    read = partial(read_journey, asked=timezone)
+    journeys, lost_journeys = read_all(answer["itineraries"], read, "journeys")
+    walks, lost_walks = read_all(direct, read, "walks or rides")
+    start, end = read_as(answer.get("from")), read_as(answer.get("to"))
+    near, far = (end, start) if arrive_by else (start, end)
+    found_zone = anchor_zone(near, [*journeys, *walks], arrive_by)
     if found_zone and found_zone != timezone:
         raise SourceError(
             f"the time was read in {timezone}, but the place is in {found_zone}: "
             f"ask again with timezone {found_zone!r}"
         )
-    journeys = [journey(found, timezone) for found in itineraries]
-    walks = [journey(found, timezone) for found in direct]
     operators = sorted(
-        {part["operator"] for found in journeys for part in found["legs"] if part.get("operator")}
+        {
+            leg.operator
+            for found in journeys
+            for leg in found.legs
+            if leg.operator and leg.mode not in STREET
+        }
     )
     planned: dict[str, Any] = {
-        "from": read_as(answer.get("from")),
-        "to": read_as(answer.get("to")),
+        "from": start,
+        "to": end,
         "times": f"local time, {timezone}; a time in another zone names its zone",
         "count": len(journeys),
         "shown": FEW,
-        "journeys": journeys,
+        "journeys": [found.as_answer() for found in journeys],
         "operators_seen": operators,
         "coverage": COVERAGE,
         "prices": NO_PRICES,
         "attribution": ATTRIBUTION,
     }
     if walks:
-        planned["walk_or_ride_only"] = walks
+        planned["walk_or_ride_only"] = [found.as_answer() for found in walks]
     left_out = "; ".join(said for said in (lost_journeys, lost_walks) if said)
     if left_out:
         planned["left_out"] = left_out
     if found_zone is None:
-        other = (answer.get("from" if arrive_by else "to") or {}).get("tz")
+        other = far.get("timezone") if far else None
         elsewhere = (
             f" The other end is in {other}, but it can be in another zone, so it was not used."
             if other
@@ -540,7 +732,8 @@ def find_place(
     `kind` narrows to STOP, PLACE or ADDRESS. `near` is "latitude,longitude" to favour matches
     around it. Each match gives `place` (what `plan_journey` takes), `timezone`, `country` and
     `areas` (region, province, town): the same name can match a place in another country, so
-    check them before planning. `left_out` counts matches that could not be read.
+    check them before planning. `left_out` counts matches that could not be read. A `null`
+    means Transitous gave none, or nothing that could be read.
     """
     try:
         return find_places(text, kind, near, limit, http_fetch, contact())
@@ -565,7 +758,9 @@ def plan_journey(
     that time; otherwise leave from it. A few journeys around that time come back, with every
     leg's line, operator, stops and local times. No journey, or a missing operator, does not
     mean no service: the operator may not be in the data or its timetable may not reach that
-    date. `left_out` counts journeys that could not be read.
+    date. `left_out` counts journeys that could not be read. A `null` means unknown: never
+    read a `null` `stops_between`, `realtime` or `changes` as zero or "no", and
+    `cancelled: null` means Transitous said something about it that could not be read.
     """
     try:
         return plan(from_place, to_place, date, time, timezone, arrive_by, http_fetch, contact())

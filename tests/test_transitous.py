@@ -487,7 +487,6 @@ def test_a_time_that_cannot_be_converted_is_an_error_not_utc(broken):
     "itineraries",
     [
         [5, 6],
-        [itinerary(transit_leg()), "x"],
         [dict(itinerary(transit_leg()), legs=[transit_leg(), "x"])],
         [itinerary(transit_leg(duration=None))],
         [{k: v for k, v in itinerary(transit_leg()).items() if k != "duration"}],
@@ -810,3 +809,251 @@ def test_both_tools_name_transitous_when_it_fails(monkeypatch, call):
     monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
     with pytest.raises(RuntimeError, match=r"^Transitous: Transitous could not be reached"):
         call()
+
+
+# --- each field is read once: what cannot be read is never zero, false or a place (#93) ----
+
+NOT_A_NUMBER, FOREVER = float("nan"), float("inf")
+
+
+def test_missing_stops_and_real_time_are_unknown_never_zero_stops_or_not_live():
+    [shown] = legs_of(without(transit_leg(), "intermediateStops", "realTime"))
+    assert shown["stops_between"] is None
+    assert shown["realtime"] is None
+
+
+def test_neighbouring_stops_are_zero_stops_between():
+    [shown] = legs_of(transit_leg(intermediateStops=[]))
+    assert shown["stops_between"] == 0
+
+
+@pytest.mark.parametrize("broken", [None, 5, "x", [5]])
+def test_intermediate_stops_that_cannot_be_read_are_unknown(broken):
+    [shown] = legs_of(transit_leg(intermediateStops=broken))
+    assert shown["stops_between"] is None
+
+
+@pytest.mark.parametrize("broken", ["false", "true", 0, None])
+def test_a_real_time_mark_that_is_not_true_or_false_is_unknown(broken):
+    [shown] = legs_of(transit_leg(realTime=broken))
+    assert shown["realtime"] is None
+
+
+@pytest.mark.parametrize("broken", ["false", "true", 0, 1])
+def test_a_cancellation_that_cannot_be_read_is_unknown_never_cancelled(broken):
+    ends = {
+        "from": place("Piazza Uno", departure="2027-03-10T08:02:00Z", cancelled=broken),
+        "to": place("Piazza Due", arrival="2027-03-10T08:12:00Z", cancelled=broken),
+    }
+    [shown] = legs_of(transit_leg(cancelled=broken, **ends))
+    assert shown["cancelled"] is None
+    assert shown["from"]["cancelled"] is None
+    assert shown["to"]["cancelled"] is None
+
+
+@pytest.mark.parametrize("said", [None, False])
+def test_no_cancellation_said_or_a_false_one_says_nothing(said):
+    [shown] = legs_of(transit_leg(cancelled=said))
+    assert "cancelled" not in shown
+
+
+@pytest.mark.parametrize("broken", [None, 5, ""])
+def test_a_mode_that_cannot_be_read_is_unknown(broken):
+    [shown] = legs_of(transit_leg(mode=broken))
+    assert shown["mode"] is None
+
+
+def test_a_new_mode_is_passed_on_as_written_and_an_extra_field_changes_nothing():
+    [shown] = legs_of(transit_leg(mode="HOVERCRAFT"))
+    assert shown["mode"] == "HOVERCRAFT"
+    assert legs_of(transit_leg(carbonNeutral={"since": 1})) == legs_of(transit_leg())
+
+
+@pytest.mark.parametrize("broken", [None, "1", -1, True, 1.5])
+def test_changes_that_cannot_be_read_are_unknown(broken):
+    trip = dict(itinerary(transit_leg()), transfers=broken)
+    [journey] = run_plan(Recorded(200, plan_answer([trip])))["journeys"]
+    assert journey["changes"] is None
+
+
+@pytest.mark.parametrize("broken", [5, "", None])
+def test_line_and_operator_that_cannot_be_read_are_left_out(broken):
+    fields = ("displayName", "routeShortName", "routeLongName", "headsign", "agencyName")
+    found = run_plan(
+        Recorded(200, plan_answer([itinerary(transit_leg(**dict.fromkeys(fields, broken)))]))
+    )
+    shown = found["journeys"][0]["legs"][0]
+    assert not {"line", "line_name", "towards", "operator"} & shown.keys()
+    assert found["operators_seen"] == []
+
+
+@pytest.mark.parametrize("broken", ["far", -5, NOT_A_NUMBER, True])
+def test_a_walking_distance_that_cannot_be_read_is_left_out(broken):
+    walk = {
+        "mode": "WALK",
+        "from": place("A"),
+        "to": place("B"),
+        "duration": 900,
+        "distance": broken,
+    }
+    found = run_plan(Recorded(200, plan_answer([], direct=[itinerary(walk)])))
+    [shown] = found["walk_or_ride_only"][0]["legs"]
+    assert "metres" not in shown
+
+
+def test_a_walk_says_nothing_about_stops_real_time_or_cancellation():
+    walk = {"mode": "WALK", "from": place("A"), "to": place("B"), "duration": 900}
+    found = run_plan(Recorded(200, plan_answer([], direct=[itinerary(walk)])))
+    [shown] = found["walk_or_ride_only"][0]["legs"]
+    assert set(shown) == {"mode", "from", "to", "minutes"}
+
+
+def bad_end(**broken: object) -> dict[str, object]:
+    return place("Piazza Uno", **{"departure": "2027-03-10T08:02:00Z", **broken})
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        itinerary(transit_leg(duration=-60)),
+        itinerary(transit_leg(duration=NOT_A_NUMBER)),
+        itinerary(transit_leg(duration=FOREVER)),
+        itinerary(transit_leg(duration="600")),
+        dict(itinerary(transit_leg()), duration=-60),
+        dict(itinerary(transit_leg()), legs=5),
+        dict(itinerary(transit_leg()), startTime="soon"),
+        itinerary(transit_leg(**{"from": "Piazza Uno"})),
+        itinerary(transit_leg(**{"from": bad_end(departure="half past eight")})),
+        itinerary(transit_leg(**{"from": bad_end(departure="2027-03-10T08:02:00")})),
+        itinerary(transit_leg(**{"from": bad_end(departure=800)})),
+        itinerary(transit_leg(**{"from": bad_end(tz="Not/AZone")})),
+        itinerary(transit_leg(**{"from": bad_end(tz=5)})),
+        "x",
+    ],
+    ids=[
+        "negative leg duration",
+        "leg duration not a number",
+        "endless leg duration",
+        "leg duration as text",
+        "negative journey duration",
+        "legs not a list",
+        "journey start unreadable",
+        "leg start not a place",
+        "time unreadable",
+        "time with no offset",
+        "time not text",
+        "unknown zone",
+        "zone not text",
+        "journey not an object",
+    ],
+)
+def test_a_journey_that_cannot_be_read_is_left_out_and_counted(broken):
+    good = itinerary(transit_leg())
+    found = run_plan(Recorded(200, plan_answer([good, broken, good])))
+    assert found["count"] == 2
+    assert found["left_out"].startswith("1 of 3 journeys left out. The first: ")
+
+
+def test_one_bad_journey_of_two_is_left_out_and_half_is_not_an_error():
+    found = run_plan(Recorded(200, plan_answer([itinerary(transit_leg()), "x"])))
+    assert found["count"] == 1
+    assert found["left_out"].startswith("1 of 2 journeys left out")
+
+
+def test_more_than_half_unreadable_is_an_error_that_quotes_the_first_reason():
+    bad = itinerary(transit_leg(duration=-60))
+    worse = itinerary(transit_leg(duration=None))
+    with pytest.raises(SourceError, match="2 of 3 journeys.*The first: .*duration"):
+        run_plan(Recorded(200, plan_answer([bad, itinerary(transit_leg()), worse])))
+
+
+@pytest.mark.parametrize("listed", ["itineraries", "direct"])
+def test_a_list_that_is_not_a_list_is_an_error(listed):
+    with pytest.raises(SourceError, match="its format may have changed"):
+        run_plan(Recorded(200, {**plan_answer([]), listed: {"0": "x"}}))
+
+
+def test_a_leg_end_with_no_time_at_all_shows_no_time():
+    [shown] = legs_of(transit_leg(**{"from": place("Piazza Uno")}))
+    assert shown["from"]["time"] is None
+
+
+@pytest.mark.parametrize("broken", ["soon", 5, "2027-01-31T23:00:00"])
+def test_an_unreadable_repeated_since_date_keeps_the_warning_without_a_date(broken):
+    [shown] = legs_of(transit_leg(loopedCalendarSince=broken))
+    assert shown["timetable_repeated_since"] is None
+    assert "repeated" in shown["timetable_note"]
+
+
+@pytest.mark.parametrize("broken", [None, "Piazza Uno", 5])
+def test_an_answers_own_end_that_is_not_a_place_is_null(broken):
+    found = run_plan(Recorded(200, plan_answer([itinerary(transit_leg())], to=broken)))
+    assert found["to"] is None
+    assert found["count"] == 1
+
+
+def test_an_answers_own_end_shows_nothing_it_cannot_read():
+    end = {"name": 5, "lat": "n/a", "lon": 999, "tz": "Not/AZone", "stopId": 5}
+    found = run_plan(Recorded(200, plan_answer([], **{"from": end})))
+    assert found["from"] == {"name": None, "lat": None, "lon": None}
+
+
+@pytest.mark.parametrize("broken", ["Not/AZone", 5])
+def test_an_unreadable_zone_of_the_place_asked_is_never_suggested(broken):
+    answer = plan_answer([itinerary(transit_leg())], **{"from": place("Piazza Uno", tz=broken)})
+    assert run_plan(Recorded(200, answer))["count"] == 1
+    with pytest.raises(SourceError, match="ask again with timezone 'Europe/Rome'"):
+        run_plan(Recorded(200, answer), timezone="Europe/Lisbon")
+    alone = plan_answer([], **{"from": place("A", tz=broken), "to": coordinate_end("END")})
+    assert "could not be checked" in run_plan(Recorded(200, alone))["zone_check"]
+
+
+def test_a_machine_without_a_time_zone_database_never_counts_a_journey_as_unreadable(
+    monkeypatch,
+):
+    monkeypatch.setattr(transitous, "available_timezones", set)
+    bad = itinerary(transit_leg(**{"from": bad_end(tz="Nowhere/Atall")}))
+    good = itinerary(transit_leg())
+    with pytest.raises(SourceError, match="no time-zone database"):
+        run_plan(Recorded(200, plan_answer([good, bad, good])))
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"lat": "n/a"},
+        {"lat": True},
+        {"lat": 999},
+        {"lat": NOT_A_NUMBER},
+        {"lon": -181},
+        {"lon": FOREVER},
+    ],
+)
+def test_an_address_without_usable_coordinates_is_left_out(broken):
+    found = find([STOP, {**ADDRESS, **broken}, ADDRESS])
+    assert [shown["place"] for shown in found["places"]] == ["it-esempio_9", "41.9,12.5"]
+    assert found["left_out"].startswith("1 of 3 places left out")
+
+
+@pytest.mark.parametrize("broken", [{**STOP, "id": 5}, {**STOP, "id": "  "}, "y"])
+def test_a_stop_without_a_text_id_or_a_match_that_is_not_one_is_left_out(broken):
+    found = find([STOP, broken, ADDRESS])
+    assert found["count"] == 2
+    assert found["left_out"].startswith("1 of 3 places left out")
+
+
+def test_a_stop_keeps_its_place_when_its_coordinates_cannot_be_read():
+    [shown] = find([{**STOP, "lat": "n/a", "lon": 999}])["places"]
+    assert shown["place"] == "it-esempio_9"
+    assert (shown["lat"], shown["lon"]) == (None, None)
+
+
+def test_a_match_shows_nothing_it_cannot_read():
+    [shown] = find([{**STOP, "name": 5, "country": 5, "tz": 5, "modes": 5, "areas": 5}])["places"]
+    assert (shown["name"], shown["country"], shown["timezone"], shown["modes"]) == (None,) * 4
+    assert "areas" not in shown
+
+
+def test_an_area_with_no_readable_name_does_not_read_as_no_areas():
+    [shown] = find([{**STOP, "areas": [{"name": 5}]}])["places"]
+    assert "areas" not in shown

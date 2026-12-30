@@ -402,6 +402,10 @@ be written into a trip file. Its usage policy is linked in the registry.
 - A time in another zone than the one asked carries the zone's name. A `zone_check` field
   means neither the place the time was given for nor a stop next to it had a zone: the times
   are right only if the zone passed was. The other end is never used, as it can be elsewhere.
+- A `null` in its answer means unknown: a `null` `stops_between`, `realtime` or `changes` is
+  never zero or "no", `cancelled: null` means what it said could not be read, and
+  `timetable_repeated_since: null` still means the timetable was repeated. `left_out` counts the
+  matches or journeys that could not be read: pass it on.
 - A leg with `timetable_repeated_since` uses a timetable Transitous extended by repeating its
   weekdays past its published end: say so and give the operator's site.
 - A date outside every timetable it has loaded is an error that quotes the window; pass it on.
