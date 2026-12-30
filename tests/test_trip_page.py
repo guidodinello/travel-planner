@@ -113,6 +113,38 @@ def test_an_unknown_kind_still_shows_and_the_report_names_it():
     assert "line 10: unknown kind [taxi], shown with the neutral icon" in report.text()
 
 
+def test_the_words_around_a_link_in_a_note_are_shown():
+    page, _ = build(
+        trip("- Museo\n  - note: cerrado los lunes, ver https://example.org/horarios antes de ir\n")
+    )
+
+    assert (
+        '<p class="note">cerrado los lunes, ver '
+        '<a href="https://example.org/horarios" rel="noopener noreferrer">example.org</a>'
+        " antes de ir</p>"
+    ) in page
+
+
+def test_a_sub_line_without_a_key_is_shown_as_a_note():
+    page, _ = build(trip("- Museo\n  - llevar abrigo para la azotea\n"))
+
+    assert '<p class="note">llevar abrigo para la azotea</p>' in page
+
+
+def test_a_day_heading_without_a_date_shows_its_words():
+    page, _ = build(trip("- Paseo\n").replace("### Day 1, 2027-03-12", "### Day 1, llegada"))
+
+    assert '<h3><span class="daynum">Día 1</span>llegada</h3>' in page
+
+
+def test_a_second_heading_does_not_replace_the_trips_title():
+    page, _ = build(trip("- Paseo\n").replace("## Basics", "# Borrador viejo\n\n## Basics"))
+
+    assert "<title>Madrid</title>" in page
+    assert "<h1>Madrid</h1>" in page
+    assert "Borrador" not in page
+
+
 def test_free_text_is_escaped():
     page, _ = build(trip('- [activity] Cena en "Tom & Jerry", 5 < 7\n'))
 

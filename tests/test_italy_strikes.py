@@ -396,3 +396,11 @@ def test_a_redirect_is_refused_not_followed() -> None:
         for server in (target, origin):
             server.shutdown()
     assert elsewhere_hit == []
+
+
+def test_the_tool_names_the_strike_calendars_when_a_source_fails(monkeypatch) -> None:
+    source = files([mit()], [cgsse()])
+    source.answers[f"{RAW}/mit/mit_data.csv"] = SourceError("HTTP 503 from the file")
+    monkeypatch.setattr(italy_strikes, "READER", source.reader())
+    with pytest.raises(RuntimeError, match=r"^Strike calendars: HTTP 503 from the file$"):
+        italy_strikes.strikes("2027-03-01", "2027-03-31")

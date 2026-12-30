@@ -370,3 +370,11 @@ def test_the_files_are_downloaded_once_a_day_and_old_days_deleted(tmp_path: Path
     fuel_report(files.cache(tmp_path, date(2027, 3, 11)), "Siena", None)
     assert len(files.asked) == 4
     assert [p.name for p in tmp_path.iterdir()] == ["2027-03-11"]
+
+
+def test_the_tool_names_the_fuel_prices_when_a_source_fails(tmp_path: Path, monkeypatch) -> None:
+    files = Files([], [])
+    files.answers[f"{BASE}/{PRICES_FILE}"] = SourceError("HTTP 503 from the file")
+    monkeypatch.setattr(italy_fuel, "CACHE", files.cache(tmp_path))
+    with pytest.raises(RuntimeError, match=r"^Fuel prices: HTTP 503 from the file$"):
+        italy_fuel.fuel_prices("Siena")

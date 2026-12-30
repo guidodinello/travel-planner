@@ -759,3 +759,18 @@ def test_zero_is_a_coordinate_like_any_other():
 def test_find_place_still_says_it_was_capped_when_a_place_was_left_out():
     found = find([STOP, ADDRESS, without(ADDRESS, "lat")], limit=3)
     assert (found["count"], found["capped"]) == (2, True)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: transitous.find_place("Roma"),
+        lambda: transitous.plan_journey("a", "b", "2027-03-10", "09:00", TZ),
+    ],
+    ids=["find_place", "plan_journey"],
+)
+def test_both_tools_name_transitous_when_it_fails(monkeypatch, call):
+    monkeypatch.setattr(transitous, "OPENER", Opener(urllib.error.URLError("no route")))
+    monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
+    with pytest.raises(RuntimeError, match=r"^Transitous: Transitous could not be reached"):
+        call()
