@@ -407,6 +407,10 @@ def _sent_call(fingerprint: str, entry: object) -> SentCall:
 def _state_of(raw: dict[str, Any]) -> State:
     """The state a file holds. Anything the script never writes raises Damaged: a value read
     wrongly here sends an item again or creates a second trip, which no tool can delete."""
+    # `checked` came later and may be absent; these four are in every file the script wrote.
+    for name in ("trip_key", "create_fingerprint", "create_status", "calls"):
+        if name not in raw:
+            raise Damaged(f"{name} is missing")
     for name in ("trip_key", "create_fingerprint"):
         if not isinstance(raw[name], str):
             raise Damaged(f"{name} is {json.dumps(raw[name])}, which is not text")

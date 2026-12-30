@@ -70,7 +70,8 @@ def _is_price(value: Any) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Trip:
-    """One offer as the assistant is told it. None in a field means Kombo did not say."""
+    """One offer as the assistant is told it. None in a field means Kombo gave none, or
+    nothing that could be read."""
 
     price: float | None
     currency: str | None
@@ -221,7 +222,7 @@ def search_trips(
     `left_out` counts trips dropped because their departure, arrival, price or currency could
     not be read, a time with a UTC offset included. `price_note` marks a train with no price
     and says whether Kombo gave none or the price field was missing from its answer. A `null`
-    anywhere else means Kombo did not say.
+    anywhere else means Kombo gave none, or nothing that could be read.
     """
     session = open_session(KOMBO)
     try:

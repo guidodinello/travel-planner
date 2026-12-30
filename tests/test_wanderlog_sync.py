@@ -987,6 +987,10 @@ def not_created(create_status: str, **changes: Any) -> dict[str, Any]:
     return state_document(trip_key="", create_status=create_status, **changes)
 
 
+def state_without(field: str) -> dict[str, Any]:
+    return {key: value for key, value in state_document().items() if key != field}
+
+
 NO_STATUS = {key: value for key, value in sent_call().items() if key != "status"}
 A_CALL = {"aaaa": sent_call()}
 A_MATCH = {"Sitio": "Sitio, Lisboa"}
@@ -1007,6 +1011,11 @@ DAMAGED = {
     "no key, names checked": (not_created("", checked=A_MATCH), "no trip_key"),
     "create uncertain, calls": (not_created("uncertain", calls=A_CALL), "no trip_key"),
     "create uncertain, names": (not_created("uncertain", checked=A_MATCH), "no trip_key"),
+    # A required field that is not there.
+    "no trip_key": (state_without("trip_key"), "trip_key is missing"),
+    "no create_fingerprint": (state_without("create_fingerprint"), "create_fingerprint is missing"),
+    "no create_status": (state_without("create_status"), "create_status is missing"),
+    "no calls": (state_without("calls"), "calls is missing"),
     # Wrong types.
     "trip_key a number": (state_document(trip_key=5), "trip_key is 5"),
     "null create_status": (state_document(create_status=None), "create_status is null"),
