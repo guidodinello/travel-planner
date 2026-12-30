@@ -16,8 +16,6 @@ The command is run with /work as its directory, which is STAGED_DIR. Recordings 
 next to STAGED_DIR, in STAGED_DIR.gate/.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

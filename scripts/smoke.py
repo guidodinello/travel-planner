@@ -121,7 +121,7 @@ def summarise(case: dict[str, Any], text: str) -> str:
     for path in case.get("show", []):
         try:
             shown.append(f"{path}={lookup(json.loads(text), path)}")
-        except (SmokeFailure, ValueError):
+        except SmokeFailure, ValueError:
             continue
     return ", ".join(shown) or f"{len(text)} characters returned"
 

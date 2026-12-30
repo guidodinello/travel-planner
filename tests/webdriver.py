@@ -56,7 +56,7 @@ class Firefox:
             try:
                 if self._call("GET", "/status").get("ready"):
                     break
-            except (OSError, WebDriverError):
+            except OSError, WebDriverError:
                 pass
             if time.monotonic() > deadline:
                 self.close()
@@ -185,7 +185,7 @@ class Firefox:
         try:
             if hasattr(self, "session"):
                 self._value("DELETE", "")
-        except (OSError, WebDriverError):
+        except OSError, WebDriverError:
             pass
         self._driver.terminate()
         try:
