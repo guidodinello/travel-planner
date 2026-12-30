@@ -13,9 +13,9 @@ An address gets a name only from an answer received from the local resolver. A c
 finished is judged like any other.
 
 The trace shows where a program connects and which files it asks for. It does not show what
-is sent inside an encrypted connection. Only the calls scripts/sandbox.sh records are judged: a
-descriptor copied, or data sent, by a call outside them is not seen (issue #99). The gate is for
-a careless server, not for a program written to get past this script.
+is sent inside an encrypted connection. Only the calls scripts/sandbox.sh records are judged, so
+data sent in a rarer way than those is not seen. The gate is for a careless server, not for a
+program written to get past this script.
 """
 
 import argparse
@@ -111,13 +111,21 @@ FILE_SYSCALLS = {
     "chdir",
     "inotify_add_watch",
 }
-SEND_SYSCALLS = {"sendto", "sendmsg", "sendmmsg"}
+# These send on any descriptor: what they carry is only read if it points at the resolver.
+WRITE_SYSCALLS = {"write", "writev"}
+SEND_SYSCALLS = {"sendto", "sendmsg", "sendmmsg"} | WRITE_SYSCALLS
 DNS_SYSCALLS = SEND_SYSCALLS | {"recvfrom", "recvmsg", "recvmmsg"}
 ADDRESS_SYSCALLS = SEND_SYSCALLS | {"connect"}
 # Each of these hands out descriptor numbers, which may have been the resolver's before.
 NEW_SOCKET_SYSCALLS = {"socket", "socketpair", "accept", "accept4"}
 # Each of these starts a thread or a process.
 PROCESS_SYSCALLS = {"clone", "clone3", "fork", "vfork"}
+# Each of these makes a second number for a descriptor; so does fcntl with one of these commands.
+COPY_SYSCALLS = {"dup", "dup2", "dup3"}
+FCNTL_COPIES = {"F_DUPFD", "F_DUPFD_CLOEXEC"}
+# Lines of other threads can come before these return, and what they do counts from the start,
+# except for a copy that picks its own number (see picks_its_number).
+FROM_THEIR_START = PROCESS_SYSCALLS | SEND_SYSCALLS | COPY_SYSCALLS | {"close", "fcntl"}
 RESOLVER_PORT = 53
 # How the EDNS record that resolvers add to a lookup begins: the root name, then type 41.
 OPT_START = b"\x00\x00\x29"
@@ -205,12 +213,20 @@ def unhex(text: str) -> bytes:
     return bytes.fromhex(text.replace("\\x", ""))
 
 
+def picks_its_number(name: str, args: str) -> bool:
+    """True for a copy that takes the lowest free number, which is settled only as it returns:
+    another thread may free that number while the call runs."""
+    return name == "dup" or (name == "fcntl" and [*args.split(", "), ""][1] in FCNTL_COPIES)
+
+
 def parse_calls(lines: list[str]) -> list[Call]:
     """Parse strace -f output, joining calls that were split by another thread's output.
 
-    A call stands where it returned, or where it started if it never returned. So do a send, a
-    connect to the resolver and a call that starts a process: other threads' lines can come
-    before these return.
+    A call stands where it returned, or where it started if it never returned. A send, a
+    connect to the resolver, a call that starts a process and one that copies or closes a
+    descriptor stand where they started: other threads' lines can come before these return. A
+    copy that picks its own number stands where it returned, with an unfinished one in its place
+    where it started.
     """
     calls: list[tuple[int, Call]] = []  # each with the number of the line it stands at
     pending: dict[tuple[int, str], tuple[int, str]] = {}
@@ -227,12 +243,15 @@ def parse_calls(lines: list[str]) -> list[Call]:
         resumed = RESUMED.match(rest)
         if resumed:
             started_at, head = pending.pop((pid, resumed["name"]), (number, ""))
+            if started_at != number and picks_its_number(resumed["name"], head):
+                calls.append((started_at, Call(pid, resumed["name"], head, "?", None)))
             rest = f"{resumed['name']}({head}{resumed['tail']}"
         if done := CALL.match(rest):
             translated = TRANSLATED.match(rest, done.end())
             child = int(translated[1]) if translated else None
             call = Call(pid, done["name"], done["args"], done["result"], done["errno"], child)
-            early = not call.finished or call.name in PROCESS_SYSCALLS | SEND_SYSCALLS
+            from_start = call.name in FROM_THEIR_START
+            early = not call.finished or (from_start and not picks_its_number(call.name, call.args))
             if call.name == "connect":
                 early = early or any(is_resolver(*peer) for peer in socket_addresses(call.args))
             calls.append((started_at if early else number, call))
@@ -331,6 +350,18 @@ def is_lookup(data: bytes) -> bool:
     return end == len(data)
 
 
+def tcp_messages(data: bytes) -> tuple[bytes, ...]:
+    """The messages as TCP carries them, each after its length in two bytes. Empty unless the
+    bytes are exactly that."""
+    messages: list[bytes] = []
+    offset = 0
+    while offset + 2 <= len(data):
+        end = offset + 2 + int.from_bytes(data[offset : offset + 2], "big")
+        messages.append(data[offset + 2 : end])
+        offset = end
+    return tuple(messages) if offset == len(data) else ()
+
+
 def resolve_path(args: str) -> str | None:
     """The absolute path a file call names. Relative paths are relative to the work directory."""
     match = HEX_STRING.search(args)
@@ -398,7 +429,7 @@ def socket_addresses(text: str) -> list[tuple[str, int]]:
 
 def socket_messages(call: Call) -> list[Message]:
     """The messages of a send or receive call, each with its own payload and address."""
-    if call.name in ("sendto", "recvfrom"):
+    if call.name in ("sendto", "recvfrom", "write"):
         buffer = BUFFER.match(call.args)
         pieces = (unhex(buffer[1]),) if buffer else ()
         addresses = socket_addresses(call.args)
@@ -417,23 +448,46 @@ def socket_messages(call: Call) -> list[Message]:
 Entry = tuple[str, tuple[str, int]]
 
 
+@dataclass
+class Table:
+    """The descriptors of one thread, or of the threads that share them."""
+
+    points: set[Entry] = field(default_factory=set)
+    close_on_exec: set[str] = field(default_factory=set)
+
+    def release(self, number: str) -> None:
+        """The number no longer points anywhere."""
+        self.points.difference_update([entry for entry in self.points if entry[0] == number])
+
+    def mark(self, number: str, close_on_exec: bool) -> None:
+        (self.close_on_exec.add if close_on_exec else self.close_on_exec.discard)(number)
+
+    def copy(self) -> Table:
+        return Table(set(self.points), set(self.close_on_exec))
+
+    def after_exec(self) -> Table:
+        """What is left once a program is run."""
+        return Table({entry for entry in self.points if entry[0] not in self.close_on_exec})
+
+
 class Descriptors:
     """Where each thread's descriptors point, if at the resolver or at port 0.
 
     Threads of a process share one table and a new process gets a copy of its parent's. A
     thread whose start is not in the recording may share with anyone: it takes nothing away,
-    and what it connects counts for everyone. The tables are only used to find something to
-    fail, never to believe an answer.
+    and what it connects or copies counts for everyone. The tables are only used to find
+    something to fail, never to believe an answer.
     """
 
     def __init__(self, first_pid: int) -> None:
-        self._tables: dict[int, set[Entry]] = {first_pid: set()}
+        self._tables: dict[int, Table] = {first_pid: Table()}
         self._by_unknown: set[Entry] = set()
         self._by_anyone: set[Entry] = set()
+        self._copying: dict[int, set[tuple[str, int]]] = {}
 
     def peers(self, pid: int, descriptor: str) -> set[tuple[str, int]]:
         table = self._tables.get(pid)
-        entries = self._by_anyone if table is None else table | self._by_unknown
+        entries = self._by_anyone if table is None else table.points | self._by_unknown
         return {peer for number, peer in entries if number == descriptor}
 
     def follow(self, call: Call) -> None:
@@ -441,34 +495,74 @@ class Descriptors:
         if call.name in PROCESS_SYSCALLS:
             self._start(call, table)
         elif call.name in ("execve", "execveat") and call.result == "0" and table is not None:
-            self._tables[call.pid] = set(table)  # running a program ends any sharing
+            self._tables[call.pid] = table.after_exec()  # running a program ends any sharing
         elif call.name in NEW_SOCKET_SYSCALLS and table is not None:
             pair = SOCKET_PAIR.search(call.args) if call.name == "socketpair" else None
-            self._release(table, pair.groups() if pair else [call.result])
+            for number in pair.groups() if pair else [call.result]:
+                table.release(number)
+                table.mark(number, "SOCK_CLOEXEC" in call.args)
         elif call.name == "connect":
             self._connect(call, table)
+        elif call.name == "close" and table is not None:
+            table.release(call.args)
+            table.mark(call.args, False)
+        elif call.name in COPY_SYSCALLS:
+            self._copy(call, table, close_on_exec="O_CLOEXEC" in call.args)
+        elif call.name == "fcntl":
+            self._fcntl(call, table)
+        elif call.name == "ioctl":
+            self._ioctl(call, table)
 
-    def _start(self, call: Call, parent: set[Entry] | None) -> None:
+    def _start(self, call: Call, parent: Table | None) -> None:
         if call.child is None:
             return  # it failed, or the recording does not say which child it made
         flags_shown = call.name in ("fork", "vfork") or "flags=" in call.args
         if parent is None or not flags_shown:
             self._tables.pop(call.child, None)
             return
-        self._tables[call.child] = parent if SHARES_DESCRIPTORS.search(call.args) else set(parent)
+        shared = SHARES_DESCRIPTORS.search(call.args)
+        self._tables[call.child] = parent if shared else parent.copy()
 
-    def _connect(self, call: Call, table: set[Entry] | None) -> None:
+    def _connect(self, call: Call, table: Table | None) -> None:
         descriptor = call.args.split(",", 1)[0]
         if table is not None and call.finished and call.errno in (None, "EINPROGRESS"):
-            self._release(table, [descriptor])
+            table.release(descriptor)
         for peer in socket_addresses(call.args):
             if is_resolver(*peer) or (peer[1] == 0 and call.errno is None):
-                self._by_anyone.add((descriptor, peer))
-                (self._by_unknown if table is None else table).add((descriptor, peer))
+                self._point(table, (descriptor, peer))
 
-    @staticmethod
-    def _release(table: set[Entry], numbers: list[str] | tuple[str, ...]) -> None:
-        table.difference_update([entry for entry in table if entry[0] in numbers])
+    def _fcntl(self, call: Call, table: Table | None) -> None:
+        number, command, flags = [*call.args.split(", "), "", ""][:3]
+        if command in FCNTL_COPIES:
+            self._copy(call, table, close_on_exec=command == "F_DUPFD_CLOEXEC")
+        elif command == "F_SETFD" and table is not None and call.finished and not call.errno:
+            table.mark(number, "FD_CLOEXEC" in flags)
+
+    def _ioctl(self, call: Call, table: Table | None) -> None:
+        """The other way to set or clear close-on-exec, which Node and Python use."""
+        number, _, command = call.args.partition(", ")
+        if command in ("FIOCLEX", "FIONCLEX") and table is not None and call.result == "0":
+            table.mark(number, command == "FIOCLEX")
+
+    def _copy(self, call: Call, table: Table | None, close_on_exec: bool) -> None:
+        old, new = call.args.split(",", 1)[0], call.result
+        if not call.finished:
+            # Where the old number pointed as the call started: it may be closed by its end.
+            self._copying[call.pid] = self.peers(call.pid, old)
+            return
+        held = self._copying.pop(call.pid, set())
+        if call.errno or new == old:
+            return  # nothing changed
+        peers = held | self.peers(call.pid, old)
+        if table is not None:
+            table.release(new)
+            table.mark(new, close_on_exec)
+        for peer in peers:
+            self._point(table, (new, peer))
+
+    def _point(self, table: Table | None, entry: Entry) -> None:
+        self._by_anyone.add(entry)
+        (self._by_unknown if table is None else table.points).add(entry)
 
 
 def is_from_resolver(call: Call, message: Message) -> bool:
@@ -491,19 +585,21 @@ def read_dns(
     """Note the names a call looked up, the addresses the resolver gave, and unreadable sends."""
     sending = call.name in SEND_SYSCALLS
     descriptor = call.args.split(",", 1)[0]
+    peers = descriptors.peers(call.pid, descriptor)
+    pointed = any(is_resolver(*peer) for peer in peers)
+    if call.name in WRITE_SYSCALLS and not pointed:
+        return  # a file or a pipe may hold any bytes
     for message in socket_messages(call):
         payload = b"".join(message.pieces)
-        for data in (*message.pieces, payload):
+        to_resolver = sending and (is_resolver(*message.address) if message.address else pointed)
+        frames = tcp_messages(payload) if to_resolver else ()
+        for data in (*message.pieces, payload, *frames):
             found = parse_dns(data)
             if found and found.name not in report.lookups:
                 report.lookups.append(found.name)
         if sending:
-            to_resolver = (
-                is_resolver(*message.address)
-                if message.address
-                else any(is_resolver(*peer) for peer in descriptors.peers(call.pid, descriptor))
-            )
-            if to_resolver and payload and not is_lookup(payload):
+            lookups = is_lookup(payload) or (frames and all(map(is_lookup, frames)))
+            if to_resolver and payload and not lookups:
                 report.unreadable_lookups += 1
         elif is_from_resolver(call, message) and (whole := parse_dns(payload)):
             for address in whole.addresses:
@@ -513,13 +609,18 @@ def read_dns(
 
 
 def after_sandbox_start(calls: list[Call]) -> list[Call]:
-    """Drop bubblewrap's own set-up: keep what follows the second successful execve."""
+    """Drop bubblewrap's own set-up: keep what follows the second successful execve.
+
+    bubblewrap's own processes go on running beside the program, so what they do after that is
+    dropped too.
+    """
     seen = 0
     for index, call in enumerate(calls):
         if call.name == "execve" and call.result == "0":
             seen += 1
             if seen == 2:
-                return calls[index:]
+                bubblewrap = {earlier.pid for earlier in calls[:index]} - {call.pid}
+                return [later for later in calls[index:] if later.pid not in bubblewrap]
     return []
 
 
