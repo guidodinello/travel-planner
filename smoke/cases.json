@@ -216,9 +216,6 @@
       "searchUrl"
     ]
   },
-  "google-hotels": {
-    "sign_in": "oauth"
-  },
   "osm": {
     "tool": "route",
     "arguments": {
