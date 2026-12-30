@@ -596,6 +596,12 @@ def test_a_send_that_never_finished_is_judged_where_it_started():
     assert problems_of(lines) == [UNREADABLE]
 
 
+def test_a_connection_elsewhere_that_never_finished_releases_nothing():
+    unfinished = f"3 connect(5, {sockaddr(HOST, 443)}, 16 <unfinished ...>"
+    lines = [thread(3), connected(5, *RESOLVER), unfinished, sent(5, NOT_A_LOOKUP)]
+    assert UNREADABLE in problems_of(lines, "*")
+
+
 def test_a_file_call_that_never_finished_is_not_shown_as_ok():
     path = "/home/sandbox/.netrc"
     lines = [f'2 openat(AT_FDCWD, "{hexed(path)}", O_RDONLY <unfinished ...>']

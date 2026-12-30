@@ -455,7 +455,7 @@ class ResolverDescriptors:
         if any(is_resolver(*address) for address in socket_addresses(call.args)):
             self._by_anyone.add(descriptor)
             (self._by_unknown if table is None else table).add(descriptor)
-        elif table is not None and call.errno in (None, "EINPROGRESS"):
+        elif table is not None and call.finished and call.errno in (None, "EINPROGRESS"):
             table.discard(descriptor)
 
 
