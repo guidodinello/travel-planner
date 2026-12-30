@@ -22,6 +22,9 @@ PAYLOAD = "kombo/payload"
 RESULT_CAP = 25
 # Kombo writes the station's local time and marks it as UTC. The mark is dropped, not converted.
 FALSE_UTC_MARKS = (".000Z", "Z")
+# More than this share of the offers unreadable: the format, not the offers, is wrong.
+MOST = 0.5
+NO_PRICE = "Kombo gave no price for this trip"
 
 Kind = Literal["train", "bus", "flight"]
 
@@ -36,8 +39,19 @@ def local_time(stamp: Any) -> Any:
     return stamp
 
 
+def readable(offer: Any) -> bool:
+    """Whether an offer has what a trip cannot be shown without. The currency is needed only
+    with a price: a train Kombo does not price may come without one."""
+    if not isinstance(offer, dict):
+        return False
+    needed = ["departureTime", "arrivalTime"]
+    if offer.get("priceAmount") is not None:
+        needed.append("currency")
+    return all(offer.get(key) for key in needed)
+
+
 def trip(offer: dict[str, Any]) -> dict[str, Any]:
-    return {
+    found = {
         "price": offer.get("priceAmount"),
         "currency": offer.get("currency"),
         "departs": local_time(offer.get("departureTime")),
@@ -50,6 +64,9 @@ def trip(offer: dict[str, Any]) -> dict[str, Any]:
         "to_station": offer.get("arrivalStation"),
         "book_url": offer.get("bookUrl"),
     }
+    if found["price"] is None:
+        found["price_note"] = NO_PRICE
+    return found
 
 
 def trips_of(result: dict[str, Any]) -> dict[str, Any]:
@@ -58,6 +75,8 @@ def trips_of(result: dict[str, Any]) -> dict[str, Any]:
     An answer without the trip list is an error, never an empty list: "no list" must not read
     as "no trains". When Kombo said why (a place it could not find), the error quotes it; an
     answer with no words, or one that announces trips it does not carry, is a format change.
+    So is one where no offer has a price field, or most lack a main field; fewer of those are
+    left out and counted.
     With no trips, Kombo's words are kept: they name the places it read the city names as.
     """
     said = " ".join(result_text(result).split())
@@ -67,21 +86,37 @@ def trips_of(result: dict[str, Any]) -> dict[str, Any]:
         raise McpFailure(f'Kombo gave no trip list and said: "{said}"')
     if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
         raise McpFailure("Kombo's answer has no trip list; its format may have changed")
-    trips = sorted(
-        (trip(offer) for offer in payload["offers"] if isinstance(offer, dict)),
-        key=lambda found: str(found["departs"]),
-    )
+    offers = payload["offers"]
+    if not offers and isinstance(announced, int) and announced > 0:
+        raise McpFailure(
+            f"Kombo announced {announced} trips and sent an empty list; its format may have changed"
+        )
+    if offers and not any(isinstance(offer, dict) and "priceAmount" in offer for offer in offers):
+        raise McpFailure("None of Kombo's offers has a price field; its format may have changed")
+    usable = [offer for offer in offers if readable(offer)]
+    left_out = len(offers) - len(usable)
+    if left_out > MOST * len(offers):
+        raise McpFailure(
+            f"{left_out} of Kombo's {len(offers)} offers have no departure, arrival or "
+            "currency; its format may have changed"
+        )
+    trips = sorted((trip(offer) for offer in usable), key=lambda found: str(found["departs"]))
     found = {
         "origin": payload.get("departure"),
         "destination": payload.get("arrival"),
         "date": payload.get("date"),
         "count": len(trips),
-        "capped": len(trips) >= RESULT_CAP,
+        "capped": len(offers) >= RESULT_CAP,
         "times": "local time at the station",
         "passengers": "one adult, one way",
         "results_url": payload.get("resultsUrl"),
         "trips": trips,
     }
+    if left_out:
+        found["left_out"] = (
+            f"{left_out} of {len(offers)} trips left out: no departure, arrival or currency "
+            "could be read"
+        )
     if not trips and said:
         found["kombo_said"] = said
     return found
@@ -125,6 +160,7 @@ def search_trips(
     as HH:MM. At most 25 trips come back; when `capped` is true there are more, and a narrower
     time window shows them. Times are local to the station. `origin` and `destination` in the
     answer are the places Kombo read the names as: check they are the ones asked.
+    `left_out` counts trips that could not be read; `price_note` marks a train with no price.
     """
     session = open_session(KOMBO)
     try:
