@@ -1,0 +1,11 @@
+Left out for privacy (7):
+  line 68: 'note' sub-line dropped, its item stays: looks like a document or ID number
+  line 69: whole item dropped (the hit is in the item line): looks like a street address
+  line 82: whole item dropped (the hit is in the item line): mentions a booking reference
+  line 93: 'note' sub-line dropped, its item stays: has a long number (document, card or phone)
+  line 92: 'link' sub-line dropped, its item stays: the link carries a booking or personal parameter
+  line 56: whole option dropped (the hit is in 'Verdict'): looks like a street address
+  line 126: open question dropped: looks like payment details
+Notes (2):
+  line 80: no [kind] on this item, shown with the neutral icon
+  line 104: unknown kind [taxi], shown with the neutral icon
