@@ -40,10 +40,11 @@ Steps:
            public, or that has a bracket followed by what could be a date: it could name a
            second source. A link to viator, mozio or kombo is left out wherever it is in a
            link field; links to Google Maps pass, but a `Google Maps` row keeps only a
-           directions link, and only with no price. Two price lines CLAUDE.md prescribes are
-           not read yet and are left out (issue #67): "(Booking.com, read by the owner,
-           <date>)" and the fuel line, "(MIMIT open data, prices of <date> at 08:00, read
-           <date>)". Free text is not read for sources.
+           directions link, and only with no price. The two other price lines CLAUDE.md
+           prescribes are read and judged by the same table: the fuel line, "(MIMIT open data,
+           prices of <date> at 08:00, read <date>)", is shown with the date it was read, and
+           "(Booking.com, read by the owner, <date>)" is left out, since Booking.com is not
+           in the table. Free text is not read for sources.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
@@ -272,7 +273,6 @@ from trip_page import (
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
-    PRICE_LINE,
     TEXT_RULES,
     URL,
     FieldFault,
@@ -285,6 +285,7 @@ from trip_page import (
     first_url,
     fold,
     link_label,
+    match_price,
     output_refusal,
     parse,
     parse_subsections,
@@ -556,6 +557,10 @@ SOURCES = (
     Source("Transitous", Publication.PUBLIC),
     Source("Apify Actor polyglot-data", Publication.PUBLIC),
     Source("Apify Actor phantom-x64", Publication.PUBLIC),
+    # Open data: "Licenza: IODL 2.0", on the ministry's page of the dataset (read 2026-12-30),
+    # https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti
+    # It may be published naming the source, which the site shows next to every price.
+    Source("MIMIT open data", Publication.PUBLIC),
     Source("Viator", Publication.NOT_PUBLIC, "its terms have not been read", ("viator",)),
     Source(
         "Mozio",
@@ -1614,7 +1619,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
         return None
-    match = PRICE_LINE.match(safe.text)
+    match = match_price(safe.text)
     refused = source_refusal(match.group("source").strip() if match else None)
     if match and not refused:
         # As written, addresses and all: the source's own bracket is the line's last.

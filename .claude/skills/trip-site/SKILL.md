@@ -33,7 +33,10 @@ details, a booking reference or a street address is left out and reported.
 A price is on the page only when `SOURCES` in `scripts/trip_site.py` lists its source as public.
 A price is left out, with its link, when its source is not public (Viator, Mozio, Google Maps,
 Kombo), is not in the table (an official site, a new source, `Viator.com`) or cannot be read (a
-price line not written `<price> (<source>, searched <date>)`). So is a price that names a source
+price line not written `<price> (<source>, searched <date>)`). Two other forms are read, exactly
+as `CLAUDE.md` writes them: the ministry's fuel price, `(MIMIT open data, prices of <date> at 08:00,
+read <date>)`, is shown with the date it was read; the owner's `(Booking.com, read by the owner,
+<date>)` is left out, since Booking.com is not in the table. Also left out is a price that names a source
 that is not public, or that has a bracket followed by what could be a date (`(2 noches, del
 2027-03-12 al 2027-03-14)`, or a second price's source): write one price and one source. The item
 or option stays and the report says why under "Notes". A link to Viator, Mozio or Kombo is left

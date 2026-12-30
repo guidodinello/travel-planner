@@ -716,10 +716,10 @@ cover it.
   `<price> (<source>, searched <date>)`, with the source's name as the table has it, one
   price and one source a line: a bracket followed by what could be a date, ahead of the
   source's own, takes the price out, so write no date after a bracket there, a stay's dates
-  included. Two forms this file prescribes
-  cannot be read yet and are left out of the site (issue #67): `(Booking.com, read by the
-  owner, <date>)` and the fuel line, `(MIMIT open data, prices of <date> at 08:00, read
-  <date>)`. Keep writing them as this file says. Links to Google Maps pass; a `Google Maps`
+  included. Two other forms are read, written exactly as this file says: the fuel line,
+  `(MIMIT open data, prices of <date> at 08:00, read <date>)`, is shown with the date it was
+  read; `(Booking.com, read by the owner, <date>)` is left out with its link, because
+  Booking.com is not in `SOURCES`. Links to Google Maps pass; a `Google Maps`
   row keeps only a directions link, and only with no price. Never rewrite a source's name,
   or move a price into free text, to get it onto the site.
 - Wanderlog is a view of the trip, not the store. A confirmed trip file is created there

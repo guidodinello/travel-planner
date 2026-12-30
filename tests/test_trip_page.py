@@ -812,3 +812,45 @@ def test_a_day_is_not_compared_with_a_trip_of_one_date():
     text = trip("- [flight] Vuelo\n").replace("2027-03-12 to 2027-03-20 (fixed)", "2027-03-01")
 
     assert not lines_about(build(text)[1], 9)
+
+
+BOOKING_PRICE = "180 EUR por 3 días (Booking.com, read by the owner, 2026-12-16)"
+FUEL_PRICE = (
+    "1.879 EUR per litre, petrol self-service, typical in Siena "
+    "(MIMIT open data, prices of 2026-12-15 at 08:00, read 2026-12-16)"
+)
+
+
+@pytest.mark.parametrize("price", ["12 EUR en la puerta", "51 EUR (Kiwi)", "51 EUR (2026-12-16)"])
+def test_a_price_with_no_source_or_date_is_shown_as_written_and_reported_once(price):
+    page, report = build(trip(f"- [activity] Museo\n  - price: {price}\n"))
+
+    assert f'<p class="price">{price}</p>' in page
+    [entry] = lines_about(report, 11)
+    assert "no source and search date can be read" in entry
+    assert price not in entry
+
+
+@pytest.mark.parametrize("price", [BOOKING_PRICE, FUEL_PRICE])
+def test_the_two_other_price_lines_are_shown_as_written_with_nothing_to_report(price):
+    page, report = build(trip(f"- [car] Auto\n  - price: {price}\n"))
+
+    assert f'<p class="price">{price}</p>' in page
+    assert not lines_about(report, 11)
+
+
+@pytest.mark.parametrize(
+    ("source", "searched", "reported"),
+    [("Kiwi", "2026-12-16", 0), ("", "2026-12-16", 1), ("Kiwi", "", 1), ("Kiwi", "ayer", 1)],
+)
+def test_an_option_with_a_price_and_no_source_or_date_is_reported(source, searched, reported):
+    flights = (
+        "## Flights\n\n| Route | Price | Source | Searched |\n|---|---|---|---|\n"
+        f"| MVD a MAD | 900 USD | {source} | {searched} |\n\n**Decision:** open\n\n"
+    )
+    page, report = build(trip().replace("## Budget", flights + "## Budget"))
+
+    assert "900 USD" in page
+    entries = lines_about(report, 15)
+    assert len(entries) == reported
+    assert all("no source and search date can be read" in entry for entry in entries)

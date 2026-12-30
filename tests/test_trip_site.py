@@ -3065,6 +3065,7 @@ def test_a_price_whose_source_is_not_public_is_left_out_with_its_link(atlas, sou
         "Transitous",
         "Apify Actor polyglot-data",
         "Apify Actor phantom-x64",
+        "MIMIT open data",
     ],
 )
 def test_a_price_from_a_public_source_is_shown_with_its_link(atlas, source):
@@ -3083,7 +3084,10 @@ def test_a_price_from_a_public_source_is_shown_with_its_link(atlas, source):
     [
         "51 EUR (Viator)",
         "12 EUR en la puerta",
-        "51 EUR (Booking.com, read by the owner, 2026-12-16)",
+        # Close to the two other forms, and neither.
+        "51 EUR (Kiwi, read by the owner, 2026-12-16)",
+        "51 EUR (Booking.com, read by Ana, 2026-12-16)",
+        "1.879 EUR per litre (MIMIT open data, prices of 2026-12-15, read 2026-12-16)",
         "51 EUR ref 40123456789 (Kiwi, searched 2026-12-16)",  # the privacy screen drops it
     ],
 )
@@ -3096,6 +3100,47 @@ def test_a_price_line_whose_source_cannot_be_read_is_left_out_with_its_link(atla
     written = json.dumps(data)
     assert "EUR" not in written and OFFER not in written
     assert re.search(r"line \d+: 'link' sub-line left out with its price, its item stays", report)
+
+
+def test_the_fuel_price_line_is_shown_with_its_source_and_the_date_it_was_read(atlas):
+    price = (
+        "1.879 EUR per litre, petrol self-service, typical in Siena "
+        "(MIMIT open data, prices of 2026-12-15 at 08:00, read 2026-12-16)"
+    )
+    data, report = run(offers(items=museum(price)), atlas)
+
+    assert first_item(data)["price"] == {
+        "amount": "1.879 EUR per litre, petrol self-service, typical in Siena",
+        "source": "MIMIT open data",
+        "searched": "2026-12-16",
+        "converted": None,
+    }
+    assert first_item(data)["link"] == OFFER
+    assert "price" not in report
+
+
+def test_a_fuel_price_in_a_table_is_shown_with_its_source(atlas):
+    [option] = run(offers(row("MIMIT open data")), atlas)[0]["options"]
+
+    assert (option["price"], option["source"]) == ("51 EUR", "MIMIT open data")
+
+
+def test_the_booking_price_line_is_read_and_left_out_because_its_source_is_not_public(atlas):
+    price = "51 EUR (Booking.com, read by the owner, 2026-12-16)"
+    data, report = run(offers(items=museum(price)), atlas)
+
+    assert first_item(data)["price"] is first_item(data)["link"] is None
+    assert f"source 'Booking.com' {NOT_LISTED}" in report
+    assert "51 EUR" not in json.dumps(data)
+
+
+def test_a_booking_price_through_blue_pillow_is_still_public(atlas):
+    price = (
+        "163 USD for 3 nights, Booking.com through Blue Pillow (Blue Pillow, searched 2026-12-16)"
+    )
+    data, _ = run(offers(items=museum(price)), atlas)
+
+    assert first_item(data)["price"]["source"] == "Blue Pillow"
 
 
 @pytest.mark.parametrize("source", ["", "**", "https://example.com/horario"])

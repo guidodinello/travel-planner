@@ -1007,6 +1007,19 @@ PRICE_LINE = re.compile(
     r"(?:searched|read|buscado(?: el)?|le[ií]do(?: el)?)\s+(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
     re.IGNORECASE,
 )
+# The two other price lines CLAUDE.md prescribes, exactly as it writes them: a price the owner
+# read on Booking.com, and a fuel price, whose search date is the day it was read. The offline
+# page shows both as written.
+OWNER_PRICE_LINE = re.compile(
+    r"^(?P<amount>.+?)\s*\((?P<source>Booking\.com),\s*read by the owner,\s*"
+    r"(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
+    re.IGNORECASE,
+)
+FUEL_PRICE_LINE = re.compile(
+    r"^(?P<amount>.+?)\s*\((?P<source>MIMIT open data),\s*"
+    r"prices of\s+\d{4}-\d{2}-\d{2}\s+at\s+08:00,\s*read\s+(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
+    re.IGNORECASE,
+)
 AMOUNT = re.compile(rf"^(?P<number>\d[\d.,]*)\s*(?P<currency>{_CUR})\b")
 SEPARATORS = re.compile(r"[;:(]")
 PARTY_SPLIT = re.compile(r",|\by\b|\be\b|\band\b")
@@ -1034,6 +1047,11 @@ COUNTED_PART = re.compile(
     rf"(?:\s+de\s+{NUMBER}\s+años?)?",
     re.IGNORECASE,
 )
+
+
+def match_price(text: str) -> re.Match[str] | None:
+    """A price line's `amount`, `source` and `date`, in any of the forms CLAUDE.md prescribes."""
+    return PRICE_LINE.match(text) or OWNER_PRICE_LINE.match(text) or FUEL_PRICE_LINE.match(text)
 
 
 def long_date(day: date, year: bool = True) -> str:
@@ -1214,9 +1232,14 @@ def inline(text: str) -> str:
     return "".join(out)
 
 
+NO_SOURCE = "no source and search date can be read from this price, shown as written"
+
+
 def price_html(price: Line, report: Report) -> str:
     match = PRICE_LINE.match(price.text)
     searched = parse_date(match.group("date")) if match else None
+    if not match_price(price.text):
+        report.note(price.number, NO_SOURCE)
     if match and searched is None:
         report.note(price.number, "the price line's date does not exist, shown as written")
     if not match or searched is None:
@@ -1260,7 +1283,7 @@ def day_html(day: Day, report: Report) -> str:
     )
 
 
-def option_html(option: Option) -> str:
+def option_html(option: Option, report: Report) -> str:
     cells = option.cells
     plain = [value for name, value in cells.items() if name not in SPECIAL_COLUMNS and value]
     body = []
@@ -1271,6 +1294,8 @@ def option_html(option: Option) -> str:
     if cells.get(COL_PRICE):
         source = cells.get(COL_SOURCE, "")
         searched = parse_date(cells.get(COL_SEARCHED, ""))
+        if not source or not searched:
+            report.note(option.line, NO_SOURCE)
         detail = " · ".join(
             part
             for part in (source, f"buscado el {short_date(searched)}" if searched else "")
@@ -1285,13 +1310,13 @@ def option_html(option: Option) -> str:
     return f'<div class="option">{"".join(body)}</div>'
 
 
-def todo_html(trip: Trip) -> str:
+def todo_html(trip: Trip, report: Report) -> str:
     parts = []
     for comparison in trip.comparisons:
         parts.append(f"<h3>{esc(comparison.label)}: falta elegir</h3>")
         if comparison.options:
             parts.append('<p class="lead">Estas son las opciones que estamos mirando:</p>')
-            parts += [option_html(option) for option in comparison.options]
+            parts += [option_html(option, report) for option in comparison.options]
         else:
             parts.append("<p>Todavía no hay opciones anotadas.</p>")
     if trip.questions:
@@ -1341,7 +1366,7 @@ def render(screened: Screened, report: Report) -> str:
         f'<header class="hero"><h1>{esc(title)}</h1><p class="when">{esc(when)}</p>'
         f'<dl class="facts">{facts_html}</dl></header>\n'
         f"<section><h2>Día por día</h2>{days}</section>\n"
-        f"{todo_html(trip)}\n"
+        f"{todo_html(trip, report)}\n"
         f"<footer>{footer_html}</footer>\n</main>\n</body>\n</html>\n"
     )
 
