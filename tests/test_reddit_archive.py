@@ -19,6 +19,7 @@ from fastmcp.exceptions import ToolError
 from reddit_archive import (
     ARCHIVE,
     BUDGET_S,
+    FETCH_THREAD,
     Net,
     RateLimited,
     Reply,
@@ -1308,12 +1309,16 @@ def test_no_answer_outlasts_its_time_limit(local: Local, answer: Callable) -> No
     local.answer = answer
     started = time.monotonic()
 
-    with pytest.raises(Unreachable, match="timed out") as caught:
+    with pytest.raises(Unreachable, match="timed out"):
         http_fetch(local.url, 0.3)
 
     assert time.monotonic() - started < 1.5
-    caught.value.worker.join(0.5)
-    assert not caught.value.worker.is_alive(), "the request given up is still open"
+    # By name, not through the error: when the socket's own limit ends first, the request is
+    # already over and the error carries no thread.
+    left = [worker for worker in threading.enumerate() if worker.name == FETCH_THREAD]
+    for worker in left:
+        worker.join(0.5)
+    assert not any(worker.is_alive() for worker in left), "the request given up is still open"
 
 
 def test_a_secure_connection_that_never_opens_ends_too() -> None:

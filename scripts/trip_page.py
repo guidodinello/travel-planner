@@ -821,6 +821,31 @@ PRICE_LINE = re.compile(
 )
 AMOUNT = re.compile(rf"^(?P<number>\d[\d.,]*)\s*(?P<currency>{_CUR})\b")
 SEPARATORS = re.compile(r"[;:(]")
+PARTY_SPLIT = re.compile(r",|\by\b|\be\b|\band\b")
+# The numbers `Travellers` may spell out; a count or an age is one of these or digits.
+NUMBER_WORDS = {
+    "un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5,
+    "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}  # fmt: skip
+NUMBER = rf"(?:\d+|\b(?:{'|'.join(NUMBER_WORDS)})\b)"
+ANY_NUMBER = re.compile(NUMBER, re.IGNORECASE)
+# Words for people in `Travellers`. The first count one kind of traveller. The second count the
+# whole party, so they may include the others. The third name a group of unstated size.
+PERSON_WORDS = (
+    r"adult[oa]s?|adults?|niñ[oa]s?|nen[ea]s?|chic[oa]s?|hij[oa]s?|menor(?:es)?|adolescentes?|"
+    r"beb[eé]s?|infantes?|child(?:ren)?|kids?|bab(?:y|ies)|infants?|teen(?:ager)?s?"
+)
+PARTY_TOTAL_WORDS = r"personas?|viajer[oa]s?|pasajer[oa]s?|people|persons?|travell?ers?"
+GROUP_WORDS = r"familias?|parejas?|family|families|couples?"
+PEOPLE_WORD = re.compile(
+    rf"\b(?:{PERSON_WORDS}|{PARTY_TOTAL_WORDS}|{GROUP_WORDS})\b", re.IGNORECASE
+)
+# One part of a counted party: '2 adultos', '1 niña de 8 años', '4 personas'.
+COUNTED_PART = re.compile(
+    rf"({NUMBER})\s+(?:{PERSON_WORDS}|(?P<total>{PARTY_TOTAL_WORDS}))"
+    rf"(?:\s+de\s+{NUMBER}\s+años?)?",
+    re.IGNORECASE,
+)
 
 
 def long_date(day: date, year: bool = True) -> str:
@@ -861,27 +886,51 @@ def parse_number(text: str) -> float | None:
     return None
 
 
+def number_value(text: str) -> int:
+    """Digits, or one of `NUMBER_WORDS`, as a number."""
+    return NUMBER_WORDS.get(text.casefold()) or int(text)
+
+
 def traveller_count(text: str) -> int:
-    """How many people travel: the numbers written before the names, else the names."""
-    head = SEPARATORS.split(text, maxsplit=1)[0]
-    numbers = [int(n) for n in re.findall(r"\d+", head)]
-    if numbers:
-        return sum(numbers)
-    names = [name for name in re.split(r",|\by\b|\band\b", text) if name.strip()]
-    return len(names) if text.strip() else 0
+    """How many people travel, or 0 when the text does not say it clearly.
+
+    A number is digits or a word from `un` to `diez`. Read before the first `;`, `:` or `(`:
+    a bare number, or parts such as `2 adultos` and `una niña de 8 años`. A count of the whole
+    party (`4 personas`) stands only on its own. Names are counted when the text holds no such
+    number and no word for people.
+    """
+    head = SEPARATORS.split(text, maxsplit=1)[0].strip(" .")
+    if ANY_NUMBER.fullmatch(head):
+        return number_value(head)
+    if not ANY_NUMBER.search(head) and not PEOPLE_WORD.search(head):
+        if ANY_NUMBER.search(text) or PEOPLE_WORD.search(text):
+            return 0
+        return len([name for name in PARTY_SPLIT.split(text) if name.strip()])
+    parts = [part.strip(" .") for part in PARTY_SPLIT.split(head) if part.strip(" .")]
+    counted = [match for part in parts if (match := COUNTED_PART.fullmatch(part))]
+    if len(counted) != len(parts) or (len(parts) > 1 and any(m["total"] for m in counted)):
+        return 0
+    return sum(number_value(match[1]) for match in counted)
+
+
+def read_total(total: str) -> tuple[float, str] | None:
+    """The amount and currency of a budget total such as '2400 USD', or None if unclear."""
+    match = AMOUNT.match(total.strip())
+    if not match or match.end() != len(total.strip()):
+        return None
+    number = parse_number(match.group("number"))
+    return None if number is None else (number, match.group("currency"))
 
 
 def per_person(total: str, travellers: str) -> str:
     """'800 USD' from the budget total and the travellers, or nothing if either is unclear."""
-    match = AMOUNT.match(total.strip())
+    amount = read_total(total)
     count = traveller_count(travellers)
-    if not match or count <= 0 or match.end() != len(total.strip()):
+    if amount is None or count <= 0:
         return ""
-    number = parse_number(match.group("number"))
-    if number is None:
-        return ""
+    number, currency = amount
     each = f"{round(number / count):,}".replace(",", ".")
-    return f"{each} {match.group('currency')}"
+    return f"{each} {currency}"
 
 
 # --------------------------------------------------------------------------------------
@@ -985,11 +1034,13 @@ def inline(text: str) -> str:
     return "".join(out)
 
 
-def price_html(text: str) -> str:
-    match = PRICE_LINE.match(text)
-    if not match:
-        return f'<p class="price">{inline(text)}</p>'
-    searched = date.fromisoformat(match.group("date"))
+def price_html(price: Line, report: Report) -> str:
+    match = PRICE_LINE.match(price.text)
+    searched = parse_date(match.group("date")) if match else None
+    if match and searched is None:
+        report.note(price.number, "the price line's date does not exist, shown as written")
+    if not match or searched is None:
+        return f'<p class="price">{inline(price.text)}</p>'
     source = f"{match.group('source').strip()} · buscado el {short_date(searched)}"
     return (
         f'<p class="price">{inline(match.group("amount"))}'
@@ -1002,7 +1053,7 @@ def icon(kind: Kind) -> str:
     return f'<span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true">{shape}</svg></span>'
 
 
-def item_html(item: Item) -> str:
+def item_html(item: Item, report: Report) -> str:
     when = f"{item.start} a {item.end}" if item.end else item.start
     meta = " · ".join(part for part in (KINDS[item.kind][0], when) if part)
     body = []
@@ -1010,19 +1061,19 @@ def item_html(item: Item) -> str:
         body.append(f'<p class="meta">{esc(meta)}</p>')
     body.append(f'<p class="title">{inline(item.title)}</p>')
     if item.price:
-        body.append(price_html(item.price.text))
+        body.append(price_html(item.price, report))
     body += [f'<p class="note">{inline(note.text)}</p>' for note in item.notes]
     if item.link:
         body.append(anchor(item.link.text, f"Ver en {host(item.link.text)}", "link"))
     return f'<li class="item">{icon(item.kind)}<div>{"".join(body)}</div></li>'
 
 
-def day_html(day: Day) -> str:
+def day_html(day: Day, report: Report) -> str:
     if day.when:
         label = f"{WEEKDAYS[day.when.weekday()].capitalize()} {long_date(day.when, year=False)}"
     else:
         label = day.label
-    items = "".join(item_html(item) for item in day.items)
+    items = "".join(item_html(item, report) for item in day.items)
     return (
         f'<article class="day"><h3><span class="daynum">Día {esc(day.number)}</span>'
         f'{esc(label)}</h3><ol class="items">{items}</ol></article>'
@@ -1077,18 +1128,20 @@ def render(screened: Screened, report: Report) -> str:
     title = trip.title.text or "Nuestro viaje"
     each = per_person(trip.total.text, trip.travellers.text)
     if not each:
-        report.note(
-            trip.total.number,
-            "estimated total per person shown as 'a definir': it needs a Budget **Total** "
-            "estimate like '2400 USD' and a number of travellers",
-        )
+        if read_total(trip.total.text):
+            line = trip.travellers.number
+            needs = "a number of travellers in Travellers, like '2 adultos, 1 niña'"
+        else:
+            line = trip.total.number
+            needs = "a Budget **Total** estimate like '2400 USD' and a number of travellers"
+        report.note(line, f"estimated total per person shown as 'a definir': it needs {needs}")
     facts = [
         ("Viajan", trip.travellers.text or "A definir"),
         ("Estimado por persona", each or "A definir"),
     ]
     facts_html = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in facts)
     when = date_range(trip.dates.text) if trip.dates.text else "Fechas a definir"
-    days = "".join(day_html(day) for day in trip.days) or (
+    days = "".join(day_html(day, report) for day in trip.days) or (
         '<p class="empty">Todavía no armamos el plan día por día.</p>'
     )
     updated = parse_date(trip.updated.text)
