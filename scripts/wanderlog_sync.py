@@ -552,7 +552,10 @@ def preview(plan: Plan, state: State, report: Report) -> str:
             "Wanderlog placed it. A second --apply shows the place each name matched and stops; "
             "a third adds the items."
         )
-    out += [f"Changed since the last sync: {entry}" for entry in stale(plan, state)]
+    if plan.unread:  # what was sent from a day left out would pass for removed
+        out.append("Not compared with the last sync: part of the day plan could not be read.")
+    else:
+        out += [f"Changed since the last sync: {entry}" for entry in stale(plan, state)]
     out.append(report.text())
     return "\n".join(out)
 

@@ -197,6 +197,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
 4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
    say what it was and whether it is really sensitive (it belongs in no trip file, or only under
    "Booked by the owner") or a false alarm (reword the line in the trip file and render again).
+   `day N is left out whole` means that the page lacks that day, because of a line in it that is
+   not written as the template writes it: fix the lines the report names and render again.
    Then say which prices and links were left out for their source, and why. Never rewrite a
    source's name or move a price into free text to get it onto the page.
    Then ask the owner about **each** line under `Check before sharing (N):`, one at a time:

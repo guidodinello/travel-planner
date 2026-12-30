@@ -3559,23 +3559,18 @@ def test_the_filled_template_gives_the_site_no_line_about_what_cannot_be_read(at
 
 
 @pytest.mark.parametrize(
-    "heading", ["### Day 2: 2027-03-13", "#### Day 2, 2027-03-13", "Day 2, 2027-03-13"]
+    "line", ["### Day 2: 2027-03-13", "Day 2, 2027-03-13", "* [ferry] Cruce", "  - hotel: Casa B"]
 )
-def test_the_items_of_a_mistyped_day_are_on_no_day_of_the_site(atlas, heading):
-    days = f"### Day 1, 2027-03-12\n\n- [bus] Uno\n\n{heading}\n\n- [bus] Dos\n"
+def test_a_day_with_a_line_that_is_not_read_is_not_on_the_site(atlas, line):
+    price = "  - price: 59 EUR (Ferryhopper, searched 2026-12-16)"
+    days = (
+        f"### Day 1, 2027-03-12\n\n- [bus] Uno\n{line}\n{price}\n\n"
+        "### Day 3, 2027-03-14\n\n- [bus] Tres\n"
+    )
     data, report = run(trip(LISBOA_STOP, days=days), atlas)
 
-    assert [[item["title"] for item in day["items"]] for day in data["days"]] == [["Uno"]]
-    assert report.count("up to the next day") == 1
-
-
-def test_a_bullet_that_is_not_read_does_not_give_its_price_to_the_item_above(atlas):
-    items = museum() + "* [ferry] Cruce\n  - price: 59 EUR (Ferryhopper, searched 2026-12-16)\n"
-    data, report = run(offers(items=items), atlas)
-
-    assert len(data["days"][0]["items"]) == 1
-    assert first_item(data)["price"] is None and first_item(data)["link"] == OFFER
-    assert report.count("with the lines under it") == 1
+    assert [[item["title"] for item in day["items"]] for day in data["days"]] == [["Tres"]]
+    assert report.count("day 1 is left out whole") == 1
 
 
 def test_an_extra_cell_never_shows_the_private_verdict_as_a_title(atlas):

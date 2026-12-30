@@ -1,8 +1,9 @@
-"""The rule of "Day by day": a line is read as the template writes it, or it is unread.
+"""The rule of "Day by day": a day is read whole or it is left out whole.
 
-An unread line is reported, stops the Wanderlog sync and never moves what is under it to another
-item. These tests change every line of a well-written plan in every way listed here, and check the
-opposite too: no valid line is taken for a mistake. Every trip is invented.
+A line is read when it is written as the template writes it. A day with any other line in it is
+left out, named, and stops the Wanderlog sync. These tests change every line of a well-written
+plan in every way listed here, and check the opposite too: no valid line is taken for a mistake.
+Every trip is invented.
 """
 
 import re
@@ -101,64 +102,68 @@ def read(text: str) -> tuple[Trip, Report]:
     return parse(text, report), report
 
 
-def details(item: Item) -> set[str]:
-    """What hangs from an item: its price, link, notes, place and check-out."""
-    lines = (item.price, item.link, item.place, item.checkout, *item.notes)
-    return {line.text.strip() for line in lines if line}
+def content(trip: Trip) -> dict[str, tuple]:
+    """What each day says, by its date, with no line numbers."""
 
+    def item_content(item: Item) -> tuple:
+        lines = (item.price, item.link, item.place, item.checkout, *item.notes)
+        texts = tuple(line and line.text.strip() for line in lines)
+        return (item.start, item.end, item.kind, item.title, texts)
 
-def owners(trip: Trip) -> dict[str, tuple[str, str]]:
-    """The day and the title of the item each detail is under."""
     return {
-        detail: (str(day.when), item.title)
-        for day in trip.days
-        for item in day.items
-        for detail in details(item)
+        str(day.when): (day.number, day.label, *map(item_content, day.items)) for day in trip.days
     }
 
 
-def meaning(trip: Trip) -> list:
-    """The days with no line numbers."""
+CLEAN = content(read(PLAN)[0])
+ONE, TWO, THREE = CLEAN  # the dates of the three days
+UNDER_TWO = "  - price: 103 EUR (Kiwi, searched 2026-12-03)"  # a line of day 2's first item
+LAST_OF_TWO = "- 18:00 [car] Vuelta"  # day 2's second item
+
+
+def left_out(text: str, *days: str) -> list[int]:
+    """Check that the plan lacks exactly these days, each named in the report, and that the
+    others are as they were. Returns the lines that are not read, each with its own report line."""
+    trip, report = read(text)
+    assert content(trip) == {day: said for day, said in CLEAN.items() if day not in days}
+    for day in days:
+        assert [n for n in report.notes if f"day {CLEAN[day][0]} is left out whole" in n], day
+    about = [int(note.split(":")[0].removeprefix("line ")) for note in report.notes]
+    assert sorted(about) == sorted([*trip.unread, *_headings(text, days)])
+    return list(trip.unread)
+
+
+def _headings(text: str, days: tuple[str, ...]) -> list[int]:
+    lines = text.splitlines()
     return [
-        (str(day.when), day.number, item.start, item.end, item.kind, item.title, details(item))
-        for day in trip.days
-        for item in day.items
+        n for n, line in enumerate(lines, 1) for day in days if re.match(rf"### .*{day}$", line)
     ]
 
 
-CLEAN = read(PLAN)[0]
-OWNERS = owners(CLEAN)
-DAY_OF = {item.title: str(day.when) for day in CLEAN.days for item in day.items}
-
-
 def is_another_value(old: str, new: str) -> bool:
-    """Whether the change is one nobody can tell from what the owner could have meant."""
-    if old.startswith("### ") and re.match(r"\s{2,}- ", new):
-        return True  # a note under an item can name a day
-    # A digit more or less in a day's number, a date or a time that still exist.
-    return re.sub(r"\d", "", old) == re.sub(r"\d", "", new)
+    """Whether only digits changed and the line is still well written: another day, date or time
+    that nobody can tell from a mistake."""
+    well_written = r"### Day \d+, 2027-05-0[1-9]|- \d?\d:\d\d(-\d?\d:\d\d)? \[.*"
+    same = re.sub(r"\d", "", old) == re.sub(r"\d", "", new)
+    return same and bool(re.fullmatch(well_written, new))
 
 
 @pytest.mark.parametrize("number", [n for n in range(FIRST, LAST) if re.search(r"\w", LINES[n])])
-def test_a_changed_line_is_read_the_same_or_is_unread_and_nothing_moves(number):
+def test_after_a_change_to_a_line_each_day_is_the_same_or_left_out_and_named(number):
+    heading = LINES[number] if LINES[number].startswith("### ") else ""
     for line in sorted(changes(LINES[number])):
-        text = "\n".join([*LINES[:number], line, *LINES[number + 1 :]]) + "\n"
-        trip, report = read(text)
-        where = f"line {number + 1} written {line!r}"
-
         if is_another_value(LINES[number], line):
             continue
-        if meaning(trip) != meaning(CLEAN):
-            assert number + 1 in trip.unread, where
-            assert [n for n in report.notes if n.startswith(f"line {number + 1}: ")], where
-        for detail, (day, title) in owners(trip).items():
-            if detail in OWNERS:  # a day whose date can't be read is shown with none
-                assert title == OWNERS[detail][1], f"{where}: {detail} moved to {title}"
-                assert day in (OWNERS[detail][0], "None"), f"{where}: {detail} moved to {day}"
-        for day in trip.days:
-            for item in day.items:
-                if item.title in DAY_OF and day.when:
-                    assert str(day.when) == DAY_OF[item.title], f"{where}: {item.title} moved"
+        trip, report = read("\n".join([*LINES[:number], line, *LINES[number + 1 :]]) + "\n")
+        where = f"line {number + 1} written {line!r}"
+        days = content(trip)
+
+        assert days.items() <= CLEAN.items(), where
+        about = [note for note in report.notes if note.startswith(f"line {number + 1}: ")]
+        assert (len(days) < len(CLEAN)) == (number + 1 in trip.unread) == bool(about), where
+        for day in CLEAN.keys() - days.keys():
+            named = [n for n in report.notes if f"day {CLEAN[day][0]} is left out whole" in n]
+            assert named or heading.endswith(day), f"{where}: {day} is not named"
 
 
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda path: path.stem)
@@ -170,119 +175,222 @@ NOTES = [
     "Día 2: entrada a la torre",
     "Día 2 (opcional)",
     "Día 2 del pase",
-    "Day 2, 2027-05-02",
     "2027-05-04",
-    "21:00 cierra la boletería",
-    "09:00-10:30 desayuno",
     "Lodging",
     "**Lodging**",
-    "Budget: ver la tabla".replace(":", ","),
     "Checkout a las 11",
+    "Checkout 11:00",
+    "Check-out: 11:00",
     "[opcional] subir a la torre",
     "ver [el mapa](https://example.com/mapa)",
+    "Horarios del [bus](https://example.com/h)",
     "#3 del ranking",
     "* con asterisco",
     "1. primero la torre",
     "precio | horario",
 ]
+# Without `note: ` these could be an item or a day of their own.
+ONLY_WITH_ITS_NAME = [
+    "21:00 Cena",
+    "21:00 cierra la boletería",
+    "10:00 abre la boletería",
+    "09:00-10:30 desayuno",
+    "10:00 - 12:00 [flights] AB123",
+    "[ferry] Cruce",
+    "Day 2, 2027-05-02",
+    "Ojo: llevar abrigo",
+    "hotel: Casa B",
+    "price 9 EUR",
+]
 
 
-@pytest.mark.parametrize("note", NOTES)
-@pytest.mark.parametrize("key", ["", "note: "])
-def test_a_note_is_a_note_whatever_it_says(note, key):
-    price = "  - price: 102 EUR (Kiwi, searched 2026-12-02)"
-    trip, report = read(PLAN.replace(price, f"  - {key}{note}\n{price}"))
+@pytest.mark.parametrize(
+    "line",
+    [f"  - {note}" for note in NOTES]
+    + [f"  - note: {note}" for note in NOTES + ONLY_WITH_ITS_NAME]
+    + ["  -  note: llevar agua", "  -  llevar agua"],
+)
+def test_a_remark_is_read_whatever_it_says(line):
+    trip, report = read(PLAN.replace(UNDER_TWO, f"{line}\n{UNDER_TWO}"))
 
     assert trip.unread == () and report.notes == []
-    assert note in owners(trip)
-    assert {k: v for k, v in owners(trip).items() if k != note} == OWNERS
+    remark = re.sub(r"^  -\s+(note: )?", "", line)
+    first, second = trip.days[1].items
+    assert remark in [note.text for note in first.notes]
+    assert first.price and "103 EUR" in first.price.text and second.notes == ()
 
 
-@pytest.mark.parametrize(
-    "wrapped", ["    10:00 y sigue", "  y sigue el 2027-05-02", "\tDía 2, y más"]
-)
-def test_a_wrapped_line_is_unread_and_its_item_keeps_its_price(wrapped):
-    price = "  - price: 103 EUR (Kiwi, searched 2026-12-03)"
-    trip, _ = read(PLAN.replace(price, f"{wrapped}\n{price}"))
-
-    assert len(trip.unread) == 1
-    assert owners(trip) == OWNERS
-
-
-@pytest.mark.parametrize("bullet", ["  * ", "  + ", "  1. ", "\t- ", "  -", "  "])
-def test_the_price_of_an_item_that_is_not_read_never_goes_to_the_one_above(bullet):
-    lost = f"{bullet}10:00 [ferry] Cruce\n    - price: 9 EUR (Kiwi, searched 2026-12-09)\n"
-    trip, _ = read(PLAN.replace("- 18:00 [car]", f"{lost}- 18:00 [car]"))
-
-    assert len(trip.unread) == 1
-    assert owners(trip) == OWNERS
+ITEMS = [
+    "-  10:00 [bus] Traslado",
+    "- 10:00 - 12:00 [flight] AB123",
+    "- 10:00 [activity] Sala ##3",
+    "- 10:00 [activity] Museo, entrada del 2027-05-04",
+    "- 10:00 Visita a [Sintra](https://en.wikipedia.org/wiki/Sintra_(Portugal))",
+    "- Museo [opcional]",
+    "- Check-out",
+    "- Cena en Ramiro",
+    "- ???",
+    "- 🎉",
+    "- 21:00 [taxi] Taxi al hotel",
+]
 
 
-def test_every_line_that_is_not_read_is_named():
-    trip, report = read(
-        PLAN.replace("- 18:00 [car]", "*10:00 Uno\n+11:00 Dos\nTres\n- 18:00 [car]")
-    )
+@pytest.mark.parametrize("line", ITEMS)
+def test_an_item_keeps_its_own_price(line):
+    trip, _ = read(PLAN.replace(LAST_OF_TWO, line))
 
-    assert len(trip.unread) == 3
-    assert [int(re.findall(r"\d+", note)[0]) for note in report.notes] == list(trip.unread)
+    first, second = trip.days[1].items
+    assert trip.unread == ()
+    assert first.price and "103 EUR" in first.price.text
+    assert second.price and "104 EUR" in second.price.text
 
 
-@pytest.mark.parametrize(
-    "heading",
-    ["## 2027-05-02", "## Day2, 2027-05-02", "## **Day 2, 2027-05-02**", "## Segundo tramo"],
-)
-def test_a_section_that_cuts_the_day_plan_in_two_is_unread(heading):
+# Every example of the two reviews of the first versions, and what each leaves out. `{}` is where
+# the line goes: under day 2's first item, above its price.
+UNDER_AN_ITEM = [
+    *(f"  - {remark}" for remark in ONLY_WITH_ITS_NAME),
+    "    10:00 sigue la nota",
+    "    [ojo] sigue la nota",
+    "  y sigue el 2027-05-02",
+    "\tDía 2, y más",
+    "  * 10:00 [ferry] Cruce",
+    "  + 10:00 [ferry] Cruce",
+    "  1. [ferry] Cruce",
+    "  1. 10:00 Museo",
+    " 10:00 Museo",
+    "  21:00 Cena en Ramiro",
+    "\t- 10:00 [ferry] Cruce",
+    "  -10:00 [ferry] Cruce",
+    "  10.00 [ferry] Cruce",
+    "    - price: 90 EUR (Kiwi, searched 2026-12-09)",
+    "*10:00 [ferry] Cruce",
+    "+10:00 [ferry] Cruce",
+    "Una idea suelta.",
+    "**Ojo:** llevar **abrigo**",
+    "* * *",
+    "###",
+    "#### Tarde",
+    "### Sábado",
+    "- 10:00 [lodgin] Casa",
+    "- 10:00 [ferry]",
+    "- price: 90 EUR (Kiwi, searched 2026-12-09)",
+    "- 12:00 [activity] Museo <https://example.com>",
+    "- 12:00 [activity] Museo <a confirmar>",
+    "  - link: <https://example.com/x>",
+    "  - note: ver <a confirmar>",
+]
+
+
+@pytest.mark.parametrize("line", UNDER_AN_ITEM)
+def test_a_line_that_is_not_read_leaves_its_whole_day_out(line):
+    text = PLAN.replace(UNDER_TWO, f"{line}\n{UNDER_TWO}")
+
+    assert left_out(text, TWO) == [text.splitlines().index(line) + 1]
+
+
+DAY_HEADINGS = [
+    "Day 2: 2027-05-02",
+    "Day 2 (2027-05-02)",
+    "**Day 2** 2027-05-02",
+    "- Day 2: 2027-05-02",
+    "- Day 2 2027-05-02",
+    "- **Day 2, 2027-05-02**",
+    "  - Day 2, 2027-05-02",
+    "2027-05-02",
+    "### 2027-05-02",
+    "#### Day 2, 2027-05-02",
+    "###Day 2, 2027-05-02",
+    "##Day 2, 2027-05-02",
+    "# Day 2, 2027-05-02",
+    "## 2027-05-02",
+    "## Day2, 2027-05-02",
+    "## Day 2, 2027-05-02",
+    "## **Day 2, 2027-05-02**",
+    "## Segundo tramo",
+    "### Day 2, 13 de marzo",
+    "### Day 2, 2027-02-30",
+    "### Day 2, 2027-05-02, Sintra",
+    "### Day 2, 2027-05-02 - 10:00 [flight] TP123",
+]
+
+
+@pytest.mark.parametrize("heading", DAY_HEADINGS)
+def test_a_mistyped_day_leaves_itself_and_the_day_above_out(heading):
     text = PLAN.replace("### Day 2, 2027-05-02", heading)
     trip, report = read(text)
 
     number = text.splitlines().index(heading) + 1
+    assert list(content(trip)) == [THREE]
     assert trip.unread == (number,)
-    assert len([n for n in report.notes if n.startswith(f"line {number}: ")]) == 1
+    assert [int(re.findall(r"\d+", note)[0]) for note in report.notes] == [number, FIRST + 2]
+    assert "day 1 is left out whole" in report.notes[1]
 
 
-def test_an_added_section_with_only_text_below_the_day_plan_is_the_owners():
-    trip, report = read(PLAN.replace("## Flights", "## Seguro\n\nPóliza anual.\n\n## Flights"))
+@pytest.mark.parametrize(
+    "section", ["## Day 4\n\n* 10:00 Museo", "## Day 4\n\n1. 10:00 Museo", "## Plan 2027-05-04"]
+)
+@pytest.mark.parametrize("above", ["## Mis notas\n\nTexto.\n\n", "## Flights\n\n"])
+def test_a_section_with_a_day_in_its_name_is_unread_and_leaves_no_day_out(above, section):
+    text = PLAN.replace("## Flights\n", f"{above}{section}\n\n## Flights\n")
+
+    assert left_out(text) == [text.splitlines().index(section.splitlines()[0]) + 1]
+
+
+@pytest.mark.parametrize(
+    "section", ["## Seguro\n\n### Contacto\n\nPóliza anual.", "## Valijas\n\n---\n"]
+)
+def test_an_added_section_with_only_text_below_the_day_plan_is_the_owners(section):
+    trip, report = read(PLAN.replace("## Flights", f"{section}\n\n## Flights"))
 
     assert trip.unread == () and report.notes == []
 
 
-LEFTOVERS = [
-    ("- 18:00 [car] Vuelta", "- 18:00 [car] Vuelta <a confirmar>"),
-    ("- 18:00 [car] Vuelta", "- 18:00 [car] Vuelta <https://example.com/a>"),
-    ("  - link: https://example.com/cuatro", "  - link: <https://example.com/cuatro>"),
-    ("  - note: Aviso tres.", "  - note: ver <a confirmar>"),
-]
+def test_an_added_section_with_a_list_could_be_part_of_the_last_day():
+    text = PLAN.replace("## Flights", "## Valijas\n\n- Una de mano\n\n## Flights")
+
+    assert left_out(text, THREE) == [text.splitlines().index("## Valijas") + 1]
 
 
-@pytest.mark.parametrize("old, new", LEFTOVERS)
-def test_a_line_with_a_leftover_placeholder_is_unread(old, new):
-    text = PLAN.replace(old, new)
-    trip, report = read(text)
+def test_each_line_that_is_not_read_is_named_and_the_day_once():
+    lines = "*10:00 Uno\n+11:00 Dos\nTres\n"
+    text = PLAN.replace(LAST_OF_TWO, lines + LAST_OF_TWO)
 
-    number = text.splitlines().index(new) + 1
-    assert trip.unread == (number,)
-    [note] = report.notes
-    assert note.startswith(f"line {number}: ") and "<...>" in note
-    assert {k: v for k, v in owners(trip).items() if k in OWNERS}.items() <= OWNERS.items()
+    assert len(left_out(text, TWO)) == 3
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "Una línea por ítem.\n`place:` es opcional.\n  Y sigue acá.",
+        "3 dias en Lisboa.",
+        "**Nota:** horarios locales.",
+        "Llegamos el día 1 a la tarde.",
+    ],
+)
+def test_the_explanation_above_the_first_day_is_not_part_of_the_plan(above):
+    trip, report = read(PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,"))
+
+    assert trip.unread == () and report.notes == []
+
+
+@pytest.mark.parametrize("above", ["- 10:00 [bus] Uno", "* Dos", "10:00 Tres", "El 2027-05-01"])
+def test_a_line_of_the_plan_above_the_first_day_is_unread_and_leaves_no_day_out(above):
+    text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
+
+    assert left_out(text) == [text.splitlines().index(above) + 1]
 
 
 def test_the_untouched_template_gives_one_line_for_its_day():
     template = Path(__file__).parents[1] / "trips" / "_template.md"
-    _, report = build(template.read_text(encoding="utf-8"))
+    page, report = build(template.read_text(encoding="utf-8"))
 
     assert len([note for note in report.notes if "<...>" in note]) == 1
+    assert not [note for note in report.notes if "Day" in note or "first day" in note]
 
 
-def test_an_item_with_almost_a_known_kind_is_shown_and_stops_the_sync():
-    trip, report = read(PLAN.replace("[lodging]", "[lodgin]"))
+@pytest.mark.parametrize("line", ["- 10:00 Privado Sosa", "  * nota de Privado Sosa", "### Sosa"])
+def test_the_report_never_quotes_a_line_that_is_not_read(line):
+    text = PLAN.replace(UNDER_TWO, f"{line} <a confirmar>\n{line.replace('- ', '-')}\n{UNDER_TWO}")
+    _, report = read(text)
 
-    assert len(trip.unread) == 1
-    assert "unknown kind" in report.notes[0]
-    assert "Casa azul" in [item.title for day in trip.days for item in day.items]
-
-
-def test_the_explanation_above_the_first_day_is_not_part_of_the_plan():
-    text = "Una línea por ítem.\n`place:` es opcional.\n  Y sigue acá.\n\n### Day 1, 2027-05-01"
-    trip, report = read(PLAN.replace("### Day 1, 2027-05-01", text))
-
-    assert trip.unread == () and report.notes == []
+    assert report.notes and "Sosa" not in report.text()

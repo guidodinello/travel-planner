@@ -44,7 +44,7 @@ GOLDEN = {
     ),
     "template": (
         "04a8b2488e3fa50f9d5abff2a2841a4bbe753d7d02e8ef221605d016225d552d",
-        "0b65e0b978f2f485f3971a27a5cea73fee0f01d38fae47f79642c8df54b3a0a5",
+        "657a1279fc2957f911c786e90901c760d4ddf88352376129b4d5e996e83ed230",
     ),
     "plan-trip-sections": (
         "141abe6edfa34a8c5e6489e69ff2d27d3a40ca8d88c922fe894ac3d4201da9d0",

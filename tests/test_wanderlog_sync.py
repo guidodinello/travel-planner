@@ -1259,7 +1259,10 @@ def test_a_synced_trip_with_a_line_that_cannot_be_read_sends_nothing(
     monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
 
     assert main([str(trip)]) == 0  # the preview is always printed
-    assert "Notes (" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Notes (" in out
+    # The items of a day left out are still in the file: nobody is to delete them in Wanderlog.
+    assert "no longer in the trip file" not in out and "Not compared with the last sync" in out
     assert main([str(trip), "--apply"]) == 2
     err = capsys.readouterr().err
     assert "refused" in err
@@ -1269,14 +1272,15 @@ def test_a_synced_trip_with_a_line_that_cannot_be_read_sends_nothing(
 
 def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(tmp_path, capsys):
     trip = tmp_path / "2027-05-oporto.md"
-    days = ONE_STAY + "### Day 3: 2027-05-03\n- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
+    other = "- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
+    days = f"{ONE_STAY}### Day 2, 2027-05-02\n- [bus] Uno\n### Day 3: 2027-05-03\n{other}"
     trip.write_text(oporto(days), encoding="utf-8")
 
     assert main([str(trip)]) == 2
 
     err = capsys.readouterr().err
     assert "the last stay needs a `checkout" in err
-    assert "line 13: " in err and "up to the next day" in err
+    assert "line 15: " in err and "is read as a day" in err
 
 
 @pytest.mark.parametrize("heading", ["# Wanderlog", "##Tips"])

@@ -794,7 +794,7 @@ def test_dates_that_are_not_understood_are_shown_as_written_and_reported_once(wr
 @pytest.mark.parametrize(
     ("day", "why"),
     [
-        ("2027-02-30", "this day's date does not exist"),
+        ("2027-02-30", "with a date that exists"),
         ("2028-03-12", "this day is outside the trip's dates"),
     ],
 )
@@ -803,7 +803,7 @@ def test_a_day_that_does_not_exist_or_is_outside_the_trip_is_reported_once(day, 
 
     page, report = build(text)
 
-    assert "Vuelo" in page
+    assert ("Vuelo" in page) == (day == "2028-03-12")
     [entry] = lines_about(report, 9)
     assert why in entry
 
@@ -861,152 +861,19 @@ def unread(report) -> list[str]:
     return [note for note in report.notes if not note.startswith("the file has no '## ")]
 
 
-DAY_TWO = (
-    "- 09:00 [activity] Paseo\n{heading}\n- 10:00 [bus] Traslado\n"
-    "### Day 3, 2027-03-14\n- [car] Auto\n"
-)
+def test_a_day_with_a_line_that_is_not_read_is_left_out_of_the_page_whole():
+    days = (
+        "- 09:00 [activity] Paseo\n* 10:00 [ferry] Cruce\n- [bus] Traslado\n"
+        "### Day 3, 2027-03-14\n- [car] Auto\n"
+    )
+    page, report = build(trip(days))
 
-
-@pytest.mark.parametrize(
-    "heading",
-    [
-        "### Day 2: 2027-03-13",
-        "#### Day 2, 2027-03-13",
-        "###Day 2, 2027-03-13",
-        "##Day 2, 2027-03-13",
-        "### 2027-03-13",
-        "### Sábado",
-        "**Day 2, 2027-03-13**",
-        "Day 2, 2027-03-13",
-        "**Día 2: Sintra**",
-        "- **Day 2, 2027-03-13**",
-        "2027-03-13",
-    ],
-)
-def test_a_mistyped_day_leaves_its_items_out_and_never_moves_them_to_another_date(heading):
-    page, report = build(trip(DAY_TWO.format(heading=heading)))
-
-    assert "Paseo" in page and "Auto" in page
-    assert "Traslado" not in page
+    assert "Auto" in page
+    assert not [title for title in ("Paseo", "Cruce", "Traslado") if title in page]
     [entry] = lines_about(report, 11)
-    assert "up to the next day" in entry
-    assert "Traslado" not in report.text() and "Sintra" not in report.text()
-    assert len(unread(report)) == 1
-
-
-def test_a_heading_that_is_not_a_day_says_how_to_keep_its_items():
-    _, report = build(trip(DAY_TWO.format(heading="#### Tarde")))
-
-    assert "write this line as a note or remove it" in lines_about(report, 11)[0]
-
-
-def test_a_day_written_with_two_hashes_is_reported_once_with_the_days_after_it():
-    items = "- [bus] Uno\n## Day 2, 2027-03-13\n- [bus] Dos\n## Day 3, 2027-03-14\n- [bus] Tres\n"
-    page, report = build(trip(items))
-
-    assert "Uno" in page and "Dos" not in page and "Tres" not in page
-    assert len(unread(report)) == 1
-    assert "it ends '## Day by day'" in lines_about(report, 11)[0]
-
-
-@pytest.mark.parametrize(
-    "bullet",
-    [
-        "* 10:00 [ferry] Cruce",
-        "+ 10:00 [ferry] Cruce",
-        "1. [ferry] Cruce",
-        "-10:00 [ferry] Cruce",
-        "– 10:00 [ferry] Cruce",
-        " - 10:00 [ferry] Cruce",
-        "  - 10:00 [ferry] Cruce",
-        "    - [ferry] Cruce",
-        "  - 10:00 [barco] Cruce",
-        "10:00 [ferry] Cruce",
-        "[ferry] Cruce",
-    ],
-)
-def test_an_item_that_cannot_be_read_goes_with_its_lines_and_leaves_its_neighbour_alone(bullet):
-    page, report = build(
-        trip(
-            "- [bus] Traslado\n  - price: 5 EUR (Virail, searched 2026-12-09)\n"
-            f"{bullet}\n  - price: 59 EUR (Ferryhopper, searched 2026-12-09)\n"
-            "  - link: https://example.com/ferry\n- [car] Auto\n"
-        )
-    )
-
-    assert "Traslado" in page and "5 EUR" in page and "Auto" in page
-    assert "Cruce" not in page and "59 EUR" not in page and "example.com/ferry" not in page
-    [entry] = lines_about(report, 12)
-    assert "with the lines under it" in entry
-    assert len(unread(report)) == 1
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        "  * price: 5 EUR",
-        "\t- price: 5 EUR",
-        " - price: 5 EUR",
-        "  -price: 5 EUR",
-        "  price: 5 EUR",
-    ],
-)
-def test_a_line_under_an_item_that_cannot_be_read_is_reported_and_the_item_stays(written):
-    page, report = build(trip(f"- [bus] Traslado\n{written}\n  - note: Sale temprano.\n"))
-
-    assert "Traslado" in page and "Sale temprano." in page
-    assert "5 EUR" not in page and "una nota" not in page
-    [entry] = lines_about(report, 11)
-    assert "its item stays" in entry
-    assert len(unread(report)) == 1
-
-
-def test_a_note_that_starts_with_a_time_or_a_bracket_is_still_a_note():
-    items = "- [bus] Traslado\n  - 10:00 abre la boletería\n  - [sin confirmar] andén 3\n"
-    page, report = build(trip(items))
-
-    assert "abre la boletería" in page and "andén 3" in page
-    assert not unread(report)
-
-
-@pytest.mark.parametrize(
-    "written", ["- price: 5 EUR", "price: 5 EUR", "  + una nota", "  – una nota"]
-)
-def test_a_line_that_could_be_another_item_takes_what_is_under_it(written):
-    page, report = build(trip(f"- [bus] Traslado\n{written}\n  - price: 9 EUR\n- [car] Auto\n"))
-
-    assert "Traslado" in page and "Auto" in page and "9 EUR" not in page
-    assert "with the lines under it" in lines_about(report, 11)[0]
-
-
-def test_loose_text_in_a_day_is_reported_and_rules_and_blank_lines_are_not():
-    page, report = build(
-        trip("- [bus] Traslado\n\nUna idea suelta\ny otra más.\n\n---\n\n* * *\n- [car] Auto\n")
-    )
-
-    assert "Una idea" not in page and "Traslado" in page and "Auto" in page
-    assert [note.split(":")[0] for note in unread(report)] == ["line 12", "line 13"]
-
-
-def test_a_price_under_loose_text_does_not_go_to_the_item_above():
-    page, report = build(
-        trip("- [bus] Traslado\nCena en el puerto\n  - price: 40 EUR (Kiwi, searched 2026-12-09)\n")
-    )
-
-    assert "40 EUR" not in page
-    assert lines_about(report, 11)
-
-
-def test_items_above_the_first_day_are_reported_once():
-    text = trip("- [bus] Traslado\n").replace(
-        "## Day by day\n", "## Day by day\n\nTexto de ayuda.\n\n- [car] Auto\n- [car] Otro\n\n"
-    )
-    page, report = build(text)
-
-    assert "Auto" not in page and "Texto" not in page
-    [entry] = lines_about(report, 12)
-    assert "above the first day" in entry
-    assert len(unread(report)) == 1
+    assert "neither an item" in entry
+    assert "day 1 is left out whole" in lines_about(report, 9)[0]
+    assert len(unread(report)) == 2
 
 
 @pytest.mark.parametrize(
@@ -1344,8 +1211,16 @@ def test_a_row_with_no_pipe_at_its_start_is_named_and_the_others_are_read(last):
     assert len(unread(report)) == 1
 
 
+def test_a_table_whose_header_has_no_pipe_at_its_start_says_so():
+    page, report = build(with_flights(HEADER.removeprefix("|") + RULE + GOOD_ROW))
+
+    assert "900 USD" not in page
+    [entry] = lines_about(report, 14)
+    assert "header has no '|' at its start" in entry and "|---|" not in entry
+
+
 @pytest.mark.parametrize(
-    "written", ["* [ ] ¿Auto?", "- [] ¿Auto?", "  - [ ] ¿Auto?", "-[ ] ¿Auto?"]
+    "written", ["* [ ] ¿Auto?", "- [] ¿Auto?", "  - [ ] ¿Auto?", "-[ ] ¿Auto?", "1. [ ] ¿Auto?"]
 )
 def test_an_open_question_that_is_not_read_is_reported(written):
     text = trip() + f"\n## Open questions\n\n- [x] Hecho\n{written}\n"

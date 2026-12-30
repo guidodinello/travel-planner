@@ -70,6 +70,10 @@ A day item is one line, with optional sub-lines:
    - a false alarm (a word in capitals, a hotel's phone): reword the line in the trip file
      and render again. Never work around the filter by editing the page.
 
+   `day N is left out whole` means that the page lacks that day, because of a line in it that
+   is not written as above: the report names each one. Fix them and render again before the
+   page is handed over.
+
 4. **Hand over** the path of the page, and say that it is a file to send, not a link. Say
    nothing that suggests a booking: the page shows search results.
 

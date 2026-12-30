@@ -873,8 +873,8 @@ def stop_ids(names: list[str]) -> list[str]:
 
 
 def stop_rows(body: list[Line]) -> tuple[list[Option], frozenset[int]]:
-    """The rows of "Stops", with the ones left out for their number of cells in their place: they
-    hold a stop's name and nothing else, and the set has their lines."""
+    """The rows of "Stops", with the ones `read_tables` calls misfits in their place: they hold a
+    stop's name and nothing else, and the set has their lines."""
     rows = {row.line: row for row in parse_table(body)}
     unread = set()
     for table in read_tables(body):

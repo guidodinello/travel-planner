@@ -29,7 +29,7 @@ import subprocess
 import sys
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -293,9 +293,9 @@ class Trip:
     travellers: Line
     total: Line
     days: tuple[Day, ...]
-    # The lines of the day plan that could not be read and took an item, or part of one, with
-    # them. 0 is a "Day by day" that is not in the file. scripts/wanderlog_sync.py sends nothing
-    # while there is one.
+    # The lines of the day plan that could not be read: `days` lacks every day with one. 0 is a
+    # "Day by day" that is not in the file. scripts/wanderlog_sync.py sends nothing while there is
+    # one.
     unread: tuple[int, ...]
     comparisons: tuple[Comparison, ...]
     questions: tuple[Line, ...]
@@ -344,7 +344,8 @@ PLACEHOLDER = re.compile(r"<[A-Za-z][^<>]*>")
 HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
 HEADING3 = re.compile(r"^###\s+(.*?)\s*$")
 DAY_FORM = "'### Day N, yyyy-mm-dd'"
-DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
+DAY = r"(?:Day|Día|Dia)"
+DAY_HEADING = re.compile(rf"^###\s+{DAY}\s+(\d+)\s*(?:,\s*(.*))?$", re.IGNORECASE)
 BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
 # The start of a "Basics" field written another way: another bullet or none, the colon outside
 # the bold, no bold.
@@ -352,9 +353,8 @@ BASIC_LOOSE = re.compile(
     r"^\s*(?:(?:[-+*>]|\d+[.)])\s*)*[*_`]*\s*(?P<name>[^\W\d_][^:=*_`]*?)\s*(?:[*_`]|[:=])"
 )
 SUBS = frozenset(Sub)
-ITEM = re.compile(r"^- (.*)$")
-SUB_INDENT = 2
-SUB_LINE = re.compile(rf"^\s{{{SUB_INDENT},}}- (.*)$")
+ITEM = re.compile(r"^-\s+(.+)$")
+SUB_LINE = re.compile(r"^  -\s+(.+)$")
 SUB_KEYED = re.compile(r"^([A-Za-z]+):(?!:)\s*(.*)$")
 ITEM_HEAD = re.compile(
     r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
@@ -365,15 +365,8 @@ SECTION_LOOSE = re.compile(r"^\s{0,3}#{1,2}(?!#)\s*(?P<name>.*?)\s*$")
 HEADING_ANYHOW = re.compile(
     r"^[\s>]*(?:#+\s*(?P<name>.*?)|(?:\*\*|__)(?P<bold>.+?)(?:\*\*|__):?)\s*$"
 )
-# What only an item has: a `[kind]`, or a time and one word in brackets that is not a link.
-ITEM_MARK = re.compile(
-    rf"\[(?:{'|'.join(Kind)})\]|^\W*\d{{1,2}}:\d{{2}}\S*\s+\[\w+\](?!\()", re.IGNORECASE
-)
-# An unread line under an item that could be another item: it has a bullet, or an item's mark.
-COULD_BE_ITEM = re.compile(rf"^\s*[^\w\s\[(\"'“¿¡]|{ITEM_MARK.pattern}", re.IGNORECASE)
-MARKDOWN_LINK = re.compile(r"\[[^\[\]]*\]\([^()]*\)")
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
-UNREAD_QUESTION = re.compile(r"^\W*\[\s*\]")
+UNREAD_QUESTION = re.compile(r"^\W*(?:\d+\W*)?\[\s*\]")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
 # A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
 OPEN_AND_MORE = re.compile(
@@ -381,6 +374,13 @@ OPEN_AND_MORE = re.compile(
 )
 TABLE_RULE = re.compile(r"^:?-+:?$")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# "Day 2" or a date: anywhere, and at the start of a line, where any heading is like one too.
+SAYS_A_DAY = re.compile(rf"\b{DAY}\s*\d|{ISO_DATE.pattern}", re.IGNORECASE)
+LIKE_A_DAY = re.compile(rf"[\s>]*#|\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
+# A time at the start, or a known `[kind]` that is not a link's label.
+LIKE_AN_ITEM = re.compile(rf"\W*\d{{1,2}}:\d{{2}}|.*\[(?:{'|'.join(Kind)})\](?!\()", re.IGNORECASE)
+LIST_LINE = re.compile(r"\s*(?:[-+•–]|\*\s|\d+[.)]\s)")
+BLANK = re.compile(r"\s*(?:-{3,}\s*)?")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
 # A markdown link's address may hold one level of parentheses: .../wiki/Sintra_(Portugal).
 LINK_TARGET = r"(?:\([^()\s]*\)|[^)\s])+"
@@ -439,9 +439,18 @@ class SectionHeading:
         return not self.exact and self.within in CUT_SHORT
 
 
+def of_the_plan(text: str) -> bool:
+    """Whether a line outside the days could be part of the day plan: an item, a list or a date."""
+    if BLANK.fullmatch(text):
+        return False
+    a_date = LIKE_A_DAY.match(text.lstrip("#> ")) or ISO_DATE.search(text)
+    return bool(a_date or LIST_LINE.match(text) or LIKE_AN_ITEM.match(text))
+
+
 def section_headings(lines: list[str]) -> list[SectionHeading]:
     """Every `##` heading, and the lines that look like a known section's and are written another
-    way (`##Lodging`, `# Lodging`)."""
+    way (`##Lodging`, `# Lodging`). An unknown `##` in the middle of the day plan is not one: it
+    is a line of the plan, which `parse_days` cannot read."""
     exact = {
         number: match.group(1)
         for number, raw in enumerate(lines, start=1)
@@ -464,6 +473,11 @@ def section_headings(lines: list[str]) -> list[SectionHeading]:
         if number in exact:
             name = exact[number]
             like = None if name in SECTIONS else meant(name, "")
+            if within == SECTION_DAYS and name not in SECTIONS and not like:
+                end = next((n for n in exact if n > number), len(lines) + 1)
+                texts = [name, *lines[number : end - 1]]
+                if says_sub(name) or any(map(of_the_plan, texts)):
+                    continue
             found.append(SectionHeading(number, name, True, like, within))
             within = name
             continue
@@ -502,26 +516,24 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
         own = heading.within in OWN_HEADINGS & reads
         if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
             continue
-        after_days = heading.within == SECTION_DAYS
         if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
             report.note(
                 heading.line,
                 f"a heading that is not read, what is under it is left out: it looks like "
                 f"'## {heading.meant}'",
             )
-            if heading.meant == SECTION_DAYS or (after_days and heading.cuts):
+            if heading.meant == SECTION_DAYS or (heading.cuts and heading.within == SECTION_DAYS):
                 lost.append(heading.line)
-        elif after_days and heading.exact and heading.name not in SECTIONS and not heading.meant:
-            under = [heading.name, *(line.text for line in parts[heading.name])]
-            of_a_day = (ITEM, SUB_LINE, ITEM_MARK, DAY_HEADING, ISO_DATE)
-            if says_sub(heading.name) or any(p.search(t) for p in of_a_day for t in under):
-                lost.append(heading.line)
-                report.note(
-                    heading.line,
-                    f"it ends '## {SECTION_DAYS}', and it or what is under it looks like part of "
-                    f"the plan: left out. Write a day as {DAY_FORM}, and move a section of your "
-                    "own below the next one",
-                )
+    in_the_plan = {line.number for line in parts.get(SECTION_DAYS, [])}
+    for number, raw in enumerate(lines, start=1):
+        other = re.match(r"\s*##(?!#)\s*(.*)", raw)
+        if other and SAYS_A_DAY.search(other.group(1)) and number not in in_the_plan:
+            lost.append(number)
+            report.note(
+                number,
+                f"a section with a day or a date in its name: what is under it is not read. Write "
+                f"a day under '## {SECTION_DAYS}' as {DAY_FORM}, or take the date out of the name",
+            )
     seen = {heading.meant or heading.name for heading in headings}
     missing = [name for name in EXPECTED_SECTIONS if name in reads and name not in seen]
     if missing:
@@ -753,7 +765,11 @@ def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
     """Report what `parse_table` leaves out of the tables in `body`, and the columns that are not
     read for their name."""
     for table in read_tables(body):
-        if not table.ruled and any(map(clean, table.header)):
+        if all(map(TABLE_RULE.match, table.header)):
+            report.note(
+                table.line, "a table whose header has no '|' at its start: none of its rows is read"
+            )
+        elif not table.ruled and any(map(clean, table.header)):
             report.note(
                 table.line,
                 "a table with no '|---|' line under its header: its first row is not read. "
@@ -816,49 +832,77 @@ def report_time(line: int, start: str | None, end: str | None, report: Report) -
 
 def says_sub(text: str) -> bool:
     """Whether a line is meant as one of an item's (`price:`): by what is before its colon, or by
-    its first word in lowercase, as the template writes them, when the colon is missing."""
+    its first word in lowercase, as the template writes them. "Check-out: 11:00" is not."""
 
     def letters(part: str) -> str:
         return re.sub(r"[\W\d_]", "", part)
 
+    name, colon, _ = text.partition(":")
     first = next(iter(re.sub(r"^[\W\d_]+", "", text).split()), "")
-    return letters(text.partition(":")[0]).lower() in SUBS or letters(first) in SUBS
+    return bool(colon and name.lower() in SUBS) or letters(name) in SUBS or letters(first) in SUBS
 
 
-LEFTOVER = "it still has a '<...>': fill it in, and write an address without the '<' and '>'"
+# What the report says of a line of "Day by day" that is not read. It never quotes the line.
+LEFTOVER = (
+    "a '<...>' is still here, and maybe in the lines right below: fill it in, and write an address "
+    "without the '<' and '>'"
+)
+NOT_A_DAY = (
+    f"only {DAY_FORM} is read as a day, with a date that exists and nothing after it. Write a "
+    "remark as '  - note: ...' under its item, and move a section of your own below the next one"
+)
+NOT_READ = (
+    "neither an item ('- HH:MM [kind] ...') nor a line under one, with two spaces ('  - note: "
+    "...'). If it is a remark, write it as a note"
+)
+ABOVE_THE_DAYS = f"above the first day ({DAY_FORM}), so on none"
 
 
 def why_not_item(text: str) -> str:
     """Why the text after a `- ` is not an item, or "" if it is one."""
     # Every part of ITEM_HEAD is optional, so it matches any line.
-    kind, title = re.match(ITEM_HEAD, text).groups()[2:]  # type: ignore[union-attr]
-    if PLACEHOLDER.search(text):
-        return LEFTOVER
-    if not title.strip():
+    start, _, kind, title = re.match(ITEM_HEAD, text).groups()  # type: ignore[union-attr]
+    if not title:
         return "it has a time or a kind and no text"
     if says_sub(text):
         return "it is a line of the item above: that one needs two spaces before its '-'"
-    # A bracket left over is a kind cut in two. With a kind, the title can have its own pair.
-    rest = MARKDOWN_LINK.sub("", title)
-    rest = re.sub(r"\[[^\[\]]*\]", "", rest) if kind else rest
-    if (kind is not None and (not kind.strip() or "[" in kind)) or re.search(r"[\[\]]", rest):
-        return "its time or its [kind] is not written '- HH:MM [kind] ...'"
+    if kind is None and not start and (LIKE_A_DAY.match(text) or ISO_DATE.search(text)):
+        return NOT_A_DAY
+    kind = kind and kind.strip().lower()
+    known = kind in list(Kind)
+    almost = kind is not None and not known and (not kind or "[" in kind or closest(kind, Kind))
+    # A bracket left over is a kind cut in two.
+    rest = re.sub(r"\[[^\[\]]*\]", "", MD_LINK.sub("", title))
+    if almost or re.search(r"[\[\]]", rest) or (not known and LIKE_AN_ITEM.match(title)):
+        return f"its time or its kind is not written '- HH:MM [kind] ...'. Kinds: {', '.join(Kind)}"
     return ""
 
 
 def why_not_sub(text: str) -> str:
     """Why the text after a `  - ` is not a line of its item, or "" if it is one."""
-    if PLACEHOLDER.search(text):
-        return LEFTOVER
-    keyed = SUB_KEYED.match(text)
-    if keyed and keyed.group(1).lower() not in SUBS:
-        return f"unknown sub-line '{keyed.group(1)}:', not shown"
-    if not keyed and says_sub(text):
+    if keyed := SUB_KEYED.match(text):
+        known = keyed.group(1).lower() in SUBS
+        return "" if known else f"unknown sub-line '{keyed.group(1)}:'"
+    if says_sub(text):
         return "its name needs a ':' right after it. If it is a remark, write 'note: ...'"
+    day = day_heading(Line("### " + re.sub(r"^\W+", "", text), 0))
+    if LIKE_AN_ITEM.match(text) or (day and day.when):
+        return "it could be an item or a day. If it is a remark, write 'note: ...'"
     return ""
 
 
-def parse_item(line: Line, subs: list[Line], report: Report, unread: list[int]) -> Item:
+def why_unread(text: str, under_item: bool) -> str:
+    """Why a line of the day plan that is not a day cannot be read, or "" if it can."""
+    if PLACEHOLDER.search(text):
+        return LEFTOVER
+    if item := ITEM.match(text):
+        return why_not_item(item.group(1))
+    if under_item and (sub := SUB_LINE.match(text)):
+        return why_not_sub(sub.group(1))
+    return NOT_A_DAY if LIKE_A_DAY.match(text) else NOT_READ
+
+
+def parse_item(line: Line, subs: list[Line], report: Report) -> Item:
     start, end, kind_text, title = re.match(ITEM_HEAD, line.text).groups()  # type: ignore[union-attr]
     title = title.strip()
     kind = Kind.OTHER
@@ -869,8 +913,6 @@ def parse_item(line: Line, subs: list[Line], report: Report, unread: list[int]) 
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
-            if closest(kind_text, Kind):  # `[lodgin]`: the sync would send a stay as a note
-                unread.append(line.number)
     report_time(line.number, start, end, report)
     price = link = place = checkout = None
     notes = []
@@ -913,103 +955,53 @@ def parse_item(line: Line, subs: list[Line], report: Report, unread: list[int]) 
     )
 
 
-# What the report says of a line of "Day by day" that is not read. It never quotes the line.
-NOT_A_DAY = (
-    f"a heading, or a day that is not written {DAY_FORM}: left out with all that is under it, up "
-    "to the next day. To keep that in the day above, write this line as a note or remove it"
-)
-ABOVE_THE_DAYS = f"an item above the first day ({DAY_FORM}): left out with the ones after it"
-NOT_READ = (
-    "neither an item ('- HH:MM [kind] ...') nor a line under one ('  - note: ...'). Write a remark "
-    "as a note"
-)
-WITH_ITS_LINES = "left out with the lines under it, which could be another item's"
-ITEM_STAYS = "left out, its item stays"
-
-
-def is_heading(text: str) -> bool:
-    """Whether an unread line is a heading, or a day written another way."""
-    item = ITEM.match(text)
-    bare = re.sub(r"^(?:\W|\d+[.)]\s)*|\W+$", "", text)
-    day = bool(DAY_HEADING.match(f"### {bare}")) or bool(ISO_DATE.fullmatch(bare))
-    if item or text[0].isspace():
-        return "##" in text or (day and bool(ISO_DATE.search(bare)))
-    return day or "##" in text or bool(HEADING_ANYHOW.match(text))
+def day_heading(line: Line) -> Day | None:
+    """The day this line starts, with no items yet, or None if it is not written as one."""
+    match = DAY_HEADING.match(line.text)
+    label = (match.group(2) or "") if match else ""
+    when = parse_date(label) if ISO_DATE.fullmatch(label) else None
+    if not match or (when is None and re.search(r"[\d<]", label)):
+        return None
+    return Day(line.number, match.group(1), when, "" if when else label, ())
 
 
 def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[int]]:
     """The days with an item, and the lines that are not read. Read is what the template writes: a
-    day, an item, a line under an item. Any other line is unread and reported, and takes with it
-    the more indented lines below; a heading, all up to the next day. So nothing below it moves to
-    another day or another item."""
+    day, an item, a line under an item. A day with any other line in it is left out whole, since
+    nobody can tell what that line, or what is under it, belongs to."""
     days: list[Day] = []
     unread: list[int] = []
-    heading: tuple[int, str, str] | None = None
-    items: list[Item] = []
-    pending: tuple[Line, list[Line]] | None = None
-    skipping = False  # below an unread heading
-    taken: int | None = None  # the indent of the unread line above, which takes the deeper ones
-
-    def lose(number: int, why: str) -> None:
-        unread.append(number)
-        report.note(number, why)
-
-    def close_item() -> None:
-        nonlocal pending
-        if pending:
-            items.append(parse_item(*pending, report, unread))
-        pending = None
+    day: Day | None = None
+    items: list[tuple[Line, list[Line]]] = []
+    lost = False  # whether the day has a line that is not read
+    why = ""
 
     def close_day() -> None:
-        nonlocal items
-        close_item()
-        if heading and items:
-            number, day_number, label = heading
-            when = parse_date(label)
-            if when is None and re.search(r"\d", label):
-                lose(number, "this day's date does not exist: the day is shown with no date")
-            days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
-        items = []
+        if day and lost:
+            report.note(day.line, f"day {day.number} is left out whole, until every line is read")
+        elif day and items:
+            days.append(replace(day, items=tuple(parse_item(*item, report) for item in items)))
 
-    for line in body:
-        text = line.text
-        if not re.search(r"\w", text):
+    for line in (Line(line.text.rstrip(), line.number) for line in body):
+        if BLANK.fullmatch(line.text):
             continue
-        if day := DAY_HEADING.match(text):
+        if opened := day_heading(line):
             close_day()
-            heading = (line.number, day.group(1), day.group(2) or "")
-            skipping, taken = False, None
+            day, items, lost, why = opened, [], False, ""
             continue
-        indent = len(text.expandtabs(4)) - len(text.expandtabs(4).lstrip())
-        if skipping or (taken is not None and indent > taken):
-            continue
-        taken = None
-        item, sub = ITEM.match(text), SUB_LINE.match(text)
-        why = why_not_item(item.group(1)) if item else NOT_READ
-        if sub and pending and (SUB_KEYED.match(sub.group(1)) or not ITEM_MARK.search(text)):
-            if why := why_not_sub(sub.group(1)):
-                lose(line.number, f"{why}: {ITEM_STAYS}")
-            else:
-                pending[1].append(Line(sub.group(1).strip(), line.number))
-        elif is_heading(text):
-            close_day()
-            skipping = True
-            lose(line.number, NOT_A_DAY)
-        elif heading is None:
-            # The text above the first day is the section's explanation, as in the template.
-            if item or sub or not re.match(r"\s*[^\W\d_]|\s*[`\"'(¿¡]", text):
-                skipping = True
-                lose(line.number, ABOVE_THE_DAYS)
-        elif item and not why:
-            close_item()
-            pending = (Line(item.group(1).strip(), line.number), [])
-        elif pending and indent and (says_sub(text) or not COULD_BE_ITEM.search(text)):
-            taken = max(indent, SUB_INDENT)
-            lose(line.number, f"{why}: {ITEM_STAYS}")
-        else:
-            close_item()
-            taken = 0
-            lose(line.number, f"{why}: {WITH_ITS_LINES}")
+        if day is None and not of_the_plan(line.text):
+            continue  # the section's explanation, as in the template
+        before, why = why, why_unread(line.text, bool(items) or lost)
+        why = why or ("" if day else ABOVE_THE_DAYS)
+        if why:
+            lost = True
+            unread.append(line.number)
+            if not before == why == LEFTOVER:
+                report.note(line.number, why)
+        elif item := ITEM.match(line.text):
+            items.append((Line(item.group(1), line.number), []))
+        elif items and (sub := SUB_LINE.match(line.text)):
+            items[-1][1].append(Line(sub.group(1), line.number))
     close_day()
     return tuple(days), unread
 
