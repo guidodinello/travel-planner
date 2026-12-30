@@ -216,8 +216,35 @@ def sockaddr(address: str, port: int) -> str:
     return f'{{sa_family=AF_INET, sin_port=htons({port}), sin_addr=inet_addr("{hexed(address)}")}}'
 
 
-def opened(fd: int) -> str:
-    return f"2 socket(AF_INET, SOCK_DGRAM|SOCK_CLOEXEC, IPPROTO_IP) = {fd}"
+def opened(fd: int, pid: int = 2) -> str:
+    return f"{pid} socket(AF_INET, SOCK_DGRAM|SOCK_CLOEXEC, IPPROTO_IP) = {fd}"
+
+
+# How strace prints the start of a thread, which shares its parent's descriptors, and of a
+# process, which gets a copy of them, as recorded under scripts/sandbox.sh. The sandbox has its
+# own PID namespace: a call returns the child's number in there, and the number the child's
+# lines carry follows in a comment.
+THREAD_FLAGS = "CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM"
+VFORK_FLAGS = "CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND"
+
+
+def born(child: int) -> str:
+    """The result of the call that started the thread or process whose lines carry `child`."""
+    return f"{child + 100} /* {child} in strace's PID NS */"
+
+
+def thread(child: int) -> str:
+    return (
+        f"2 clone3({{flags={THREAD_FLAGS}, exit_signal=0, stack_size=0x9000}} "
+        f"=> {{parent_tid=[{child + 100}]}}, 88) = {born(child)}"
+    )
+
+
+def forked(child: int) -> str:
+    return (
+        "2 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, "
+        f"child_tidptr=0xffff8d859c70) = {born(child)}"
+    )
 
 
 def connected(fd: int, address: str, port: int, pid: int = 2) -> str:
@@ -450,7 +477,7 @@ def test_bytes_sent_to_the_resolver_that_are_no_lookup_fail(lines):
 )
 def test_a_descriptor_used_for_something_else_is_no_longer_the_resolver(reuse):
     # The lookup is made by another thread, which shares the descriptors.
-    lines = [*lookup("api.example.com", HOST, pid=3), reuse, sent(5, NOT_A_LOOKUP)]
+    lines = [thread(3), *lookup("api.example.com", HOST, pid=3), reuse, sent(5, NOT_A_LOOKUP)]
     assert problems_of(lines) == []
 
 
@@ -463,6 +490,110 @@ def test_a_connection_that_never_finished_is_still_judged(ending):
     report = report_of([f"2 connect(5, {sockaddr(HOST, 443)}, 16{ending}"])
     assert findings(report, ["api.example.com"], []) == [NO_DNS_NAME]
     assert [connection.reached for connection in report.connections] == [False]
+
+
+@pytest.mark.parametrize(
+    "start",
+    [[forked(3)], [f"2 fork() = {born(3)}"], [f"2 vfork() = {born(3)}"], []],
+    ids=["clone", "fork", "vfork", "start not recorded"],
+)
+@pytest.mark.parametrize(
+    "other",
+    [opened(5, pid=3), connected(5, HOST, 443, pid=3)],
+    ids=["socket", "connect elsewhere"],
+)
+def test_another_process_using_the_number_releases_nothing(start, other):
+    lines = [*start, connected(5, *RESOLVER), other, sent(5, NOT_A_LOOKUP)]
+    assert UNREADABLE in problems_of(lines, "*")
+
+
+def test_another_process_s_own_descriptor_is_not_the_resolver():
+    lines = [forked(3), connected(5, *RESOLVER), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == []
+
+
+def test_threads_share_the_descriptor_of_the_resolver():
+    lines = [thread(3), connected(5, *RESOLVER, pid=3), sent(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_thread_that_runs_a_program_stops_sharing():
+    run = f'3 execve("{hexed("/work/tool")}", [], 0x0) = 0'
+    lines = [thread(3), connected(5, *RESOLVER), run, opened(5, pid=3), sent(5, NOT_A_LOOKUP)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_child_inherits_the_descriptor_of_the_resolver():
+    lines = [connected(5, *RESOLVER), forked(3), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+    reused = [connected(5, *RESOLVER), forked(3), opened(5, pid=3), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(reused) == []
+
+
+def test_a_thread_of_a_child_shares_the_child_s_descriptors():
+    start = f"3 clone3({{flags={THREAD_FLAGS}}} => {{parent_tid=[104]}}, 88) = {born(4)}"
+    lines = [forked(3), start, connected(5, *RESOLVER, pid=4), sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+    assert problems_of([*lines[:3], sent(5, NOT_A_LOOKUP)]) == []
+
+
+@pytest.mark.parametrize(
+    ("begun", "ended"),
+    [
+        (
+            f"2 clone3({{flags={THREAD_FLAGS}, stack_size=0x9000}} <unfinished ...>",
+            f"2 <... clone3 resumed> => {{parent_tid=[103]}}, 88) = {born(3)}",
+        ),
+        (
+            f"2 clone3({{flags={VFORK_FLAGS}, exit_signal=SIGCHLD}}, 88 <unfinished ...>",
+            f"2 <... clone3 resumed>)             = {born(3)}",
+        ),
+        ("2 vfork( <unfinished ...>", f"2 <... vfork resumed>)              = {born(3)}"),
+    ],
+    ids=["thread", "clone3 with vfork", "vfork"],
+)
+def test_a_child_seen_before_its_clone_returns_is_still_known(begun, ended):
+    # The child has the resolver's socket from its parent, and reusing it as a process of its
+    # own takes nothing from the parent.
+    inherited = [connected(5, *RESOLVER), begun, sent(5, NOT_A_LOOKUP, pid=3), ended]
+    assert problems_of(inherited) == [UNREADABLE]
+    reused = [connected(5, *RESOLVER), begun, opened(5, pid=3), ended, sent(5, NOT_A_LOOKUP)]
+    assert problems_of(reused) == ([] if THREAD_FLAGS in begun else [UNREADABLE])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [connected(5, *RESOLVER), sent(5, NOT_A_LOOKUP, pid=9)],
+        [connected(5, *RESOLVER, pid=9), sent(5, NOT_A_LOOKUP)],
+        [connected(5, *RESOLVER, pid=9), opened(5, pid=9), sent(5, NOT_A_LOOKUP, pid=9)],
+    ],
+    ids=["it sends", "it connects", "it reuses the number"],
+)
+def test_a_process_whose_start_is_not_recorded_may_share_with_anyone(lines):
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_child_whose_number_in_the_recording_is_not_given_is_not_known():
+    # As for any thread of unknown start, what it reuses releases nothing.
+    start = forked(3).partition(" /*")[0]
+    lines = [connected(5, *RESOLVER), start, opened(5, pid=103), sent(5, NOT_A_LOOKUP, pid=103)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_number_in_the_sandbox_is_not_taken_for_a_number_in_the_recording():
+    # The second child is number 3 inside the sandbox, which is the first child's in the lines.
+    second = "2 fork() = 3 /* 4 in strace's PID NS */"
+    lines = [forked(3), connected(5, *RESOLVER, pid=3), second, sent(5, NOT_A_LOOKUP, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
+
+
+def test_a_send_that_never_finished_is_judged_where_it_started():
+    unfinished = (
+        f'2 sendto(5, "{hexed(NOT_A_LOOKUP)}", {len(NOT_A_LOOKUP)}, 0, NULL, 0 <unfinished ...>'
+    )
+    lines = [thread(3), connected(5, *RESOLVER), unfinished, opened(5, pid=3)]
+    assert problems_of(lines) == [UNREADABLE]
 
 
 def test_a_file_call_that_never_finished_is_not_shown_as_ok():

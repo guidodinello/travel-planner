@@ -74,10 +74,13 @@ real one.
 **3c. Verdict.** The source fails if it:
 
 - reaches or looks up a host it does not declare, or reaches one that has no DNS name (a name
-  counts once it is looked up; `localhost` alone needs no allowing);
+  counts once it is looked up; looking up `localhost` needs no allowing, connecting to it does);
 - sends requests through a gateway that is neither the data's owner nor the vendor;
 - phones home (telemetry, update checks, error reporting) and that cannot be switched off;
 - asks for files beyond what it needs (anything under the home directory, credential files).
+
+The gate judges only the calls `scripts/sandbox.sh` records, so a clean run does not show that
+nothing else was sent (issue #99).
 
 Allow a host or a path (`--allow-host`, `--allow-path`) only when you can say what it is for.
 A name with this machine's search domain added (`api.example.com.lan`) fails like any other:

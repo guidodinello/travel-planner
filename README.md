@@ -224,7 +224,7 @@ scripts/gate_run.py --dir <staged dir> --allow-host <host> --tool <tool> -- <ser
 scripts/gate_trace.py <recording> --allow-host <host>   # read a recording again
 ```
 
-It needs Linux with `bwrap` (bubblewrap) and `strace`; nothing else, and no root. The sandbox
+It needs Linux with `bwrap` (bubblewrap) and `strace` 5.9 or later; nothing else, and no root. The sandbox
 is for the first run of a source, not for daily use: the servers in `.mcp.json` start directly.
 
 `./run` refuses to start while a file named `.env` exists in this directory, because two of the
