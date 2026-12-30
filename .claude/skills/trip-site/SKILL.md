@@ -33,7 +33,8 @@ details, a booking reference or a street address is left out and reported.
 A price is on the page only when `SOURCES` in `scripts/trip_site.py` lists its source as public.
 A price is left out, with its link, when its source is not public (Viator, Mozio, Google Maps,
 Kombo), is not in the table (an official site, a new source, `Viator.com`) or cannot be read (a
-price line not written `<price> (<source>, searched <date>)`). The item or option stays and the
+price line not written `<price> (<source>, searched <date>)`). So is a price that names a second
+such source (`19 EUR (Kombo), 21 EUR (Virail, ...)`). The item or option stays and the
 report says why under "Notes". A link to Viator, Mozio or Kombo is left out wherever it is. Free
 text (notes, `Page note`, `Total:`, tips) is not checked for either.
 
@@ -195,7 +196,7 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    Then ask the owner about **each** line under `Check before sharing (N):`, one at a time:
    every note and vote comment someone in the family wrote, quoted as it `goes on the public
    page` (the rules do not catch everything: an e-mail address or a birthday can pass), a
-   name or a private word that the page would show,
+   name or a private word that the page would show, a price whose search date does not exist,
    no name to check against, a plain `http` link the page will not show. Read out the `names
    checked for:` line and ask whether anyone is missing from it. Fix what the owner wants fixed
    in the trip file, never in the page, and render again.

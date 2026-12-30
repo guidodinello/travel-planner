@@ -750,6 +750,9 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
     }
     assert "line 5: Dates holds a date that does not exist" in report
     assert "the price line's date does not exist, shown as written" in report
+    # The owner approves it before it goes public.
+    approve = report.split("Check before sharing")[1]
+    assert "a price line with a search date that does not exist is shown as written" in approve
 
 
 @pytest.mark.parametrize(
@@ -3123,3 +3126,50 @@ def test_a_vote_still_points_at_an_option_whose_price_was_refused(atlas):
         "hotel-a": "90 USD por noche",
         "casa-b": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("price", "reported"),
+    [
+        (
+            "19 EUR (Kombo, searched 2026-12-16), 21 EUR (Virail, searched 2026-12-16)",
+            "the price names Kombo, which is not public",
+        ),
+        (
+            "19 EUR (Viator) o 21 EUR (Kiwi, searched 2026-12-16)",
+            "the price names Viator, which is not public",
+        ),
+        (
+            "19 EUR en Viator.com, 21 EUR (Kiwi, searched 2026-02-30)",
+            "the price names Viator, which is not public",
+        ),
+        (
+            "19 EUR (Un sitio, read 2026-12-16), 21 EUR (Virail, searched 2026-12-16)",
+            f"source 'Un sitio' {NOT_LISTED}",
+        ),
+    ],
+)
+def test_a_second_price_in_a_line_is_checked_for_its_source_too(atlas, price, reported):
+    data, report = run(offers(items=museum(price)), atlas)
+    item = first_item(data)
+
+    assert item["price"] is item["link"] is None
+    assert "19 EUR" not in json.dumps(data)
+    assert reported in report
+
+
+def test_a_price_cell_naming_a_source_that_is_not_public_is_left_out(atlas):
+    data, report = run(offers(row("Virail", price="19 EUR (Kombo)")), atlas)
+    [option] = data["options"]
+
+    assert option["title"] == "Bus 1"
+    assert option["price"] is option["source"] is option["searched"] is option["link"] is None
+    assert "price and link left out, the option stays: the price names Kombo" in report
+
+
+def test_two_public_sources_in_one_line_are_shown(atlas):
+    price = "19 EUR (Kiwi, searched 2026-12-16), 21 EUR (Virail, searched 2026-12-16)"
+    data, _ = run(offers(items=museum(price)), atlas)
+
+    assert first_item(data)["price"]["source"] == "Virail"
+    assert first_item(data)["link"] == OFFER

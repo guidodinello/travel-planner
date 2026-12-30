@@ -36,8 +36,9 @@ Steps:
            else's text, and the owner approves each one before it goes public.
            A price is written only when SOURCES lists its source as public. A source that is
            not public or not listed, or one that cannot be read, takes its price and link out,
-           and the item or option stays. A link to the site of a source that is not public is
-           left out wherever it is. Free text is not read for either.
+           and the item or option stays; so does a price that names a second such source
+           ("19 EUR (Kombo), ..."). A link to the site of a source that is not public is left
+           out wherever it is. Free text is not read for either.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
@@ -565,6 +566,23 @@ def source_refusal(name: str | None) -> str | None:
     if source.publication is Publication.NOT_PUBLIC:
         return f"source '{name}' is not public: {source.reason}"
     return None
+
+
+# A bracket with a date in it names a source: "(Kombo, searched 2026-12-16)".
+DATED_BRACKET = re.compile(rf"\((?P<source>[^,()]+),[^()]*{ISO_DATE.pattern}[^()]*\)")
+
+
+def amount_refusal(amount: str) -> str | None:
+    """Why this amount must not be on the public site, or None. It can hold a second price with
+    a source of its own ("19 EUR (Kombo, searched ...), 21 EUR"), and the source read from the
+    line is only the last one."""
+    folded = source_key(amount)
+    for source in SOURCES:
+        word = rf"(?<!\w){re.escape(source_key(source.name))}(?!\w)"
+        if source.publication is Publication.NOT_PUBLIC and re.search(word, folded):
+            return f"the price names {source.name}, which is not public: {source.reason}"
+    named = (source_refusal(m.group("source").strip()) for m in DATED_BRACKET.finditer(amount))
+    return next(filter(None, named), None)
 
 
 def refused_host(url: str) -> Source | None:
@@ -1378,10 +1396,17 @@ def option_json(
             if source is None and priced and searched:
                 return None
         refused = source_refusal(source.text if source else None)
+        if not refused and priced and searched:
+            price = screener.text(
+                Line(cells[COL_PRICE], row.line), "a price", "option dropped (its price)"
+            )
+            if price is None:
+                return None
+            refused = amount_refusal(price.text)
         if refused:
             what = "price" if priced else "source"
             screener.report.note(row.line, f"{what} and link left out, the option stays: {refused}")
-            source = searched = None
+            price = source = searched = None
         elif searched is None:
             screener.report.note(
                 row.line,
@@ -1390,12 +1415,6 @@ def option_json(
                 else "source left out: it needs a yyyy-mm-dd Searched date",
             )
             source = None
-        elif priced:
-            price = screener.text(
-                Line(cells[COL_PRICE], row.line), "a price", "option dropped (its price)"
-            )
-            if price is None:
-                return None
     link = label = None
     if not refused:
         link, label = screener.link(
@@ -1507,6 +1526,8 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
         return None
     match = PRICE_LINE.match(safe.text)
     refused = source_refusal(match.group("source").strip() if match else None)
+    if match and not refused:
+        refused = amount_refusal(match.group("amount"))
     if refused:
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
@@ -1514,6 +1535,9 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     searched = parse_iso(match.group("date"))
     if searched is None:
         screener.report.note(value.number, "the price line's date does not exist, shown as written")
+        screener.report.warn(
+            value.number, "a price line with a search date that does not exist is shown as written"
+        )
         return {"text": safe, "converted": converted}
     return {
         "amount": Safe(match.group("amount").strip()),
