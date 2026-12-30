@@ -24,6 +24,8 @@ Standard library only.
 
 import argparse
 import html
+import itertools
+import math
 import re
 import subprocess
 import sys
@@ -354,7 +356,7 @@ BASIC_LOOSE = re.compile(
 )
 SUBS = frozenset(Sub)
 ITEM = re.compile(r"^-\s+(.+)$")
-SUB_LINE = re.compile(r"^  -\s+(.+)$")
+SUB_LINE = re.compile(r"^\s{2,}-\s+(.+)$")
 SUB_KEYED = re.compile(r"^([A-Za-z]+):(?!:)\s*(.*)$")
 ITEM_HEAD = re.compile(
     r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
@@ -377,8 +379,10 @@ ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # "Day 2" or a date: anywhere, and at the start of a line, where any heading is like one too.
 SAYS_A_DAY = re.compile(rf"\b{DAY}\s*\d|{ISO_DATE.pattern}", re.IGNORECASE)
 LIKE_A_DAY = re.compile(rf"[\s>]*#|\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
-# A time at the start, or a known `[kind]` that is not a link's label.
-LIKE_AN_ITEM = re.compile(rf"\W*\d{{1,2}}:\d{{2}}|.*\[(?:{'|'.join(Kind)})\](?!\()", re.IGNORECASE)
+# "Day 2, Sintra", "Day 2: 13/3" or "Day 2" with a date, but not "Día 2: entrada a la torre".
+A_DAY_OF_ITS_OWN = re.compile(rf"\W*{DAY}\s*\d++\s*(?:,|\W*\d|.*{ISO_DATE.pattern})", re.IGNORECASE)
+STARTS_WITH_A_TIME = re.compile(r"\W*\d{1,2}:\d{2}")
+IN_BRACKETS = re.compile(r"\[([^\[\]]*)\]")
 LIST_LINE = re.compile(r"\s*(?:[-+•–]|\*\s|\d+[.)]\s)")
 BLANK = re.compile(r"\s*(?:-{3,}\s*)?")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -439,18 +443,34 @@ class SectionHeading:
         return not self.exact and self.within in CUT_SHORT
 
 
+def is_row(text: str) -> bool:
+    return text.lstrip().startswith("|")
+
+
+def misplaced_kind(text: str) -> bool:
+    """Whether a `[...]` in this text, other than a link's label, is a kind, almost one, or one
+    cut in two."""
+    text = MD_LINK.sub("", text)
+    left = IN_BRACKETS.sub("", text)
+    return "[" in left or "]" in left or any(closest(k, Kind) for k in IN_BRACKETS.findall(text))
+
+
+def like_an_item(text: str) -> bool:
+    return bool(STARTS_WITH_A_TIME.match(text)) or misplaced_kind(text)
+
+
 def of_the_plan(text: str) -> bool:
-    """Whether a line outside the days could be part of the day plan: an item, a list or a date."""
+    """Whether a line outside the days could be part of the day plan: an item, a list, a table or
+    a date."""
     if BLANK.fullmatch(text):
         return False
     a_date = LIKE_A_DAY.match(text.lstrip("#> ")) or ISO_DATE.search(text)
-    return bool(a_date or LIST_LINE.match(text) or LIKE_AN_ITEM.match(text))
+    return bool(a_date or LIST_LINE.match(text) or is_row(text)) or like_an_item(text)
 
 
 def section_headings(lines: list[str]) -> list[SectionHeading]:
     """Every `##` heading, and the lines that look like a known section's and are written another
-    way (`##Lodging`, `# Lodging`). An unknown `##` in the middle of the day plan is not one: it
-    is a line of the plan, which `parse_days` cannot read."""
+    way (`##Lodging`, `# Lodging`). In the day plan, every `#` and `##` line."""
     exact = {
         number: match.group(1)
         for number, raw in enumerate(lines, start=1)
@@ -473,17 +493,13 @@ def section_headings(lines: list[str]) -> list[SectionHeading]:
         if number in exact:
             name = exact[number]
             like = None if name in SECTIONS else meant(name, "")
-            if within == SECTION_DAYS and name not in SECTIONS and not like:
-                end = next((n for n in exact if n > number), len(lines) + 1)
-                texts = [name, *lines[number : end - 1]]
-                if says_sub(name) or any(map(of_the_plan, texts)):
-                    continue
             found.append(SectionHeading(number, name, True, like, within))
             within = name
             continue
         loose = (HEADING_ANYHOW if within in TABLE_SECTIONS else SECTION_LOOSE).match(raw)
         name = next(filter(None, loose.groupdict().values()), "") if loose else ""
-        if name and number != title and (like := meant(name, within)):
+        like = meant(name, within) if name and number != title else None
+        if like or (loose and within == SECTION_DAYS):
             found.append(SectionHeading(number, name, False, like, within))
             within = "" if found[-1].cuts else within
     return found
@@ -504,14 +520,56 @@ def sections(lines: list[str]) -> dict[str, list[Line]]:
     return found
 
 
+def plan_cuts(lines: list[str]) -> dict[int, int]:
+    """The headings that cut the day plan: the line of each, and the line of the next section of
+    the template, where what it leaves out ends. Any `#` or `##` that is not such a section's does,
+    unless there is only text under it: then it is a section of the owner's. One that is does only
+    if what is under it can be nothing but the plan: a day, an item with its kind, or a line of an
+    item with none above."""
+
+    def only_of_the_plan(under: list[str]) -> bool:
+        kinds = [m.group(3) for t in under if (i := ITEM.match(t)) and (m := ITEM_HEAD.match(i[1]))]
+        first = next((text for text in under if not BLANK.fullmatch(text)), "")
+        is_kind = any(kind and kind.strip().lower() in list(Kind) for kind in kinds)
+        return is_kind or bool(SUB_LINE.match(first)) or any(map(DAY_HEADING.match, under))
+
+    headings = section_headings(lines)
+    ends = [heading.line for heading in headings if heading.exact and heading.name in SECTIONS]
+    cuts = {}
+    for heading in headings:
+        goes_on = heading.exact and heading.name == SECTION_DAYS
+        if heading.within != SECTION_DAYS or goes_on:
+            continue
+        end = next((line for line in ends if line > heading.line), len(lines) + 1)
+        under = lines[heading.line : end - 1]
+        if heading.line in ends:
+            cut = only_of_the_plan(under)
+        else:
+            cut = says_sub(heading.name) or any(map(of_the_plan, [heading.name, *under]))
+        if cut:
+            cuts[heading.line] = end
+    return cuts
+
+
 def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> list[int]:
     """Report the sections among `reads` with a mistyped heading and the ones that are missing.
     Returns the lines that cut "Day by day" short or hide it, 0 when it is not in the file."""
     lost = []
     headings = section_headings(lines)
-    parts = sections(lines)
     exact = {heading.name for heading in headings if heading.exact}
+    cuts = plan_cuts(lines)
     for heading in headings:
+        if end := cuts.get(heading.line):
+            where = f"'{lines[end - 1].strip()}'" if end <= len(lines) else "the end of the file"
+            like = f" (it looks like '## {heading.meant}')" if heading.meant else ""
+            lost.append(heading.line)
+            report.note(
+                heading.line,
+                f"a heading in the middle of the day plan{like}: everything from here to {where} "
+                f"is left out of it, and so is the day above. Write a day as {DAY_FORM}, and move "
+                "any other section out of the plan",
+            )
+            continue
         # With no "Page" the site's run stops before it reports a heading of its own.
         own = heading.within in OWN_HEADINGS & reads
         if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
@@ -522,12 +580,12 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> l
                 f"a heading that is not read, what is under it is left out: it looks like "
                 f"'## {heading.meant}'",
             )
-            if heading.meant == SECTION_DAYS or (heading.cuts and heading.within == SECTION_DAYS):
+            if heading.meant == SECTION_DAYS:
                 lost.append(heading.line)
-    in_the_plan = {line.number for line in parts.get(SECTION_DAYS, [])}
     for number, raw in enumerate(lines, start=1):
-        other = re.match(r"\s*##(?!#)\s*(.*)", raw)
-        if other and SAYS_A_DAY.search(other.group(1)) and number not in in_the_plan:
+        other = re.match(r"\s{0,3}##(?!#)\s*(.*)", raw)
+        cut = any(start <= number < end for start, end in cuts.items())
+        if other and not cut and SAYS_A_DAY.search(other.group(1)):
             lost.append(number)
             report.note(
                 number,
@@ -555,6 +613,11 @@ def parse_date(text: str) -> date | None:
 
 
 BRACKETS = re.compile(r"\([^()]*\)")
+MONTH_NAMES = (
+    *MONTHS, "setiembre", "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december",
+)  # fmt: skip
+PART_OF_A_DATE = re.compile(rf"\d|\b(?:{'|'.join(MONTH_NAMES)})\b", re.IGNORECASE)
 
 
 def read_dates(written: Line, report: Report) -> TripDates | None:
@@ -569,10 +632,12 @@ def read_dates(written: Line, report: Report) -> TripDates | None:
     text, _, unclosed = text.partition("(")
     found = ISO_DATE.findall(text)
     dates = [day for raw in found if (day := parse_date(raw))]
-    if ISO_DATE.search(unclosed):
-        wrong = "has a bracket that is not closed, with a date after it"
+    if PART_OF_A_DATE.search(unclosed):
+        wrong = "has a bracket that is not closed, with a number or a month after it"
     elif not found:
         wrong = "holds no yyyy-mm-dd date"
+    elif PART_OF_A_DATE.search(ISO_DATE.sub(" ", text)):
+        wrong = "holds a number or a month outside its yyyy-mm-dd dates"
     elif len(dates) < len(found):
         wrong = "holds a date that does not exist"
     elif len(dates) > 2:
@@ -687,37 +752,41 @@ class Table:
     header: list[str]
     ruled: bool  # whether its second line is the `|---|` one
     rows: list[tuple[int, list[str]]]  # from the third line on: the line and its cells
-    # The rows with no `|` at their start, or with more or fewer cells than the header, which
-    # cannot be told apart from a row whose cells moved. Empty ones are left aside.
+    # The rows with more or fewer cells than the header, which cannot be told apart from a row
+    # whose cells moved. Empty ones are left aside.
     misfits: list[tuple[int, list[str]]]
 
 
+def row_cells(line: Line) -> list[str]:
+    # One `|` on each side and no more: `| a ||` ends in an empty cell.
+    inner = line.text.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in inner.split("|")]
+
+
+def is_rule(line: Line) -> bool:
+    return all(map(TABLE_RULE.match, row_cells(line)))
+
+
+def table_runs(body: list[Line]) -> list[list[Line]]:
+    """Every run of lines with a `|` in them."""
+    return [
+        list(run) for piped, run in itertools.groupby(body, lambda line: "|" in line.text) if piped
+    ]
+
+
 def read_tables(body: list[Line]) -> list[Table]:
-    """Every run of `|` lines in `body`, each with its own header row."""
-    runs: list[list[Line]] = [[]]
-    for line in body:
-        if line.text.lstrip().startswith("|") or (runs[-1] and "|" in line.text):
-            runs[-1].append(line)
-        elif runs[-1]:
-            runs.append([])
-
-    def cells(line: Line) -> list[str]:
-        # One `|` on each side and no more: `| a ||` ends in an empty cell.
-        inner = line.text.strip().removeprefix("|").removesuffix("|")
-        return [cell.strip() for cell in inner.split("|")]
-
+    """Every run of `|` lines in `body`, each with its own header row. One that touches a line with
+    a `|` elsewhere is left out: that line could be its header, a row, or the end of it."""
     tables = []
-    for run in filter(None, runs):
-        header = cells(run[0])
-        rows, misfits = [], []
-        for line in run[2:]:
-            row = (line.number, cells(line))
-            if len(row[1]) == len(header) and line.text.lstrip().startswith("|"):
-                rows.append(row)
-            elif any(map(clean, row[1])):
-                misfits.append(row)
-        ruled = len(run) > 1 and all(TABLE_RULE.match(cell) for cell in cells(run[1]))
-        tables.append(Table(run[0].number, header, ruled, rows, misfits))
+    for run in table_runs(body):
+        if not all(is_row(line.text) for line in run) or is_rule(run[0]):
+            continue
+        header = row_cells(run[0])
+        rows = [(line.number, row_cells(line)) for line in run[2:]]
+        fits = [row for row in rows if len(row[1]) == len(header)]
+        misfits = [row for row in rows if len(row[1]) != len(header) and any(row[1])]
+        ruled = len(run) > 1 and is_rule(run[1])
+        tables.append(Table(run[0].number, header, ruled, fits, misfits))
     return tables
 
 
@@ -761,16 +830,28 @@ def check_columns(table: Table, columns: Columns, report: Report) -> None:
         report.note(table.line, f"a table with no {names(missing)}")
 
 
-def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
+def check_tables(body: list[Line], columns: Columns, report: Report) -> list[int]:
     """Report what `parse_table` leaves out of the tables in `body`, and the columns that are not
-    read for their name."""
+    read for their name. Returns the lines of the rows left out."""
+    lost = []
+
+    def lose(number: int, why: str) -> None:
+        lost.append(number)
+        report.note(number, why)
+
+    for run in table_runs(body):
+        for line in run:
+            if not is_row(line.text):
+                lose(
+                    line.number,
+                    "a line with a '|' that does not start with one: the table that touches it is "
+                    "left out whole. Start a row with '|', and leave an empty line around a text",
+                )
+        if all(is_row(line.text) for line in run) and is_rule(run[0]):
+            lose(run[0].number, "a table with no header above its '|---|' line: left out whole")
     for table in read_tables(body):
-        if all(map(TABLE_RULE.match, table.header)):
-            report.note(
-                table.line, "a table whose header has no '|' at its start: none of its rows is read"
-            )
-        elif not table.ruled and any(map(clean, table.header)):
-            report.note(
+        if not table.ruled and any(map(clean, table.header)):
+            lose(
                 table.line,
                 "a table with no '|---|' line under its header: its first row is not read. "
                 "An empty line inside a table also cuts it in two",
@@ -778,15 +859,17 @@ def check_tables(body: list[Line], columns: Columns, report: Report) -> None:
         for number, cells in table.misfits:
             first = clean(cells[0])
             named = f" ('{first}')" if quotable(first) else ""
-            fault = f"with {len(cells)} cells under a header of {len(table.header)}"
-            if len(cells) == len(table.header):
-                fault = "with no '|' at its start"
-            report.note(
+            lose(
                 number,
-                f"a row {fault}{named}: left out, its cells could be in the wrong columns",
+                f"a row with {len(cells)} cells under a header of {len(table.header)}{named}: left "
+                "out, its cells could be in the wrong columns",
             )
+        for number, cells in table.rows:
+            if any("<http" in cell.lower() for cell in cells):
+                report.note(number, "an address between '<' and '>' is not read: write it alone")
         if table.ruled and any(any(map(clean, cells)) for _, cells in table.rows):
             check_columns(table, columns, report)
+    return lost
 
 
 def parse_subsections(body: list[Line]) -> list[tuple[Line, list[Line]]]:
@@ -831,15 +914,17 @@ def report_time(line: int, start: str | None, end: str | None, report: Report) -
 
 
 def says_sub(text: str) -> bool:
-    """Whether a line is meant as one of an item's (`price:`): by what is before its colon, or by
-    its first word in lowercase, as the template writes them. "Check-out: 11:00" is not."""
+    """Whether a line is meant as one of an item's: by what is before its colon (`price:`,
+    `**Price:**`), or by its first word in lowercase, as the template writes them. "Check-out:
+    11:00" is not. A price in any capitals is: read as a remark, its source would not be checked."""
 
     def letters(part: str) -> str:
         return re.sub(r"[\W\d_]", "", part)
 
     name, colon, _ = text.partition(":")
-    first = next(iter(re.sub(r"^[\W\d_]+", "", text).split()), "")
-    return bool(colon and name.lower() in SUBS) or letters(name) in SUBS or letters(first) in SUBS
+    first = letters(next(iter(re.sub(r"^[\W\d_]+", "", text).split()), ""))
+    named = bool(colon) and re.sub(r"[^\w-]|_", "", name).lower() in SUBS
+    return named or letters(name) in SUBS or first in SUBS or first.lower() == Sub.PRICE
 
 
 # What the report says of a line of "Day by day" that is not read. It never quotes the line.
@@ -849,11 +934,11 @@ LEFTOVER = (
 )
 NOT_A_DAY = (
     f"only {DAY_FORM} is read as a day, with a date that exists and nothing after it. Write a "
-    "remark as '  - note: ...' under its item, and move a section of your own below the next one"
+    "remark as '  - note: ...' under its item"
 )
 NOT_READ = (
-    "neither an item ('- HH:MM [kind] ...') nor a line under one, with two spaces ('  - note: "
-    "...'). If it is a remark, write it as a note"
+    "neither an item ('- HH:MM [kind] ...') nor a line under one, with two spaces or more "
+    "('  - note: ...'). If it is a remark, write it as a note"
 )
 ABOVE_THE_DAYS = f"above the first day ({DAY_FORM}), so on none"
 
@@ -869,11 +954,11 @@ def why_not_item(text: str) -> str:
     if kind is None and not start and (LIKE_A_DAY.match(text) or ISO_DATE.search(text)):
         return NOT_A_DAY
     kind = kind and kind.strip().lower()
-    known = kind in list(Kind)
-    almost = kind is not None and not known and (not kind or "[" in kind or closest(kind, Kind))
-    # A bracket left over is a kind cut in two.
-    rest = re.sub(r"\[[^\[\]]*\]", "", MD_LINK.sub("", title))
-    if almost or re.search(r"[\[\]]", rest) or (not known and LIKE_AN_ITEM.match(title)):
+    if kind in list(Kind):  # its title may have a pair of brackets of its own
+        fault = misplaced_kind(IN_BRACKETS.sub("", title))
+    else:
+        fault = kind == "" or misplaced_kind(text) or STARTS_WITH_A_TIME.match(title)
+    if fault:
         return f"its time or its kind is not written '- HH:MM [kind] ...'. Kinds: {', '.join(Kind)}"
     return ""
 
@@ -885,9 +970,7 @@ def why_not_sub(text: str) -> str:
         return "" if known else f"unknown sub-line '{keyed.group(1)}:'"
     if says_sub(text):
         return "its name needs a ':' right after it. If it is a remark, write 'note: ...'"
-    # "Día 2: entrada a la torre" and "2027-05-04" are remarks, "Day 2: 2027-05-04" is a day.
-    a_day = re.match(rf"\W*{DAY}\s*\d", text, re.IGNORECASE) and ISO_DATE.search(text)
-    if LIKE_AN_ITEM.match(text) or a_day:
+    if like_an_item(text) or A_DAY_OF_ITS_OWN.match(text):
         return "it could be an item or a day. If it is a remark, write 'note: ...'"
     return ""
 
@@ -966,10 +1049,13 @@ def day_heading(line: Line) -> Day | None:
     return Day(line.number, match.group(1), when, "" if when else label, ())
 
 
-def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[int]]:
+def parse_days(
+    body: list[Line], cuts: Iterable[int], report: Report
+) -> tuple[tuple[Day, ...], list[int]]:
     """The days with an item, and the lines that are not read. Read is what the template writes: a
-    day, an item, a line under an item. A day with any other line in it is left out whole, since
-    nobody can tell what that line, or what is under it, belongs to."""
+    day, an item, a line under an item. A day with any other line in it, or with one of `cuts`
+    right after it, is left out whole, since nobody can tell what that line, or what is under it,
+    belongs to."""
     days: list[Day] = []
     unread: list[int] = []
     day: Day | None = None
@@ -977,8 +1063,8 @@ def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[
     lost = False  # whether the day has a line that is not read
     why = ""
 
-    def close_day() -> None:
-        if day and lost:
+    def close_day(end: float) -> None:
+        if day and (lost or any(day.line < cut < end for cut in cuts)):
             report.note(day.line, f"day {day.number} is left out whole, until every line is read")
         elif day and items:
             days.append(replace(day, items=tuple(parse_item(*item, report) for item in items)))
@@ -987,7 +1073,7 @@ def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[
         if BLANK.fullmatch(line.text):
             continue
         if opened := day_heading(line):
-            close_day()
+            close_day(line.number)
             day, items, lost, why = opened, [], False, ""
             continue
         if day is None and not of_the_plan(line.text):
@@ -1003,7 +1089,7 @@ def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[
             items.append((Line(item.group(1), line.number), []))
         elif items and (sub := SUB_LINE.match(line.text)):
             items[-1][1].append(Line(sub.group(1), line.number))
-    close_day()
+    close_day(math.inf)
     return tuple(days), unread
 
 
@@ -1063,7 +1149,7 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
 
     dates = basics.last(FIELD_DATES)
     when = read_dates(dates, report)
-    days, lost = parse_days(parts.get(SECTION_DAYS, []), report)
+    days, lost = parse_days(parts.get(SECTION_DAYS, []), plan_cuts(lines), report)
     check_days(days, when, report)
 
     return Trip(

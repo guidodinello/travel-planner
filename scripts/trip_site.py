@@ -295,7 +295,6 @@ from trip_page import (
     parse_subsections,
     parse_table,
     read_basics,
-    read_tables,
     screen,
     screen_link,
     screen_text,
@@ -566,6 +565,7 @@ def is_directions_link(url: str) -> bool:
 
 
 # A source that is not here is not published: a new one is added with the tool that reads it.
+FUEL_SOURCE = "MIMIT open data"
 SOURCES = (
     Source("Skiplagged", Publication.PUBLIC),
     Source("Kiwi", Publication.PUBLIC),
@@ -583,7 +583,7 @@ SOURCES = (
     # Open data: "Licenza: IODL 2.0", on the ministry's page of the dataset (read 2026-12-30),
     # https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti
     # It may be published naming the source, which the site shows next to every price.
-    Source("MIMIT open data", Publication.PUBLIC),
+    Source(FUEL_SOURCE, Publication.PUBLIC),
     Source("Viator", Publication.NOT_PUBLIC, "its terms have not been read", ("viator",)),
     Source(
         "Mozio",
@@ -872,30 +872,17 @@ def stop_ids(names: list[str]) -> list[str]:
     return ids
 
 
-def stop_rows(body: list[Line]) -> tuple[list[Option], frozenset[int]]:
-    """The rows of "Stops", with the ones `read_tables` calls misfits in their place: they hold a
-    stop's name and nothing else, and the set has their lines."""
-    rows = {row.line: row for row in parse_table(body)}
-    unread = set()
-    for table in read_tables(body):
-        column = table.header.index("Stop") if "Stop" in table.header else 0
-        for number, cells in table.misfits:
-            rows[number] = Option(number, {"Stop": clean("".join(cells[column : column + 1]))})
-            unread.add(number)
-    return [rows[number] for number in sorted(rows)], frozenset(unread)
-
-
 def parse_stops(
-    rows: list[Option], screener: Screener, unread: frozenset[int] = frozenset()
-) -> list[Stop]:
+    rows: list[Option], screener: Screener
+) -> tuple[list[Stop], list[tuple[date, int]]]:
+    """The stops, and the arrival and the line of each one dropped. With no arrival the run stops:
+    nobody could tell which days are that stop's, and they would show under another."""
     report = screener.report
     kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
     names = [
         screener.text(
             Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
         )
-        if row.line not in unread
-        else None
         for row in rows
     ]
     # Every row takes its id before any is dropped, so a dropped row moves no other id. A
@@ -906,15 +893,20 @@ def parse_stops(
             for name, row in zip(names, rows, strict=True)
         ]
     )
+    dropped: list[tuple[date, int]] = []
     for stop_id, row, name in zip(ids, rows, names, strict=True):
         cells = row.cells
-        if name is None:
-            if row.line not in unread and not cells.get("Stop", "").strip():
-                report.note(row.line, "stop dropped: it has no name")
-            continue
         arrive = parse_iso(cells.get("Arrive", ""))
         if arrive is None:
-            report.note(row.line, "stop dropped: Arrive is not a yyyy-mm-dd date")
+            raise stopped(
+                f"line {row.line}: this row of '### Stops' has no yyyy-mm-dd date in Arrive, so "
+                "the days of that stop would show under another. Correct it",
+                report,
+            )
+        dropped.append((arrive, row.line))  # until the row is read to its end
+        if name is None:
+            if not cells.get("Stop", "").strip():
+                report.note(row.line, "stop dropped: it has no name")
             continue
         point = parse_coordinates(cells.get("Coordinates", ""))
         if point is None:
@@ -931,6 +923,7 @@ def parse_stops(
         nights = int(nights_text) if NIGHTS.match(nights_text) else None
         if nights_text and nights is None:
             report.note(row.line, "Nights is not a whole number, left out")
+        dropped.pop()
         kept.append((stop_id, row, name, arrive, nights, by, point))
 
     stops = []
@@ -945,7 +938,7 @@ def parse_stops(
         stops.append(
             Stop(stop_id, name, fold(name.text), arrive, nights, by, lat, lon, label, row.line)
         )
-    return stops
+    return stops, dropped
 
 
 def find_leg(stops: list[Stop], first: str, second: str) -> tuple[str, str] | None:
@@ -1005,7 +998,6 @@ class Page:
     private_words: tuple[str, ...]
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
-    unread_stops: frozenset[int]  # the lines of the `stops` that only hold a name and its id
     waypoints: list[Option]
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
@@ -1166,10 +1158,18 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
-    for name, columns in PAGE_TABLES.items():
-        check_tables(subs.get(name, []), columns, report)
-    stops, unread_stops = stop_rows(subs.get(SUB_STOPS, []))
-    if len(stops) == len(unread_stops):
+    lost = {
+        name: check_tables(subs.get(name, []), columns, report)
+        for name, columns in PAGE_TABLES.items()
+    }
+    if lost[SUB_STOPS]:
+        raise stopped(
+            f"line {lost[SUB_STOPS][0]}: a row of '### Stops' is not read, so the days of that "
+            "stop would show under another. Correct it",
+            report,
+        )
+    stops = parse_table(subs.get(SUB_STOPS, []))
+    if not stops:
         raise stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
@@ -1196,7 +1196,6 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         private,
         currency or DEFAULT_CURRENCY,
         stops,
-        unread_stops,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
@@ -1363,7 +1362,7 @@ class Converter:
     used: set[str] = field(default_factory=set)
     refused: bool = False  # a price in another currency was left as written
 
-    def convert(self, text: str, line: int) -> Safe | None:
+    def convert(self, text: str, line: int, source: str = "") -> Safe | None:
         match = LEADING_AMOUNT.match(text)
         currency = match.group("currency") if match else None
         if currency == self.base:
@@ -1386,6 +1385,8 @@ class Converter:
             reason = f"'{number}' is not clearly written as 1.234,56"
         elif doubt := unit_doubt(number, text[: match.start("number")], text[match.end() :]):
             reason = doubt
+        elif source_key(source) == source_key(FUEL_SOURCE):
+            reason = "a fuel price that does not say 'per litre' or 'per kg'"
         else:
             try:
                 amount = Decimal(number.replace(".", "").replace(",", "."))
@@ -1582,7 +1583,9 @@ def option_json(
         "price": price,
         "source": source,
         "searched": searched,
-        "converted": fx.convert(price.text, row.line) if fx and price else None,
+        "converted": fx.convert(price.text, row.line, source.text if source else "")
+        if fx and price
+        else None,
         "link": link,
         "link_label": label,
     }
@@ -1674,7 +1677,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
     assert match is not None  # with no match no source can be read, which is refused above
-    converted = fx.convert(safe.text, value.number) if fx else None
+    converted = fx.convert(safe.text, value.number, match.group("source")) if fx else None
     searched = parse_iso(match.group("date"))
     if searched is None:
         screener.report.note(value.number, "the price line's date does not exist, shown as written")
@@ -1690,19 +1693,34 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     }
 
 
-def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
+def stop_for(
+    day: date | None, stops: list[Stop], dropped: Iterable[tuple[date, int]], report: Report
+) -> Safe | None:
     """The stop a day belongs to: the last one that arrived on or before it (of two arriving
-    the same day, the later in the table)."""
+    the same day, the later in the table). The run stops if that is a dropped one."""
     if day is None:
         return None
-    arrived = [
-        (stop.arrive, index, stop.id) for index, stop in enumerate(stops) if stop.arrive <= day
-    ]
-    return Safe(max(arrived)[2]) if arrived else None
+    rows = [(stop.arrive, stop.line, stop.id) for stop in stops]
+    rows += [(arrive, line, "") for arrive, line in dropped]
+    arrived = [row for row in rows if row[0] <= day]
+    if not arrived:
+        return None
+    _, line, stop_id = max(arrived)
+    if not stop_id:
+        raise stopped(
+            f"line {line}: this row of '### Stops' was dropped and the plan has days in that stop, "
+            "which would show under another. Correct it",
+            report,
+        )
+    return Safe(stop_id)
 
 
 def days_json(
-    text: str, stops: list[Stop], screener: Screener, fx: Converter | None = None
+    text: str,
+    stops: list[Stop],
+    screener: Screener,
+    fx: Converter | None = None,
+    dropped_stops: Iterable[tuple[date, int]] = (),
 ) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
@@ -1755,7 +1773,7 @@ def days_json(
                     "number": int(day.number),
                     "date": day.when,
                     "label": again(Line(day.label, day.line), "a day heading"),
-                    "stop": stop_for(day.when, stops),
+                    "stop": stop_for(day.when, stops, dropped_stops, report),
                     "items": items,
                 }
             )
@@ -3117,12 +3135,12 @@ def build(
         )
     screener = Screener(report, names)
 
-    stops = parse_stops(page.stops, screener, page.unread_stops)
+    stops, dropped_stops = parse_stops(page.stops, screener)
     if not stops:
         raise stopped("no stop in '### Stops' passed the checks: see the report", report)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None
-    days, header = days_json(text, stops, screener, fx)
+    days, header = days_json(text, stops, screener, fx, dropped_stops)
     decided = [
         card
         for line in page.decided

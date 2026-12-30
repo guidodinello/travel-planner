@@ -94,7 +94,8 @@ A second run sends only what is new; with nothing new it sends nothing.
 - `--apply` refuses while any line of "Day by day" is not written as the template writes it:
   a day, an item, a line under an item. That includes a remark with no bullet, a leftover
   `<...>` and a `[kind]` almost like a known one. The day with that line is left out of the
-  preview whole, and the preview is not compared with the last sync: delete nothing in
+  preview whole. A `#` or `##` heading in the middle of the plan leaves out the day above it
+  and everything up to the next section of the template. The preview is then not compared with the last sync: delete nothing in
   Wanderlog because of it. The notes name each line and say how to write it. Fix them in the
   trip file, then show the owner the new preview. Do it before anything else the script asks
   for: with a day left out it can refuse the stays for a missing `checkout:` that is not

@@ -757,7 +757,13 @@ UNREAD_DATES = [
     ("2027-03-20 to 2027-03-12", "ends before it starts"),
     ("2027-03-12 to 2027-02-30", "holds a date that does not exist"),
     ("en marzo", "holds no yyyy-mm-dd date"),
-    ("2027-03-12 to 2027-03-20 (or 2027-03-21", "has a bracket that is not closed, with a date"),
+    ("2027-03-12 to 2027-03-20 (or 2027-03-21", "has a bracket that is not closed, with a number"),
+    ("2027-03-12 (viernes to 20 de marzo", "has a bracket that is not closed, with a number"),
+    ("2027-03-12 to 2027-03-200", "holds a number or a month outside its yyyy-mm-dd dates"),
+    ("12027-03-12 to 2027-03-20", "holds a number or a month outside its yyyy-mm-dd dates"),
+    ("2027-03-12 to 20/03/2027", "holds a number or a month outside its yyyy-mm-dd dates"),
+    ("2027-03-12 al 20 de marzo", "holds a number or a month outside its yyyy-mm-dd dates"),
+    ("2027-03-12, o en Abril", "holds a number or a month outside its yyyy-mm-dd dates"),
 ]
 
 
@@ -770,6 +776,7 @@ UNREAD_DATES = [
         ("2027-03-12 to 2027-03-20 (fixed", "12 al 20 de marzo de 2027"),
         ("2027-03-12 to 2027-04-02", "12 de marzo al 2 de abril de 2027"),
         ("2027-03-12", "12 de marzo de 2027"),
+        ("2027-03-12 al 2027-03-20, fijas", "12 al 20 de marzo de 2027"),
     ],
 )
 def test_a_remark_in_brackets_after_the_dates_can_hold_a_date(written, shown):
@@ -882,7 +889,6 @@ def test_a_day_with_a_line_that_is_not_read_is_left_out_of_the_page_whole():
         ("## Day by Day", "Day by day"),
         ("##Day by day", "Day by day"),
         ("# Day by day", "Day by day"),
-        ("## Budgets", "Budget"),
         (" ## Basics", "Basics"),
     ],
 )
@@ -1198,25 +1204,57 @@ def test_another_heading_inside_flights_stays_as_it_was():
 
 
 @pytest.mark.parametrize("last", [False, True])
-def test_a_row_with_no_pipe_at_its_start_is_named_and_the_others_are_read(last):
+def test_a_row_with_no_pipe_at_its_start_is_named_and_its_table_left_out_whole(last):
     bad = "Con escala | 700 USD | Kiwi | 2026-12-16 | No |\n"
-    rows = GOOD_ROW + (
-        GOOD_ROW.replace("900", "950") + bad if last else bad + GOOD_ROW.replace("900", "950")
-    )
+    rows = GOOD_ROW + bad if last else bad + GOOD_ROW
     page, report = build(with_flights(HEADER + RULE + rows))
 
-    assert "900 USD" in page and "950 USD" in page and "700 USD" not in page
-    [entry] = lines_about(report, 17 if last else 16)
-    assert "'Con escala'" in entry and "'|'" in entry
-    assert len(unread(report)) == 1
+    assert not [price for price in ("900 USD", "700 USD") if price in page]
+    [entry] = unread(report)
+    assert entry in lines_about(report, 16 if last else 15) and "left out whole" in entry
 
 
-def test_a_table_whose_header_has_no_pipe_at_its_start_says_so():
-    page, report = build(with_flights(HEADER.removeprefix("|") + RULE + GOOD_ROW))
+@pytest.mark.parametrize("rows", [GOOD_ROW, GOOD_ROW + GOOD_ROW.replace("900", "950")])
+def test_a_table_whose_header_has_no_pipe_at_its_start_is_left_out_whole(rows):
+    page, report = build(with_flights(HEADER.removeprefix("|") + RULE + rows))
 
-    assert "900 USD" not in page
-    [entry] = lines_about(report, 14)
-    assert "header has no '|' at its start" in entry and "|---|" not in entry
+    assert "900 USD" not in page and "950 USD" not in page
+    [entry] = unread(report)
+    assert entry in lines_about(report, 13) and "left out whole" in entry
+
+
+def test_a_table_with_no_pipe_at_the_start_of_any_line_has_each_line_named():
+    table = (
+        "Route | Price | Source | Searched\n---|---|---|---\nIda | 100 EUR | Kiwi | 2026-12-09\n"
+    )
+    page, report = build(with_flights(table))
+
+    assert "100 EUR" not in page
+    assert [note.split(":")[0] for note in unread(report)] == ["line 13", "line 14", "line 15"]
+
+
+def test_a_line_with_a_pipe_between_two_tables_never_joins_them():
+    rule = "|---|---|---|---|\n"
+    first = f"| Route | Price | Source | Searched |\n{rule}| IDA | 100 EUR | Kiwi | 2026-12-09 |\n"
+    second = (
+        f"| Route | Source | Price | Searched |\n{rule}"
+        "| Regreso | Skiplagged | 200 EUR | 2026-12-09 |\n"
+    )
+    heading = "### Vuelta (directo | con escala)\n"
+    page, report = build(with_flights(first + heading + second))
+    apart, _ = build(with_flights(f"{first}\n{heading}\n{second}"))
+
+    assert "IDA" not in page and "Regreso" not in page
+    [entry] = unread(report)
+    assert entry in lines_about(report, 16)
+    assert "IDA" in apart and "200 EUR" in apart
+
+
+def test_a_row_of_only_an_address_between_angle_brackets_is_named():
+    _, report = build(with_flights(HEADER + RULE + GOOD_ROW + "| <https://example.com> |\n"))
+
+    [entry] = unread(report)
+    assert entry in lines_about(report, 16) and "example" not in entry
 
 
 @pytest.mark.parametrize(

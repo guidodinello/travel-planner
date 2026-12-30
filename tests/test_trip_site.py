@@ -3120,6 +3120,27 @@ def test_the_fuel_price_line_is_shown_with_its_source_and_the_date_it_was_read(a
     assert "price" not in report
 
 
+@pytest.mark.parametrize("unit", [" per litre", ""])
+def test_a_fuel_price_is_never_converted_with_its_unit_or_without(atlas, unit):
+    price = (
+        f"1.879 EUR{unit}, petrol (MIMIT open data, prices of 2026-12-15 at 08:00, read 2026-12-16)"
+    )
+    text = offers(row("MIMIT open data", price=f"1.879 EUR{unit}"), items=museum(price))
+    document, report = build(text, atlas, rates=rates_file())
+    data = json.loads(document)
+
+    assert first_item(data)["price"]["converted"] is data["options"][0]["converted"] is None
+    assert report.text().count("price not converted to USD") == 2
+
+
+@pytest.mark.parametrize("key", ["**Price:**", "Price :", "PRICE:", "*price*:", "- Price"])
+def test_a_price_written_another_way_never_skips_the_rule_of_its_source(atlas, key):
+    item = f"- 10:00 [activity] Museo\n  - {key} 51 EUR (Viator, searched 2026-12-16)\n"
+    data, _ = run(offers(items=item), atlas)
+
+    assert "51 EUR" not in json.dumps(data)
+
+
 def test_a_fuel_price_in_a_table_is_shown_with_its_source(atlas):
     [option] = run(offers(row("MIMIT open data")), atlas)[0]["options"]
 
@@ -3597,16 +3618,40 @@ def test_a_mistyped_lodging_heading_does_not_put_its_rows_under_flights(atlas):
     assert report.count("it looks like '## Lodging'") == 1
 
 
-def test_a_stop_row_left_out_does_not_move_the_ids_of_the_others(atlas):
-    rows = (
-        "| Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 |\n"
-        "| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | |\n"
-        "| Lisboa | 2027-03-15 | 1 | train | 38.71, -9.14 | |\n"
-    )
-    data, report = run(trip(rows), atlas)
+SIX_STOPS = (
+    LISBOA_STOP + "| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | |\n"
+    "| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |\n"
+)
+IN_PORTO = "### Day 5, 2027-03-16\n\n- [bus] Traslado\n"
 
-    assert [stop["id"] for stop in data["stops"]] == ["sintra", "lisboa-2"]
-    assert report.count("a row with 5 cells") == 1
+
+@pytest.mark.parametrize(
+    ("porto", "cause"),
+    [
+        ("| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 |", "a row of '### Stops' is not read"),
+        ("Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |", "a row of '### Stops' is not read"),
+        ("| Porto | 15/3 | 2 | train | 41.15, -8.61 | |", "has no yyyy-mm-dd date in Arrive"),
+        ("| Porto | 2027-03-15 | 2 | train | cerca | |", "the plan has days in that stop"),
+        ("| Porto | 2027-03-15 | 2 | tren | 41.15, -8.61 | |", "the plan has days in that stop"),
+    ],
+)
+def test_a_day_never_shows_under_another_stop_when_its_own_is_not_read(atlas, porto, cause):
+    good = "| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |"
+    text = trip(SIX_STOPS, days=IN_PORTO)
+    assert run(text, atlas)[0]["days"][0]["stop"] == "porto"
+
+    text = text.replace(good, porto)
+    number = text.splitlines().index(porto) + 1
+    with pytest.raises(trip_site.PageMissing, match=rf"^line {number}: .*{cause}"):
+        build(text, atlas)
+
+
+def test_a_dropped_stop_with_no_day_of_the_plan_does_not_stop_the_page(atlas):
+    text = trip(SIX_STOPS, days=IN_PORTO).replace("38.80, -9.38", "cerca")
+    data, report = run(text, atlas)
+
+    assert [stop["id"] for stop in data["stops"]] == ["lisboa", "porto"]
+    assert data["days"][0]["stop"] == "porto" and "stop dropped" in report
 
 
 @pytest.mark.parametrize(
@@ -3707,11 +3752,8 @@ def test_a_mistyped_page_heading_below_the_tips_is_named(atlas, heading):
         build(text, atlas)
 
 
-def test_a_stop_left_out_of_a_table_with_no_separator_is_reported(atlas):
-    rows = f"{LISBOA_STOP}| Sintra | 2027-03-14 | 1 |\n"
-    text = trip(f"| x | | | | | |\n{rows}").replace("|---|---|---|---|---|---|\n", "", 1)
-    data, report = run(text, atlas)
+def test_a_stops_table_with_no_separator_stops_the_page(atlas):
+    text = trip(LISBOA_STOP * 2).replace("|---|---|---|---|---|---|\n", "", 1)
 
-    assert [stop["name"] for stop in data["stops"]] == ["Lisboa"]
-    assert report.count("a table with no '|---|' line") == 1
-    assert report.count("a row with 3 cells") == 1
+    with pytest.raises(trip_site.PageMissing, match=r"a table with no '\|---\|' line"):
+        build(text, atlas)

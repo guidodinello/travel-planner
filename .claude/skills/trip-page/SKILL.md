@@ -71,8 +71,9 @@ A day item is one line, with optional sub-lines:
      and render again. Never work around the filter by editing the page.
 
    `day N is left out whole` means that the page lacks that day, because of a line in it that
-   is not written as above: the report names each one. Fix them and render again before the
-   page is handed over.
+   is not written as above: the report names each one. `everything from here to '## ...' is left
+   out` means the same for every day below that heading: move it, and what is under it, out of
+   the plan. Fix them and render again before the page is handed over.
 
 4. **Hand over** the path of the page, and say that it is a file to send, not a link. Say
    nothing that suggests a booking: the page shows search results.
