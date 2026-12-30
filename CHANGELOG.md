@@ -35,8 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comparison harness reads a source at one kind of result (`only`), reads an answer from its
   text when its structured content only wraps it (`answer_in`), and decides the lowest price
   among the sources that share the majority currency
-- Lodging sources chosen by measurement: Skiplagged for hotels, Airbnb for homes; Trivago,
-  MAQAMI and Google Hotels (through Smithery) configured and switched off
+- Lodging sources chosen by measurement: Skiplagged for hotels, Airbnb for homes; Trivago and
+  MAQAMI configured and switched off (Google Hotels through Smithery was removed: the host of
+  its server has no address)
 - Weather, currency and visa sources chosen by measurement: `open-meteo`, `frankfurter` and,
   for visas, `easyonward` (a tie the measurement did not separate; `visamundi` ranked first);
   `open-meteo-cyanheads`, `wesbos-currency`, `visamundi`, `orizn` and `tavily-remote`
