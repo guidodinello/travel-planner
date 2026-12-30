@@ -14,6 +14,7 @@ package = false
 [dependency-groups]
 dev = [
     "pre-commit>=4.0",
+    "pyright>=1.1.414",
     "pytest>=8.3",
     "ruff>=0.13",
 ]
@@ -26,6 +27,12 @@ extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pyright]
+# The CI "Typecheck Python" job. scripts/ only: the tests' type errors are deliberate fakes.
+typeCheckingMode = "standard"
+include = ["scripts"]
+pythonVersion = "3.14"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -200,18 +200,20 @@ class Line:
     number: int
 
 
-@dataclass(frozen=True, slots=True)
+# Keyword-only, and no field has a default: two values cannot change places, and a new field
+# left out of a constructor (`screen`'s above all) is a type error.
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Item:
     line: int
     start: str
     end: str
     kind: Kind
     title: str
-    price: Line | None = None
-    link: Line | None = None
-    notes: tuple[Line, ...] = ()
-    place: Line | None = None
-    checkout: Line | None = None
+    price: Line | None
+    link: Line | None
+    notes: tuple[Line, ...]
+    place: Line | None
+    checkout: Line | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,7 +423,16 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
         else:
             notes.append(value)
     return Item(
-        line.number, start or "", end or "", kind, title, price, link, tuple(notes), place, checkout
+        line=line.number,
+        start=start or "",
+        end=end or "",
+        kind=kind,
+        title=title,
+        price=price,
+        link=link,
+        notes=tuple(notes),
+        place=place,
+        checkout=checkout,
     )
 
 
@@ -745,16 +756,16 @@ def screen(trip: Trip, report: Report) -> Screened:
             return None
         notes = tuple(n for n in (sub_text(note, "note") for note in original.notes) if n)
         return Item(
-            original.line,
-            original.start,
-            original.end,
-            original.kind,
-            original.title,
-            sub_text(original.price, "price"),
-            sub_link(original.link),
-            notes,
-            sub_text(original.place, "place"),
-            sub_text(original.checkout, "checkout"),
+            line=original.line,
+            start=original.start,
+            end=original.end,
+            kind=original.kind,
+            title=original.title,
+            price=sub_text(original.price, "price"),
+            link=sub_link(original.link),
+            notes=notes,
+            place=sub_text(original.place, "place"),
+            checkout=sub_text(original.checkout, "checkout"),
         )
 
     def option(original: Option) -> Option | None:
