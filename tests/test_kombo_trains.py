@@ -7,6 +7,8 @@ from mcpclient import McpFailure
 
 
 def offer(departs: str, price: float, **more: object) -> dict[str, object]:
+    """An invented offer. Its field types are those of Kombo's answers to three real searches
+    on 2026-12-30 (two by train, one by bus; 42 offers)."""
     return {
         "priceAmount": price,
         "currency": "EUR",
@@ -146,10 +148,42 @@ def test_kombo_s_words_are_left_out_when_there_are_trips() -> None:
     assert "kombo_said" not in found
 
 
-def test_local_times_lose_the_wrong_utc_mark_and_are_not_shifted() -> None:
-    assert local_time("2027-01-09T08:05:00.000Z") == "2027-01-09T08:05:00"
-    assert local_time("2027-01-09T08:05:00+01:00") == "2027-01-09T08:05:00+01:00"
-    assert local_time(None) is None
+@pytest.mark.parametrize(
+    "stamp",
+    ["2027-01-09T08:05:00.000Z", "2027-01-09T08:05:00Z", "2027-01-09T08:05:00"],
+    ids=["as Kombo writes it", "no fraction", "no mark"],
+)
+def test_local_times_lose_the_wrong_utc_mark_and_are_not_shifted(stamp: str) -> None:
+    assert local_time(stamp) == "2027-01-09T08:05:00"
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        None,
+        "",
+        "soon",
+        1799481900,
+        "2027-01-09",
+        "08:05:00",
+        "2027-13-09T08:05:00.000Z",
+        "2027-01-09T08:05:00+01:00",
+        "2027-01-09T08:05:00.000+00:00",
+    ],
+    ids=[
+        "null",
+        "empty",
+        "a word",
+        "a number",
+        "a bare date",
+        "a bare time",
+        "no such month",
+        "a real offset",
+        "a zero offset",
+    ],
+)
+def test_what_is_not_a_station_time_is_not_read_as_one(stamp: object) -> None:
+    assert local_time(stamp) is None
 
 
 def test_only_the_search_itself_is_sent_to_kombo() -> None:
@@ -208,16 +242,27 @@ def test_nothing_is_said_to_be_left_out_when_every_offer_was_read() -> None:
     assert "left_out" not in found
 
 
+NO_PRICE_GIVEN = "Kombo gave no price for this trip"
+FIELD_MISSING = "the price field was missing from Kombo's answer; its format may have changed"
+
+
 @pytest.mark.parametrize(
-    "unpriced",
-    [{**GOOD, "priceAmount": None}, without(GOOD, "priceAmount", "currency")],
-    ids=["null", "no price and no currency keys"],
+    ("unpriced", "note"),
+    [
+        ({**GOOD, "priceAmount": None}, NO_PRICE_GIVEN),
+        (without({**GOOD, "priceAmount": None}, "currency"), NO_PRICE_GIVEN),
+        (without(GOOD, "priceAmount"), FIELD_MISSING),
+        (without(GOOD, "priceAmount", "currency"), FIELD_MISSING),
+    ],
+    ids=["null", "null and no currency", "field missing", "no price and no currency keys"],
 )
-def test_one_train_without_a_price_is_kept_and_marked(unpriced: dict[str, object]) -> None:
+def test_a_train_without_a_price_is_kept_and_says_which_way_it_has_none(
+    unpriced: dict[str, object], note: str
+) -> None:
     found = trips_of(answer([GOOD, unpriced]))
 
     priced, kept = found["trips"]
-    assert (kept["price"], kept["price_note"]) == (None, "Kombo gave no price for this trip")
+    assert (kept["price"], kept["price_note"]) == (None, note)
     assert "price_note" not in priced
     assert "left_out" not in found
 
@@ -226,7 +271,111 @@ def test_a_lone_train_with_a_null_price_is_kept() -> None:
     found = trips_of(answer([{**GOOD, "priceAmount": None}]))
 
     assert found["count"] == 1
-    assert found["trips"][0]["price_note"] == "Kombo gave no price for this trip"
+    assert found["trips"][0]["price_note"] == NO_PRICE_GIVEN
+
+
+def test_trains_without_a_price_do_not_count_towards_an_unreadable_answer() -> None:
+    found = trips_of(answer([GOOD] + [{**GOOD, "priceAmount": None}] * 3))
+
+    assert found["count"] == 4
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"priceAmount": "1990"},
+        {"priceAmount": -1},
+        {"priceAmount": 0},
+        {"priceAmount": True},
+        {"priceAmount": {"cents": 1990}},
+        {"priceAmount": float("nan")},
+        {"priceAmount": float("inf")},
+        {"currency": None},
+        {"currency": 978},
+        {"currency": ""},
+        {"departureTime": "soon"},
+        {"arrivalTime": "2027-01-09T09:18:00+01:00"},
+    ],
+    ids=str,
+)
+def test_an_offer_with_a_wrong_price_or_time_is_left_out_and_counted(
+    bad: dict[str, object],
+) -> None:
+    found = trips_of(answer([GOOD, {**GOOD, **bad}, GOOD]))
+
+    assert found["count"] == 2
+    assert found["left_out"] == (
+        "1 of 3 trips left out: no departure, arrival, price or currency could be read"
+    )
+
+
+def test_more_than_half_with_wrong_prices_is_an_error() -> None:
+    with pytest.raises(McpFailure, match="2 of Kombo's 3 offers.*price.*may have changed"):
+        trips_of(answer([GOOD, {**GOOD, "priceAmount": "19"}, {**GOOD, "priceAmount": -1}]))
+
+
+def test_exactly_half_with_wrong_prices_is_not_an_error() -> None:
+    found = trips_of(answer([GOOD, {**GOOD, "priceAmount": "19"}]))
+
+    assert found["count"] == 1
+
+
+SECONDARY = {
+    "durationMinutes": "duration_min",
+    "changes": "changes",
+    "companies": "carriers",
+    "transportType": "kind",
+    "departureStation": "from_station",
+    "arrivalStation": "to_station",
+    "bookUrl": "book_url",
+}
+
+
+@pytest.mark.parametrize(("sent", "shown"), SECONDARY.items(), ids=SECONDARY.keys())
+def test_a_secondary_field_that_is_missing_is_unknown_and_the_train_is_kept(
+    sent: str, shown: str
+) -> None:
+    found = trips_of(answer([without(GOOD, sent)]))
+
+    assert found["trips"][0][shown] is None
+
+
+@pytest.mark.parametrize(
+    ("sent", "value"),
+    [
+        ("durationMinutes", "73"),
+        ("durationMinutes", 0),
+        ("durationMinutes", True),
+        ("changes", "0"),
+        ("changes", -1),
+        ("changes", False),
+        ("companies", []),
+        ("companies", "Frecciarossa"),
+        ("companies", ["Frecciarossa", {"name": "Italo"}]),
+        ("transportType", 3),
+        ("departureStation", ""),
+        ("arrivalStation", {"name": "Napoli"}),
+        ("bookUrl", ["https://kombo.co/book/1"]),
+    ],
+)
+def test_a_secondary_field_of_the_wrong_type_is_unknown(sent: str, value: object) -> None:
+    found = trips_of(answer([{**GOOD, sent: value}]))
+
+    assert found["trips"][0][SECONDARY[sent]] is None
+
+
+def test_no_changes_is_zero_and_not_unknown() -> None:
+    assert trips_of(answer([GOOD]))["trips"][0]["changes"] == 0
+
+
+def test_a_kind_of_transport_never_seen_before_is_passed_on_as_written() -> None:
+    found = trips_of(answer([{**GOOD, "transportType": "Hyperloop"}]))
+
+    assert found["trips"][0]["kind"] == "Hyperloop"
+
+
+def test_a_field_kombo_adds_changes_nothing() -> None:
+    assert trips_of(answer([{**GOOD, "seatsLeft": 3}])) == trips_of(answer([GOOD]))
 
 
 def test_trips_announced_with_an_empty_list_are_an_error_not_zero_trains() -> None:
