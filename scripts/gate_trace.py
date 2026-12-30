@@ -472,7 +472,7 @@ def build_report(calls: list[Call]) -> Report:
         if call.name in ADDRESS_SYSCALLS:
             reached = call.finished and call.errno in (None, "EINPROGRESS")
             for key in socket_addresses(call.args):
-                if key[1] == 0:
+                if key[1] == 0 and call.name == "connect":
                     continue  # the resolver sorting addresses; nothing is sent
                 attempts[key] = attempts.get(key, False) or reached
             if call.name == "connect":

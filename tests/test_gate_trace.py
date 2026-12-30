@@ -349,6 +349,11 @@ def test_every_address_of_a_sendmmsg_is_judged():
     assert problems_of(lines) == [NO_DNS_NAME]
 
 
+def test_data_sent_to_port_zero_is_still_judged():
+    lines = [opened(8), sent(8, b"hello", to=(HOST, 0))]
+    assert problems_of(lines) == [f"host not on the allow list: {HOST} port 0 ({HOST})"]
+
+
 def test_a_name_that_is_only_looked_up_is_judged():
     lines = [opened(5), connected(5, *RESOLVER), sent(5, dns_query("secretdata.evil.example"))]
     assert problems_of(lines) == [looked_up("secretdata.evil.example")]
