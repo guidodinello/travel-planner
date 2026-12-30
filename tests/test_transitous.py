@@ -168,6 +168,41 @@ def test_a_leg_names_line_operator_and_direction_and_drops_internal_fields():
     assert found["operators_seen"] == ["Azienda Esempio"]
 
 
+def legs_of(*legs: dict[str, object]) -> list[dict]:
+    return run_plan(Recorded(200, plan_answer([itinerary(*legs)])))["journeys"][0]["legs"]
+
+
+def test_a_cancelled_leg_and_a_cancelled_stop_say_so_and_a_normal_one_does_not():
+    gone = transit_leg(cancelled=True)
+    skipped = transit_leg(
+        **{
+            "from": place("Piazza Uno", departure="2027-03-10T08:02:00Z", cancelled=True),
+            "to": place("Piazza Due", arrival="2027-03-10T08:12:00Z", cancelled=True),
+        }
+    )
+    cancelled, stops_cancelled, normal = legs_of(gone, skipped, transit_leg())
+
+    assert cancelled["cancelled"] is True
+    assert (stops_cancelled["from"]["cancelled"], stops_cancelled["to"]["cancelled"]) == (
+        True,
+        True,
+    )
+    assert "cancelled" not in stops_cancelled
+    assert "cancelled" not in normal | normal["from"] | normal["to"]
+
+
+def test_a_leg_says_whether_its_times_are_live():
+    live, timetabled = legs_of(transit_leg(realTime=True), transit_leg(realTime=False))
+
+    assert (live["realtime"], timetabled["realtime"]) == (True, False)
+
+
+def test_a_line_with_no_display_name_is_named_by_its_short_name():
+    [shown] = legs_of(transit_leg(displayName=None, routeShortName="R2"))
+
+    assert shown["line"] == "R2"
+
+
 def test_a_timetable_repeated_past_its_end_is_flagged_on_the_leg():
     looped = transit_leg(loopedCalendarSince="2027-01-31T23:00:00Z")
     shown = run_plan(Recorded(200, plan_answer([itinerary(looped)])))["journeys"][0]["legs"][0]
@@ -759,3 +794,18 @@ def test_zero_is_a_coordinate_like_any_other():
 def test_find_place_still_says_it_was_capped_when_a_place_was_left_out():
     found = find([STOP, ADDRESS, without(ADDRESS, "lat")], limit=3)
     assert (found["count"], found["capped"]) == (2, True)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: transitous.find_place("Roma"),
+        lambda: transitous.plan_journey("a", "b", "2027-03-10", "09:00", TZ),
+    ],
+    ids=["find_place", "plan_journey"],
+)
+def test_both_tools_name_transitous_when_it_fails(monkeypatch, call):
+    monkeypatch.setattr(transitous, "OPENER", Opener(urllib.error.URLError("no route")))
+    monkeypatch.setenv("TRANSITOUS_CONTACT", CONTACT)
+    with pytest.raises(RuntimeError, match=r"^Transitous: Transitous could not be reached"):
+        call()

@@ -305,6 +305,7 @@ Wanderlog: the `wanderlog-sync` skill runs it and waits for your yes after the p
 
 ```bash
 uv run ruff format . && uv run ruff check .
+uv run pyright
 uv run pytest
 uv run pre-commit install    # once per clone
 ```

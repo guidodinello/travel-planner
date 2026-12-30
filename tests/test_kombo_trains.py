@@ -1,5 +1,6 @@
 """What the Kombo wrapper makes of Kombo's answer. No test calls Kombo."""
 
+import kombo_trains
 import pytest
 from kombo_trains import kombo_arguments, local_time, trips_of
 from mcpclient import McpFailure
@@ -240,3 +241,43 @@ def test_a_full_page_is_still_cut_short_when_one_offer_was_left_out() -> None:
     found = trips_of(answer([GOOD] * 24 + [renamed(GOOD, "departureTime")]))
 
     assert (found["count"], found["capped"]) == (24, True)
+
+
+class Session:
+    closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_the_tool_asks_kombo_for_the_direction_date_and_hours_given(monkeypatch) -> None:
+    session, asked = Session(), []
+
+    def call(opened: Session, tool: str, arguments: dict[str, str]) -> dict[str, object]:
+        asked.append((opened, tool, arguments))
+        return answer([offer("2027-01-09T08:05:00.000Z", 19.9)])
+
+    monkeypatch.setattr(kombo_trains, "open_session", lambda _config: session)
+    monkeypatch.setattr(kombo_trains, "handshake", lambda _session: [])
+    monkeypatch.setattr(kombo_trains, "call_tool_result", call)
+
+    found = kombo_trains.search_trips(
+        "Rome", "Naples", "2027-01-09", depart_after="07:00", depart_before="11:00"
+    )
+
+    assert asked == [
+        (
+            session,
+            "search-trips",
+            {
+                "origin": "Rome",
+                "destination": "Naples",
+                "date": "2027-01-09",
+                "transportType": "train",
+                "departAfter": "07:00",
+                "departBefore": "11:00",
+            },
+        )
+    ]
+    assert found["count"] == 1
+    assert session.closed

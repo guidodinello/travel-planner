@@ -484,6 +484,13 @@ def plain_text(text: str) -> tuple[str, list[int], list[int]]:
     return "".join(parts), starts, ends
 
 
+def end_of(pattern: re.Pattern[str], text: str, at: int) -> int:
+    """Where a match that cannot miss ends."""
+    found = pattern.match(text, at)
+    assert found is not None
+    return found.end()
+
+
 def mentions(text: str, plain: str, starts: list[int], ends: list[int]) -> list[tuple[int, int]]:
     """Where a name starts and ends, with the rest of a link to a profile."""
     found: list[tuple[int, int]] = []
@@ -526,6 +533,7 @@ def mentions(text: str, plain: str, starts: list[int], ends: list[int]) -> list[
     at = 0
     while token := TOKEN.search(plain, at):
         kind, start, at = token.lastgroup, token.start(), token.end()
+        assert kind is not None  # every alternative of TOKEN is a named group
         if kind == "link":
             inner = place == "query"
             place, reddit = "path", reddit or bool(REDDIT.search(token.group()))
@@ -552,11 +560,11 @@ def mentions(text: str, plain: str, starts: list[int], ends: list[int]) -> list[
             if kind == "slash":  # what follows it may end the link
                 at = plain.index("/", start) + 1
         else:
-            end = NAME.match(plain, at).end()
+            end = end_of(NAME, plain, at)  # each of these tokens looks ahead for a name
             if reddit or (compose and kind == "to"):
-                end = LINK_BODY.match(plain, end).end()
+                end = end_of(LINK_BODY, plain, end)
             elif place == "text":
-                end = REST.match(plain, end).end()
+                end = end_of(REST, plain, end)
             elif end - at < 3:
                 at = plain.index("/", start) + 1 if kind == "slash" else end
                 continue
@@ -704,8 +712,9 @@ def search(net: Net, query: str, subreddit: str) -> dict[str, Any]:
     results, dropped, unreadable = [], 0, rows.unreadable
     for row in rows.items:
         post_id = row.get("id")
-        readable = isinstance(post_id, str) and POST_ID.fullmatch(post_id)
-        if not readable or not isinstance(row.get("title"), str):
+        if not (isinstance(post_id, str) and POST_ID.fullmatch(post_id)) or not isinstance(
+            row.get("title"), str
+        ):
             unreadable += 1
             continue
         if is_gone(row) or row.get("over_18"):

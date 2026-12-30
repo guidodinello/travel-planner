@@ -4,6 +4,7 @@ Every trip here is invented. Nothing reaches the network: the server is a record
 """
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -789,3 +790,168 @@ def test_the_plan_trip_sections_change_no_call(lisboa):
 
     assert fingerprints(planned) == fingerprints(plain)
     assert "CANARIO" not in json.dumps([c.arguments for c in planned.calls], ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- the state file, on disk
+#
+# Every run here is the command itself, so it starts from what the last one left in the state
+# file and nothing is remembered in memory. No tool deletes anything in Wanderlog, so a call
+# the file forgets is a place, a note or a whole trip added twice.
+
+
+@pytest.fixture
+def synced_trip(tmp_path, lisboa) -> Path:
+    trip = tmp_path / "2027-03-lisboa.md"
+    trip.write_text(lisboa, encoding="utf-8")
+    return trip
+
+
+@pytest.fixture
+def command(monkeypatch):
+    """`wanderlog_sync.py <trip> --apply`, with the server replaced."""
+
+    def command(trip: Path, server: Server, *options: str) -> int:
+        monkeypatch.setattr("wanderlog_sync.live_caller", lambda: nullcontext(server))
+        return main([str(trip), "--apply", *options])
+
+    return command
+
+
+def saved(trip: Path) -> dict[str, Any]:
+    return json.loads(trip.with_suffix(".wanderlog.json").read_text(encoding="utf-8"))
+
+
+def saved_statuses(trip: Path) -> list[str]:
+    return [entry["status"] for entry in saved(trip)["calls"].values()]
+
+
+def as_sent(server: Server) -> list[str]:
+    return [json.dumps(write, sort_keys=True) for write in server.writes]
+
+
+def test_a_run_that_dies_midway_is_resumed_from_the_file_and_nothing_is_sent_twice(
+    synced_trip, command
+):
+    server = Server(fail_on=4)
+    assert command(synced_trip, server) == 0  # creates the trip, stops
+    assert command(synced_trip, server) == 0  # shows the matches, stops
+    assert command(synced_trip, server) == 1  # adds three items, the fourth gets no answer
+    lost = as_sent(server)[-1]
+    assert saved_statuses(synced_trip).count("uncertain") == 1
+
+    server.fail_on = None
+    assert command(synced_trip, server) == 0
+    assert command(synced_trip, server) == 0
+    sent = as_sent(server)
+    assert len(sent) == len(set(sent)) == 11
+    assert saved_statuses(synced_trip).count("uncertain") == 1
+
+    assert command(synced_trip, server, "--resend-uncertain") == 0
+    assert as_sent(server)[11:] == [lost]
+    assert set(saved_statuses(synced_trip)) == {"sent"}
+
+
+def test_a_trip_creation_with_no_answer_is_not_sent_again_by_the_next_run(
+    synced_trip, command, capsys
+):
+    server = Server(fail_on=0)
+    assert command(synced_trip, server) == 1
+    assert saved(synced_trip)["create_status"] == "uncertain"
+
+    server.fail_on = None
+    assert command(synced_trip, server) == 2
+    assert "started creating the trip" in capsys.readouterr().err
+    assert [tool for tool, _ in server.writes] == [Tool.CREATE_TRIP]
+
+
+def test_after_a_full_sync_the_file_holds_every_call_as_sent_and_the_matches_shown(
+    synced_trip, command
+):
+    server = Server()
+    for _ in range(3):
+        assert command(synced_trip, server) == 0
+
+    state = saved(synced_trip)
+    assert (state["trip_key"], state["create_status"]) == (TRIP_KEY, "sent")
+    assert saved_statuses(synced_trip) == ["sent"] * 10
+    assert set(state["checked"]) == set(server.searches)
+    assert len(state["checked"]) == 3
+
+
+def test_a_place_the_server_refused_is_read_back_as_refused_and_sent_again(
+    synced_trip, command, capsys
+):
+    server = Server()
+    assert command(synced_trip, server) == 0
+    assert command(synced_trip, server) == 0
+    server.unknown.add(UNKNOWN)  # the search found it, adding it does not
+    assert command(synced_trip, server) == 2
+    assert f"Wanderlog did not add '{UNKNOWN}'" in capsys.readouterr().err
+    assert saved_statuses(synced_trip).count("refused") == 1
+    assert "uncertain" not in saved_statuses(synced_trip)
+
+    server.unknown.clear()
+    assert command(synced_trip, server) == 0
+    assert "[refused before, sends again] wanderlog_add_place" in capsys.readouterr().out
+    places = [arguments.get("place") for _, arguments in server.writes]
+    assert places.count(UNKNOWN) == 2
+    assert set(saved_statuses(synced_trip)) == {"sent"}
+
+
+SYNCED_DAY = (
+    "### Day 1, 2027-05-01\n- [lodging] Casa inventada\n  - place: Hotel Inventado Uno\n"
+    "  - checkout: 2027-05-03\n- 10:00 [activity] Paseo\n  - place: Mirador Inventado\n"
+    "- 21:00 Cena en el puerto\n"
+)
+# A state file as an earlier version of the script wrote it for the trip above. Written out, not
+# built: if the way a call is recognised changes, every item here reads as new and is sent again.
+SYNCED_STATE = """{
+  "version": 1,
+  "trip_key": "abcdefinvented",
+  "create_fingerprint": "b3d458c760844563",
+  "create_status": "sent",
+  "calls": {
+    "c760443609b265f1": {"status": "sent", "tool": "wanderlog_add_hotel", "line": 12, "answer": ""},
+    "9d4ad546a364131c": {"status": "sent", "tool": "wanderlog_add_note", "line": 12, "answer": ""},
+    "2b9f7b5d14a9f197": {"status": "sent", "tool": "wanderlog_add_place", "line": 15, "answer": ""},
+    "27a9809613ed4491": {"status": "sent", "tool": "wanderlog_add_note", "line": 17, "answer": ""}
+  },
+  "checked": {}
+}"""
+
+
+def test_a_trip_synced_before_sends_nothing_and_reports_no_change(tmp_path, command, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    trip.write_text(oporto(SYNCED_DAY, basics=basics), encoding="utf-8")
+    trip.with_suffix(".wanderlog.json").write_text(SYNCED_STATE, encoding="utf-8")
+    server = Server(trips=(TRIP_KEY,))
+
+    assert command(trip, server) == 0
+
+    assert server.writes == []
+    assert server.searches == []
+    out = capsys.readouterr().out
+    assert "To send: 0 of 5 calls." in out
+    assert "Changed since the last sync" not in out
+
+
+# The calls of the Lisbon fixture as they are recognised today, the trip's creation first.
+LISBOA_CALLS = [
+    ("14fe07aec319ddd3", "wanderlog_create_trip"),
+    ("e1063d5ed087523e", "wanderlog_add_note"),
+    ("4696c0ca03320587", "wanderlog_add_note"),
+    ("a466c2ec44d3c602", "wanderlog_add_place"),
+    ("05950b8e530831d6", "wanderlog_add_place"),
+    ("e8d8d3b7af9f0f32", "wanderlog_add_note"),
+    ("a0934bb1db36c340", "wanderlog_add_place"),
+    ("111a07352eabaa08", "wanderlog_add_note"),
+    ("c4563369e35f0e59", "wanderlog_add_note"),
+    ("1fa40ae01b5a4891", "wanderlog_add_note"),
+    ("6f82655c7c661dab", "wanderlog_add_note"),
+]
+
+
+def test_the_lisbon_trips_calls_keep_the_fingerprints_a_synced_trip_holds(lisboa):
+    plan = build_plan(lisboa, Report())
+    assert [(call.fingerprint, call.tool) for call in (plan.create, *plan.calls)] == LISBOA_CALLS

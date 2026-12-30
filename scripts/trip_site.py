@@ -1049,7 +1049,9 @@ def read_currency(line: Line) -> str | None:
     match = CURRENCY_LOOSE.match(line.text)
     value = match.group(1).strip() if match else ""
     if bare := CURRENCY_NO_COLON.match(line.text):
-        code = re.match(r"[^\W_]*", bare.group(1)).group()
+        word = re.match(r"[^\W_]*", bare.group(1))
+        assert word is not None  # `*` matches nothing too
+        code = word.group()
         value = code if code.upper() in PAGE_CURRENCIES else ""
     # Only a `<...>` that lists currencies to pick from is the template's: `<EUR>` is a choice.
     choices = sum(code in value for code in PAGE_CURRENCIES)
@@ -1624,6 +1626,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     if refused:
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
+    assert match is not None  # with no match no source can be read, which is refused above
     converted = fx.convert(safe.text, value.number) if fx else None
     searched = parse_iso(match.group("date"))
     if searched is None:

@@ -1,0 +1,7 @@
+Left out for privacy: nothing.
+Notes (3):
+  names checked for: Rocío, Tomás
+  line 92: no country found for this stop: check its coordinates
+  line 93: no country found for this stop: check its coordinates
+Check before sharing (1):
+  line 70: a note holds 'Rocío' (a traveller's name or private word)
