@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import trip_site
 from atlas import write_atlas
+from test_trip_page import filled_template
 from trip_page import Line, Report, link_reason, text_reason
 from trip_page import build as build_page
 from trip_site import (
@@ -3540,3 +3541,90 @@ def test_a_maps_link_in_the_link_field_of_a_public_row_still_passes(atlas):
     data, _ = run(offers(row("Virail", link=link), museum(link=link)), atlas)
 
     assert data["options"][0]["link"] == first_item(data)["link"] == link
+
+
+# ---------------------------------------------------------------------------------------
+# What the trip file says and the script cannot read
+# ---------------------------------------------------------------------------------------
+
+
+def test_the_filled_template_gives_the_site_no_line_about_what_cannot_be_read(atlas):
+    _, report = run(filled_template(), atlas)
+
+    assert report.splitlines() == [
+        "Left out for privacy: nothing.",
+        "Notes (1):",
+        "  names checked for: Ana, Luis",
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading", ["### Day 2: 2027-03-13", "#### Day 2, 2027-03-13", "Day 2, 2027-03-13"]
+)
+def test_the_items_of_a_mistyped_day_are_on_no_day_of_the_site(atlas, heading):
+    days = f"### Day 1, 2027-03-12\n\n- [bus] Uno\n\n{heading}\n\n- [bus] Dos\n"
+    data, report = run(trip(LISBOA_STOP, days=days), atlas)
+
+    assert [[item["title"] for item in day["items"]] for day in data["days"]] == [["Uno"]]
+    assert report.count("up to the next day") == 1
+
+
+def test_a_bullet_that_is_not_read_does_not_give_its_price_to_the_item_above(atlas):
+    items = museum() + "* [ferry] Cruce\n  - price: 59 EUR (Ferryhopper, searched 2026-12-16)\n"
+    data, report = run(offers(items=items), atlas)
+
+    assert len(data["days"][0]["items"]) == 1
+    assert first_item(data)["price"] is None and first_item(data)["link"] == OFFER
+    assert report.count("with the lines under it") == 1
+
+
+def test_an_extra_cell_never_shows_the_private_verdict_as_a_title(atlas):
+    rows = "| bus | extra | 51 EUR | Kiwi | 2026-12-16 | x | caro, no le digas a nadie | Bus 1 |\n"
+    data, report = run(offers(rows + row("Kiwi")), atlas)
+
+    assert [option["title"] for option in data["options"]] == ["Bus 1"]
+    assert "nadie" not in json.dumps(data) and "nadie" not in report
+    assert report.count("a row with 8 cells") == 1
+
+
+def test_a_mistyped_lodging_heading_does_not_put_its_rows_under_flights(atlas):
+    table = (
+        "| Place | Price | Source | Searched | Page |\n|---|---|---|---|---|\n"
+        "| x | 51 EUR | Kiwi | 2026-12-16 | {} |\n\n"
+    )
+    text = trip(LISBOA_STOP).replace(
+        "## Page",
+        f"## Flights\n\n{table.format('Vuelo')}##Lodging\n\n{table.format('Hotel')}## Page",
+    )
+    data, report = run(text, atlas)
+
+    assert [option["title"] for option in data["options"]] == ["Vuelo"]
+    assert report.count("it looks like '## Lodging'") == 1
+
+
+def test_a_stop_row_left_out_does_not_move_the_ids_of_the_others(atlas):
+    rows = (
+        "| Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 |\n"
+        "| Sintra | 2027-03-14 | 1 | train | 38.80, -9.38 | |\n"
+        "| Lisboa | 2027-03-15 | 1 | train | 38.71, -9.14 | |\n"
+    )
+    data, report = run(trip(rows), atlas)
+
+    assert [stop["id"] for stop in data["stops"]] == ["sintra", "lisboa-2"]
+    assert report.count("a row with 5 cells") == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "cause"),
+    [
+        ("## Page", "## Pages", "it looks like '## Page'"),
+        ("## Page", "##Page", "it looks like '## Page'"),
+        ("| 38.71, -9.14 | |", "| 38.71, -9.14 |", "a row with 5 cells"),
+        ("| 38.71, -9.14 | |", "| cerca | |", "Coordinates is not"),
+    ],
+)
+def test_a_run_that_stops_for_the_page_section_says_the_cause(atlas, old, new, cause):
+    text = trip("| Lisboa | 2027-03-12 | 2 | flight | 38.71, -9.14 | |\n").replace(old, new)
+
+    with pytest.raises(trip_site.PageMissing, match=cause):
+        build(text, atlas)

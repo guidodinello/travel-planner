@@ -45,6 +45,19 @@ SECTION_DAYS = "Day by day"
 SECTION_BUDGET = "Budget"
 SECTION_QUESTIONS = "Open questions"
 COMPARED_SECTIONS = {"Flights": "Vuelos", "Lodging": "Alojamiento"}
+# Every section of trips/_template.md, in its order (a test compares them). A `##` heading that
+# is none of these is the owner's own section, unless it looks like one of these mistyped.
+SECTIONS = (
+    SECTION_BASICS, "Preferences", "Route", "Transport", "Flights", "Lodging", SECTION_DAYS,
+    "Research notes", SECTION_BUDGET, SECTION_QUESTIONS, "Tips", "Page", "Booked by the owner",
+    "Wanderlog", "Trip site",
+)  # fmt: skip
+# The ones whose absence is reported.
+EXPECTED_SECTIONS = (SECTION_BASICS, *COMPARED_SECTIONS, SECTION_DAYS, SECTION_QUESTIONS)
+# The ones this page is made from. The other two scripts read others: see `parse`.
+PAGE_SECTIONS = frozenset({*EXPECTED_SECTIONS, SECTION_BUDGET})
+# The ones that hold a table of options or amounts.
+TABLE_SECTIONS = ("Transport", *COMPARED_SECTIONS, SECTION_BUDGET)
 
 # The fields of "Basics" that a script reads. The others are for the owner.
 FIELD_DATES, FIELD_TRAVELLERS = "Dates", "Travellers"
@@ -261,6 +274,10 @@ class Trip:
     travellers: Line
     total: Line
     days: tuple[Day, ...]
+    # The lines of the day plan that could not be read and took an item, or part of one, with
+    # them. 0 is a "Day by day" that is not in the file. scripts/wanderlog_sync.py sends nothing
+    # while there is one.
+    unread: tuple[int, ...]
     comparisons: tuple[Comparison, ...]
     questions: tuple[Line, ...]
 
@@ -320,8 +337,48 @@ SUB_KEYED = re.compile(r"^([A-Za-z]+):\s*(.*)$")
 ITEM_HEAD = re.compile(
     r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
 )
+# A heading of any level, spaced or not, however far it is indented, and quoted (`> ### Sintra`).
+ANY_HEADING = re.compile(r"^[\s>]*#+\s*(.*?)\s*$")
+# A section's heading with one `#`, with no space after it, or indented.
+SECTION_LOOSE = re.compile(r"^\s{0,3}#{1,2}(?!#)\s*(.*?)\s*$")
+_DAY_WORD = r"(?:Day|Día|Dia)"
+SECTION_DAY = re.compile(rf"^[#\s]*{_DAY_WORD}\s+\d+\b", re.IGNORECASE)
+# A day's heading written with no `#`, in bold or not, and a date alone on its line.
+DAY_LOOSE = re.compile(
+    rf"^\s?[>*_+\-–—\s]*(?:{_DAY_WORD}\s*\d+\s*(?:[,:;.(\-–—*_]|\d{{4}}-|$)"
+    r"|\d{4}-\d{2}-\d{2}[\s*_:]*$)",
+    re.IGNORECASE,
+)
+# The same as an item: only with nothing but the day and its date, since an item can be titled
+# "Día 2 del pase".
+DAY_AS_ITEM = re.compile(
+    rf"^- [*_]*{_DAY_WORD}\s+\d+\s*[,:]?\s*\d{{4}}-\d{{2}}-\d{{2}}[*_:]*\s*$", re.IGNORECASE
+)
+_OTHER_BULLET = r"(?:[*+•–—]|\d+[.)])\s+\S"
+# An item with another bullet, no space after its `-`, one space before it, or no bullet.
+ITEM_LOOSE = re.compile(
+    rf"^\s*{_OTHER_BULLET}|^\s*-[^\s-]|^\s*-\s+\S|^\s*\d{{1,2}}:\d{{2}}\b|^\s*\[[^\]]*\]\s"
+)
+# An item indented as a line under the one above, told by its `[kind]`, or a time and one word in
+# brackets. With only a time it is a note ("10:00 abre la boletería").
+ITEM_INDENTED = re.compile(
+    rf"^\s{{2,}}- (?:\d[\d:\s-]*\s\[\w+\]|\[(?:{'|'.join(Kind)})\])\s", re.IGNORECASE
+)
+# A line under an item written at the start of the line, where it would be an item.
+SUB_AS_ITEM = re.compile(rf"^- (?:{'|'.join(Sub)}):", re.IGNORECASE)
+# A line under an item: named with no bullet or another one, or indented with another one.
+SUB_LOOSE = re.compile(
+    rf"^\s*(?:(?:[-*+•–—]|\d+[.)])\s*)?[*_`]*(?:{'|'.join(Sub)})[*_`]*\s*:"
+    rf"|^(?:\s{{2,}}|\t){_OTHER_BULLET}|^(?:\s{{2,}}|\t)-\S|^\t-\s+\S",
+    re.IGNORECASE,
+)
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
+# A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
+OPEN_AND_MORE = re.compile(
+    rf"^(?:{'|'.join(sorted(OPEN_DECISIONS - {''}))})(?:\s*[,;:.(/]|\s+[-–—])", re.IGNORECASE
+)
+TABLE_RULE = re.compile(r"^:?-+:?$")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
 # A markdown link's address may hold one level of parentheses: .../wiki/Sintra_(Portugal).
@@ -356,16 +413,102 @@ def closest(written: str, names: Iterable[str]) -> str | None:
     return best if best is not None and likeness(best) >= ALIKE else None
 
 
+@dataclass(frozen=True, slots=True)
+class SectionHeading:
+    """A line that starts a section, or ends the one above it."""
+
+    line: int
+    name: str  # as written
+    exact: bool  # written `## <name>`
+    meant: str | None  # the known section this looks like and is not
+    within: str  # the section the line is in
+
+
+def section_headings(lines: list[str]) -> list[SectionHeading]:
+    """Every `##` heading, and the lines that look like a known section's and are written another
+    way (`##Lodging`, `# Lodging`). Those end the section above, whose text would go on in them."""
+    exact = {
+        number: match.group(1)
+        for number, raw in enumerate(lines, start=1)
+        if (match := HEADING2.match(raw))
+    }
+    present = {name for name in exact.values() if name in SECTIONS}
+    title = next((n for n, raw in enumerate(lines, start=1) if raw.startswith("# ")), 0)
+
+    def meant(name: str) -> str | None:
+        like = closest(name, SECTIONS)
+        # A name alike to a section that is in the file is the owner's own.
+        return like if like and (like not in present or fold(like) == fold(name)) else None
+
+    found = []
+    within = ""
+    for number, raw in enumerate(lines, start=1):
+        if number in exact:
+            name = exact[number]
+            known = name in SECTIONS
+            found.append(SectionHeading(number, name, True, None if known else meant(name), within))
+            within = name
+        elif (
+            number != title
+            and (loose := SECTION_LOOSE.match(raw))
+            and (like := meant(loose.group(1)))
+        ):
+            found.append(SectionHeading(number, loose.group(1), False, like, within))
+            within = ""
+    return found
+
+
 def sections(lines: list[str]) -> dict[str, list[Line]]:
+    """The lines under each `##` heading, by its name as written. What is under a known section's
+    heading written another way is in none."""
+    starts = {heading.line: heading for heading in section_headings(lines)}
     found: dict[str, list[Line]] = {}
     current: list[Line] | None = None
     for number, raw in enumerate(lines, start=1):
-        heading = HEADING2.match(raw)
-        if heading:
-            current = found.setdefault(heading.group(1), [])
+        if heading := starts.get(number):
+            current = found.setdefault(heading.name, []) if heading.exact else None
         elif current is not None:
             current.append(Line(raw.rstrip("\n"), number))
     return found
+
+
+def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> list[int]:
+    """Report the sections among `reads` with a mistyped heading and the ones that are missing.
+    Returns the lines that cut "Day by day" short or hide it, 0 when it is not in the file."""
+    lost = []
+    headings = section_headings(lines)
+    seen = set()
+    after_day = False  # below a `## Day N`, already reported with the days after it
+    for heading in headings:
+        seen.add(heading.meant or heading.name)
+        cuts_days = heading.within == SECTION_DAYS and not heading.exact
+        if heading.exact and SECTION_DAY.match(heading.name):
+            seen.add(SECTION_DAYS)
+            if not after_day:
+                lost.append(heading.line)
+                report.note(
+                    heading.line,
+                    f"a day written with '##' ends '## {SECTION_DAYS}': this day and every day "
+                    "after it are left out. Write it '### Day N, yyyy-mm-dd'",
+                )
+            after_day = True
+            continue
+        after_day = False
+        if heading.meant and (heading.meant in reads or cuts_days):
+            report.note(
+                heading.line,
+                f"a heading that is not read, what is under it is left out: it looks like "
+                f"'## {heading.meant}'",
+            )
+            if cuts_days or heading.meant == SECTION_DAYS:
+                lost.append(heading.line)
+    missing = [name for name in EXPECTED_SECTIONS if name in reads and name not in seen]
+    if missing:
+        names = ", ".join(f"'## {name}'" for name in missing)
+        report.note(0, f"the file has no {names} section")
+    if SECTION_DAYS in missing:
+        lost.append(0)
+    return lost
 
 
 def parse_date(text: str) -> date | None:
@@ -505,28 +648,87 @@ def read_basics(parts: dict[str, list[Line]]) -> Basics:
     return Basics({name: tuple(lines) for name, lines in found.items()}, tuple(problems))
 
 
-def parse_table(body: list[Line]) -> list[Option]:
-    """The rows of every table in `body`, each read with its own header row."""
-    tables: list[list[Line]] = [[]]
+@dataclass(frozen=True, slots=True)
+class Table:
+    line: int
+    header: list[str]
+    ruled: bool  # whether its second line is the `|---|` one
+    rows: list[tuple[int, list[str]]]  # from the third line on: the line and its cells
+
+    def misfits(self) -> list[tuple[int, list[str]]]:
+        """The rows with more or fewer cells than the header, which cannot be told apart from a
+        row whose cells moved. Empty ones are left aside."""
+        return [
+            (number, cells)
+            for number, cells in self.rows
+            if len(cells) != len(self.header) and any(map(clean, cells))
+        ]
+
+
+def read_tables(body: list[Line]) -> list[Table]:
+    """Every run of `|` lines in `body`, each with its own header row."""
+    runs: list[list[Line]] = [[]]
     for line in body:
         if line.text.lstrip().startswith("|"):
-            tables[-1].append(line)
-        elif tables[-1]:
-            tables.append([])
+            runs[-1].append(line)
+        elif runs[-1]:
+            runs.append([])
 
     def cells(line: Line) -> list[str]:
-        return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
+        # One `|` on each side and no more: `| a ||` ends in an empty cell.
+        inner = line.text.strip().removeprefix("|").removesuffix("|")
+        return [cell.strip() for cell in inner.split("|")]
 
+    return [
+        Table(
+            run[0].number,
+            cells(run[0]),
+            len(run) > 1 and all(TABLE_RULE.match(cell) for cell in cells(run[1])),
+            [(line.number, cells(line)) for line in run[2:]],
+        )
+        for run in runs
+        if run
+    ]
+
+
+def parse_table(body: list[Line]) -> list[Option]:
+    """The rows of every table in `body`, each read with its own header row. A row that does not
+    fit its header is left out: `check_tables` reports it."""
     options = []
-    for rows in tables:
-        if len(rows) < 3:
-            continue
-        header = cells(rows[0])
-        for row in rows[2:]:
-            values = dict(zip(header, (clean(cell) for cell in cells(row)), strict=False))
+    for table in read_tables(body):
+        for number, cells in table.rows:
+            if len(cells) != len(table.header):
+                continue
+            values = dict(zip(table.header, map(clean, cells), strict=True))
             if any(values.values()):
-                options.append(Option(row.number, values))
+                options.append(Option(number, values))
     return options
+
+
+def quotable(text: str) -> bool:
+    """Whether a report line may quote this: it passes the privacy rules, as written and without
+    the marks that could split a number."""
+    return bool(text) and not text_reason(text) and not text_reason(re.sub(r"[*_`]", "", text))
+
+
+def check_tables(body: list[Line], report: Report) -> None:
+    """Report what `parse_table` leaves out of the tables in `body`."""
+    for table in read_tables(body):
+        if not table.ruled:
+            if any(map(clean, table.header)):
+                report.note(
+                    table.line,
+                    "a table with no '|---|' line under its header: its first row is not read. "
+                    "An empty line inside a table also cuts it in two",
+                )
+            continue
+        for number, cells in table.misfits():
+            named = f" ('{cells[0]}')" if quotable(clean(cells[0])) else ""
+            report.note(
+                number,
+                f"a row with {len(cells)} cells under a header of {len(table.header)}{named}: "
+                "left out, its cells could be in the wrong columns",
+            )
 
 
 def parse_subsections(body: list[Line]) -> list[tuple[Line, list[Line]]]:
@@ -552,6 +754,24 @@ def without_site_columns(options: list[Option]) -> list[Option]:
     return kept
 
 
+def report_time(line: int, start: str | None, end: str | None, report: Report) -> None:
+    """Report an item's time that cannot be: it is kept as written, since Wanderlog knows a sent
+    item by its exact text."""
+
+    def minutes(text: str) -> int | None:
+        hour, minute = map(int, text.split(":"))
+        return hour * 60 + minute if hour < 24 and minute < 60 else None
+
+    times = [minutes(text) for text in (start, end) if text]
+    if None in times:
+        report.note(line, "this item's time does not exist, shown as written")
+    elif len(times) == 2 and times[1] < times[0]:  # type: ignore[operator]
+        report.note(
+            line,
+            "this item ends before it starts, shown as written: right only if it ends the next day",
+        )
+
+
 def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
     # Every part of ITEM_HEAD is optional, so it matches any line.
     start, end, kind_text, title = re.match(ITEM_HEAD, line.text).groups()  # type: ignore[union-attr]
@@ -566,8 +786,10 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
+    report_time(line.number, start, end, report)
     price = link = place = checkout = None
     notes = []
+    seen: dict[Sub, int] = {}
     for sub in subs:
         keyed = SUB_KEYED.match(sub.text)
         if not keyed:
@@ -581,6 +803,12 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             continue
         if not clean(value.text):
             continue
+        if key is not Sub.NOTE and seen.setdefault(key, sub.number) != sub.number:
+            report.note(
+                sub.number,
+                f"'{key}:' is written more than once under this item (also on line {seen[key]}): "
+                "the last one is used",
+            )
         if key is Sub.PRICE:
             price = value
         elif key is Sub.LINK:
@@ -605,11 +833,50 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
     )
 
 
-def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
+DAY_FORM = "'### Day N, yyyy-mm-dd'"
+# What the report says of a line of "Day by day" that is not read. It never quotes the line.
+NOT_A_DAY = (
+    f"a heading that is not a day ({DAY_FORM}): what is under it is left out, up to the next day. "
+    "To keep it in the day above, write the heading as a note or remove it"
+)
+MISTYPED_DAY = (
+    f"it looks like a day and is not written {DAY_FORM}: what is under it is left out, up to the "
+    "next day"
+)
+ABOVE_THE_DAYS = f"items above the first day ({DAY_FORM}) are left out"
+NOT_AN_ITEM = (
+    "an item that is not written '- ...' at the start of its line, or lines under none: left out "
+    "with the lines under it"
+)
+NOT_A_SUB_LINE = (
+    "a line under an item that is not written '  - ...', with two spaces before it: left out, its "
+    "item stays"
+)
+NOT_READ = (
+    "text in a day that is neither an item ('- ...') nor a line under one ('  - note: ...'): "
+    "left out"
+)
+
+
+def looks_like_a_day(text: str) -> bool:
+    if ITEM.match(text):
+        return bool(DAY_AS_ITEM.match(text))
+    heading = ANY_HEADING.match(text)
+    return bool(DAY_LOOSE.match(heading.group(1) if heading else text))
+
+
+def parse_days(body: list[Line], report: Report) -> tuple[tuple[Day, ...], list[int]]:
+    """The days with an item, and the lines that could not be read and took an item, or part of
+    one, with them. What is not read is reported once, and nothing below it moves to another day
+    or another item."""
     days: list[Day] = []
+    lost: list[int] = []
     heading: tuple[int, str, str] | None = None
     items: list[Item] = []
     pending: tuple[Line, list[Line]] | None = None
+    skipping = False  # below a heading that is not a day: reported with it
+    lost_item = False  # below an item that was not read: its lines go with it
+    said_above = said_text = False  # one report line for all the items above, or a run of text
 
     def close_item() -> None:
         nonlocal pending
@@ -630,29 +897,64 @@ def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
             days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
         items = []
 
+    def lose(line: Line, why: str) -> None:
+        lost.append(line.number)
+        report.note(line.number, why)
+
     for line in body:
-        day = DAY_HEADING.match(line.text)
-        if day:
+        text = line.text
+        day = DAY_HEADING.match(text)
+        mistyped = not day and looks_like_a_day(text)
+        if day or mistyped or ANY_HEADING.match(text):
             close_day()
-            heading = (line.number, day.group(1), day.group(2) or "")
+            heading = (line.number, day.group(1), day.group(2) or "") if day else None
+            skipping = not day
+            lost_item = said_text = False
+            if not day:
+                lose(line, MISTYPED_DAY if mistyped else NOT_A_DAY)
             continue
+        if skipping:
+            continue
+        item = None if SUB_AS_ITEM.match(text) else ITEM.match(text)
         if heading is None:
+            if not said_above and (item or ITEM_LOOSE.match(text)):
+                lose(line, ABOVE_THE_DAYS)
+                said_above = True
             continue
-        sub = SUB_LINE.match(line.text)
+        sub = None if ITEM_INDENTED.match(text) else SUB_LINE.match(text)
         if sub and pending:
             pending[1].append(Line(sub.group(1).strip(), line.number))
-            continue
-        item = ITEM.match(line.text)
-        if item:
+        elif item:
             close_item()
             pending = (Line(item.group(1).strip(), line.number), [])
+            lost_item = said_text = False
+        elif not re.search(r"\w", text) or (lost_item and text[0].isspace()):
+            continue
+        elif pending and SUB_LOOSE.match(text) and not ITEM_INDENTED.match(text):
+            lose(line, NOT_A_SUB_LINE)
+        elif sub or ITEM_LOOSE.match(text):
+            close_item()
+            lose(line, NOT_AN_ITEM)
+            lost_item, said_text = True, False
+        else:
+            if not text[0].isspace():
+                close_item()  # a line below it is this text's, not the item's above
+            if not said_text:
+                report.note(line.number, NOT_READ)
+                said_text = True
     close_day()
-    return tuple(days)
+    return tuple(days), lost
 
 
-def parse(text: str, report: Report) -> Trip:
+def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> Trip:
+    """The trip, and a report line for each thing in it that could not be read. `reads` is the
+    sections the caller shows or sends: of the others nothing is said."""
     lines = text.splitlines()
     parts = sections(lines)
+    unread = check_sections(lines, reads, report)
+    for name in TABLE_SECTIONS:
+        if name in reads:
+            check_tables(parts.get(name, []), report)
 
     title = updated = Line("", 0)
     for number, raw in enumerate(lines, start=1):
@@ -664,7 +966,8 @@ def parse(text: str, report: Report) -> Trip:
             updated = Line(clean(raw.split(":", 1)[1]), number)
 
     basics = read_basics(parts)
-    basics.note(FIELD_DATES, "last", report)
+    if SECTION_BASICS in parts:  # else its section is what is missing
+        basics.note(FIELD_DATES, "last", report)
 
     total = Line("", 0)
     for option in parse_table(parts.get(SECTION_BUDGET, [])):
@@ -679,6 +982,13 @@ def parse(text: str, report: Report) -> Trip:
             match = DECISION.match(line.text)
             if match:
                 decision = clean(match.group(1))
+                still_open = decision.strip(" .").lower() in OPEN_DECISIONS
+                if name in reads and not still_open and OPEN_AND_MORE.match(decision):
+                    report.note(
+                        line.number,
+                        "a decision that starts as open and has more text is read as decided: "
+                        "write only 'open' if it is not",
+                    )
         if name in parts and decision.strip(" .").lower() in OPEN_DECISIONS:
             comparisons.append(Comparison(label, tuple(without_site_columns(parse_table(body)))))
 
@@ -690,7 +1000,7 @@ def parse(text: str, report: Report) -> Trip:
 
     dates = basics.last(FIELD_DATES)
     when = read_dates(dates, report)
-    days = parse_days(parts.get(SECTION_DAYS, []), report)
+    days, lost = parse_days(parts.get(SECTION_DAYS, []), report)
     check_days(days, when, report)
 
     return Trip(
@@ -701,6 +1011,7 @@ def parse(text: str, report: Report) -> Trip:
         travellers=basics.last(FIELD_TRAVELLERS),
         total=total,
         days=days,
+        unread=(*unread, *lost),
         comparisons=tuple(comparisons),
         questions=tuple(questions),
     )
@@ -992,6 +1303,7 @@ def screen(trip: Trip, report: Report) -> Screened:
             travellers=header(trip.travellers, "Travellers"),
             total=header(trip.total, "Budget total"),
             days=tuple(days),
+            unread=trip.unread,
             comparisons=comparisons,
             questions=tuple(questions),
         )

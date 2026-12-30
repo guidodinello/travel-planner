@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from trip_page import build, main, output_refusal, text_reason
+from trip_page import SECTIONS, build, main, output_refusal, text_reason
 
 REPO = Path(__file__).resolve().parent.parent
 FIXTURE = REPO / "tests" / "fixtures" / "trip-page" / "2027-03-lisboa.md"
@@ -854,3 +854,377 @@ def test_an_option_with_a_price_and_no_source_or_date_is_reported(source, search
     entries = lines_about(report, 15)
     assert len(entries) == reported
     assert all("no source and search date can be read" in entry for entry in entries)
+
+
+def unread(report) -> list[str]:
+    """The notes, without the one about the sections the small trip of these tests lacks."""
+    return [note for note in report.notes if not note.startswith("the file has no '## ")]
+
+
+DAY_TWO = (
+    "- 09:00 [activity] Paseo\n{heading}\n- 10:00 [bus] Traslado\n"
+    "### Day 3, 2027-03-14\n- [car] Auto\n"
+)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "### Day 2: 2027-03-13",
+        "#### Day 2, 2027-03-13",
+        "###Day 2, 2027-03-13",
+        "##Day 2, 2027-03-13",
+        "### 2027-03-13",
+        "### Sábado",
+        "**Day 2, 2027-03-13**",
+        "Day 2, 2027-03-13",
+        "**Día 2: Sintra**",
+        "- **Day 2, 2027-03-13**",
+        "2027-03-13",
+    ],
+)
+def test_a_mistyped_day_leaves_its_items_out_and_never_moves_them_to_another_date(heading):
+    page, report = build(trip(DAY_TWO.format(heading=heading)))
+
+    assert "Paseo" in page and "Auto" in page
+    assert "Traslado" not in page
+    [entry] = lines_about(report, 11)
+    assert "up to the next day" in entry
+    assert "Traslado" not in report.text() and "Sintra" not in report.text()
+    assert len(unread(report)) == 1
+
+
+def test_a_heading_that_is_not_a_day_says_how_to_keep_its_items():
+    _, report = build(trip(DAY_TWO.format(heading="#### Tarde")))
+
+    assert "write the heading as a note or remove it" in lines_about(report, 11)[0]
+
+
+def test_a_day_written_with_two_hashes_is_reported_once_with_the_days_after_it():
+    items = "- [bus] Uno\n## Day 2, 2027-03-13\n- [bus] Dos\n## Day 3, 2027-03-14\n- [bus] Tres\n"
+    page, report = build(trip(items))
+
+    assert "Uno" in page and "Dos" not in page and "Tres" not in page
+    assert len(unread(report)) == 1
+    assert "every day after it" in lines_about(report, 11)[0]
+
+
+@pytest.mark.parametrize(
+    "bullet",
+    [
+        "* 10:00 [ferry] Cruce",
+        "+ 10:00 [ferry] Cruce",
+        "1. [ferry] Cruce",
+        "-10:00 [ferry] Cruce",
+        "– 10:00 [ferry] Cruce",
+        " - 10:00 [ferry] Cruce",
+        "  - 10:00 [ferry] Cruce",
+        "    - [ferry] Cruce",
+        "  - 10:00 [barco] Cruce",
+        "10:00 [ferry] Cruce",
+        "[ferry] Cruce",
+    ],
+)
+def test_an_item_that_cannot_be_read_goes_with_its_lines_and_leaves_its_neighbour_alone(bullet):
+    page, report = build(
+        trip(
+            "- [bus] Traslado\n  - price: 5 EUR (Virail, searched 2026-12-09)\n"
+            f"{bullet}\n  - price: 59 EUR (Ferryhopper, searched 2026-12-09)\n"
+            "  - link: https://example.com/ferry\n- [car] Auto\n"
+        )
+    )
+
+    assert "Traslado" in page and "5 EUR" in page and "Auto" in page
+    assert "Cruce" not in page and "59 EUR" not in page and "example.com/ferry" not in page
+    [entry] = lines_about(report, 12)
+    assert "with the lines under it" in entry
+    assert len(unread(report)) == 1
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "  * price: 5 EUR",
+        "\t- price: 5 EUR",
+        " - price: 5 EUR",
+        "  -price: 5 EUR",
+        "  price: 5 EUR",
+        "- price: 5 EUR",
+        "price: 5 EUR",
+        "  + una nota",
+        "  – una nota",
+    ],
+)
+def test_a_line_under_an_item_that_cannot_be_read_is_reported_and_the_item_stays(written):
+    page, report = build(trip(f"- [bus] Traslado\n{written}\n  - note: Sale temprano.\n"))
+
+    assert "Traslado" in page and "Sale temprano." in page
+    assert "5 EUR" not in page and "una nota" not in page
+    [entry] = lines_about(report, 11)
+    assert "its item stays" in entry
+    assert len(unread(report)) == 1
+
+
+def test_a_note_that_starts_with_a_time_or_a_bracket_is_still_a_note():
+    items = "- [bus] Traslado\n  - 10:00 abre la boletería\n  - [sin confirmar] andén 3\n"
+    page, report = build(trip(items))
+
+    assert "abre la boletería" in page and "andén 3" in page
+    assert not unread(report)
+
+
+def test_loose_text_in_a_day_is_reported_once_and_rules_and_blank_lines_are_not():
+    page, report = build(
+        trip("- [bus] Traslado\n\nUna idea suelta\ny otra más.\n\n---\n\n* * *\n- [car] Auto\n")
+    )
+
+    assert "Una idea" not in page and "Traslado" in page and "Auto" in page
+    assert [note.split(":")[0] for note in unread(report)] == ["line 12"]
+
+
+def test_a_price_under_loose_text_does_not_go_to_the_item_above():
+    page, report = build(
+        trip("- [bus] Traslado\nCena en el puerto\n  - price: 40 EUR (Kiwi, searched 2026-12-09)\n")
+    )
+
+    assert "40 EUR" not in page
+    assert lines_about(report, 11) and lines_about(report, 12)
+
+
+def test_items_above_the_first_day_are_reported_once():
+    text = trip("- [bus] Traslado\n").replace(
+        "## Day by day\n", "## Day by day\n\nTexto de ayuda.\n\n- [car] Auto\n- [car] Otro\n\n"
+    )
+    page, report = build(text)
+
+    assert "Auto" not in page and "Texto" not in page
+    [entry] = lines_about(report, 12)
+    assert "above the first day" in entry
+    assert len(unread(report)) == 1
+
+
+@pytest.mark.parametrize(
+    ("written", "meant"),
+    [
+        ("## Day by Day", "Day by day"),
+        ("##Day by day", "Day by day"),
+        ("# Day by day", "Day by day"),
+        ("## Budgets", "Budget"),
+        (" ## Basics", "Basics"),
+    ],
+)
+def test_a_section_with_a_mistyped_heading_is_named_and_left_out(written, meant):
+    text = trip("- [bus] Traslado\n").replace(f"## {meant}\n", f"{written}\n")
+    _, report = build(text)
+
+    number = text.splitlines().index(written) + 1
+    [entry] = lines_about(report, number)
+    assert f"it looks like '## {meant}'" in entry
+    assert len(unread(report)) - len([n for n in unread(report) if "per person" in n]) == 1
+    [missing] = [note for note in report.notes if note.startswith("the file has no '## ")]
+    assert meant not in missing
+
+
+OPTIONS = (
+    "## Flights\n\n| Route | Price | Source | Searched |\n|---|---|---|---|\n"
+    "| MVD a MAD | 900 USD | Kiwi | 2026-12-16 |\n\n**Decision:** open\n\n"
+    "{lodging}\n\n| Place | Price | Source | Searched |\n|---|---|---|---|\n"
+    "| Hotel Sol | 80 USD | Kiwi | 2026-12-16 |\n\n**Decision:** Hotel Sol.\n\n"
+)
+
+
+@pytest.mark.parametrize("lodging", ["##Lodging", "# Lodging", "## Lodgings"])
+def test_a_mistyped_section_does_not_spill_into_the_one_above(lodging):
+    text = trip().replace("## Budget", OPTIONS.format(lodging=lodging) + "## Budget")
+    page, report = build(text)
+
+    assert "Vuelos: falta elegir" in page and "900 USD" in page
+    assert "Hotel Sol" not in page
+    [entry] = lines_about(report, text.splitlines().index(lodging) + 1)
+    assert "it looks like '## Lodging'" in entry
+
+
+def test_missing_sections_are_reported_in_one_line_and_an_added_one_is_not():
+    _, report = build(trip() + "\n## Seguro\n\n- Póliza anual\n")
+
+    missing = [note for note in report.notes if "no '## " in note]
+    assert missing == ["the file has no '## Flights', '## Lodging', '## Open questions' section"]
+    assert "Seguro" not in report.text()
+
+
+def with_flights(table: str, decision: str = "open") -> str:
+    """`trip()` with a Flights section. Its table's first line is line 13."""
+    return trip().replace(
+        "## Budget", f"## Flights\n\n{table}\n**Decision:** {decision}\n\n## Budget"
+    )
+
+
+HEADER = "| Route | Price | Source | Searched | Verdict |\n"
+RULE = "|---|---|---|---|---|\n"
+GOOD_ROW = "| MVD a MAD | 900 USD | Kiwi | 2026-12-16 | Elegido |\n"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| Con escala | Madrid | 700 USD | Kiwi | 2026-12-16 | No le gusta a Ana |\n",
+        "| Con escala | 700 USD | Kiwi |\n",
+    ],
+)
+def test_a_row_with_the_wrong_number_of_cells_is_left_out_and_named(row):
+    page, report = build(with_flights(HEADER + RULE + row + GOOD_ROW))
+
+    assert "900 USD" in page
+    assert "Con escala" not in page and "700 USD" not in page
+    [entry] = lines_about(report, 15)
+    assert "'Con escala'" in entry and "left out" in entry
+    assert "Ana" not in entry and "700" not in entry
+
+
+@pytest.mark.parametrize(
+    "first", ["4111 1111 1111 1111", "4111**1111**11111111", "[x](https://x.com/?pnr=1)"]
+)
+def test_the_name_of_a_row_left_out_is_not_quoted_if_it_looks_private(first):
+    _, report = build(with_flights(HEADER + RULE + f"| {first} | 700 USD |\n" + GOOD_ROW))
+
+    [entry] = lines_about(report, 15)
+    assert "left out" in entry and first not in entry and "111" not in entry
+
+
+def test_a_row_that_ends_in_an_empty_cell_written_with_no_space_is_read():
+    row = "| MVD a MAD | 900 USD | Kiwi | 2026-12-16 ||\n"
+    page, report = build(with_flights(HEADER + RULE + row + "|||||\n"))
+
+    assert "900 USD" in page
+    assert not lines_about(report, 15) and not lines_about(report, 16)
+
+
+def test_a_table_without_its_separator_line_is_reported_once():
+    page, report = build(with_flights(HEADER + GOOD_ROW + GOOD_ROW.replace("900", "950")))
+
+    assert "900 USD" not in page and "950 USD" in page
+    [entry] = lines_about(report, 13)
+    assert "its first row is not read" in entry
+
+
+@pytest.mark.parametrize(
+    "decision", ["abierta, falta confirmar equipaje", "open (ver precios)", "Open - falta"]
+)
+def test_an_open_decision_with_more_text_is_read_as_decided_and_reported(decision):
+    page, report = build(with_flights(HEADER + RULE + GOOD_ROW, decision))
+
+    assert "Vuelos: falta elegir" not in page
+    [entry] = lines_about(report, 17)
+    assert "read as decided" in entry and "falta" not in entry
+
+
+@pytest.mark.parametrize(
+    "decision", ["open", "Abierta.", "Open jaw por Madrid", "open-jaw por Madrid", "TAP, abierta"]
+)
+def test_a_decision_that_is_open_or_made_is_not_reported(decision):
+    assert not lines_about(build(with_flights(HEADER + RULE + GOOD_ROW, decision))[1], 17)
+
+
+@pytest.mark.parametrize(
+    ("time", "why"),
+    [
+        ("25:70", "does not exist"),
+        ("10:00-24:30", "does not exist"),
+        ("18:00-09:00", "ends before it starts"),
+    ],
+)
+def test_an_impossible_time_is_shown_as_written_and_reported_once(time, why):
+    page, report = build(trip(f"- {time} [bus] Traslado\n"))
+
+    assert time.replace("-", " a ") in page
+    [entry] = lines_about(report, 10)
+    assert why in entry
+
+
+@pytest.mark.parametrize("key", ["price", "link"])
+def test_a_second_price_or_link_is_reported_and_the_last_one_is_kept(key):
+    values = {
+        "price": ("5 EUR (Kiwi, searched 2026-12-09)", "6 EUR (Kiwi, searched 2026-12-09)"),
+        "link": ("https://example.com/uno", "https://example.org/dos"),
+    }[key]
+    page, report = build(trip("- [bus] Traslado\n" + "".join(f"  - {key}: {v}\n" for v in values)))
+
+    assert values[0][:19] not in page
+    [entry] = lines_about(report, 12)
+    assert f"'{key}:'" in entry and "the last one is used" in entry
+    assert len(unread(report)) == 1
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "### Pasaporte X1234567",
+        "**Day 2, tarjeta 4111 1111 1111 1111**",
+        "* Pasaporte X1234567",
+        "  * note: Pasaporte X1234567",
+        "Pasaporte X1234567, tarjeta 4111 1111 1111 1111",
+    ],
+)
+def test_a_line_that_cannot_be_read_is_never_quoted(written):
+    _, report = build(trip(f"- [bus] Traslado\n{written}\n"))
+
+    assert lines_about(report, 11)
+    assert "X1234567" not in report.text() and "4111" not in report.text()
+
+
+def filled_template() -> str:
+    """The template with every placeholder and empty table row filled in with invented data."""
+    text = (REPO / "trips" / "_template.md").read_text(encoding="utf-8")
+    offer = "Kiwi | 2026-12-16 | https://example.com/x | Elegido"
+    chosen = "\n**Decision:** <chosen"
+    blank = "| " * 11 + "|\n"  # a row of eleven cells
+    for old, new in (
+        ("# <Destination>, <month year>", "# Lisboa, marzo 2027"),
+        ("Status: idea | planning | decided | booked by owner | done", "Status: decided"),
+        (
+            "<from> to <to> (<fixed | flexible by N days>)",
+            "2027-03-12 to 2027-03-20 (fixed on 2026-12-01)",
+        ),
+        ("<how many adults, children; first names only>", "2 adultos; Ana y Luis"),
+        ("<one city in English, country; only for the wanderlog-sync skill>", "Lisbon, Portugal"),
+        (
+            f"{blank}{chosen} option",
+            f"| Hotel Sol | Centro | 12 al 20 | 80 USD | {offer} | Hotel | | sol |\n"
+            f"{chosen} option",
+        ),
+        (blank, f"| bus | Rede | 2 h | 9 EUR | {offer} | Bus | | bus |\n"),
+        (blank[2:], f"| MVD a LIS | TAP | 800 USD | {offer} | Ida | | ida |\n"),
+        ('<chosen option and why, or "open">', "open"),
+        ("### Day 1, <yyyy-mm-dd>", "### Day 1, 2027-03-12"),
+        ("<HH:MM or HH:MM-HH:MM> [<kind>] <what and where>", "10:00-11:00 [lodging] Hotel Sol"),
+        (
+            "<price line: amount, currency (source, searched yyyy-mm-dd)>",
+            "80 USD (Kiwi, searched 2026-12-16)",
+        ),
+        ("<source link>", "https://example.com/x"),
+        ("<name of the place on the map, only if it is one>", "Hotel Sol"),
+        ("<yyyy-mm-dd, on a lodging item: the day you leave>", "2027-03-20"),
+        ("<anything a reader should know>", "Desayuno incluido."),
+        ("| **Total** | | | |", "| **Total** | 2400 USD | | |"),
+        ("<question, and who answers it>", "¿Llevamos paraguas?"),
+        ("<names or words, comma-separated>", "Ana, Luis"),
+        ("| | | | | | |\n", "| Lisboa | 2027-03-12 | 8 | flight | 38.71, -9.14 | |\n"),
+    ):
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    return text
+
+
+def test_the_template_filled_in_gives_no_line_but_those_it_gave_before():
+    page, report = build(filled_template())
+
+    assert "Hotel Sol" in page and "¿Llevamos paraguas?" in page
+    assert report.text() == "Left out for privacy: nothing."
+
+
+def test_the_known_sections_are_the_templates():
+    template = (REPO / "trips" / "_template.md").read_text(encoding="utf-8")
+
+    assert list(SECTIONS) == [
+        line.removeprefix("## ") for line in template.splitlines() if line.startswith("## ")
+    ]

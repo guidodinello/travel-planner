@@ -37,6 +37,8 @@ from mcpclient import MCP_CONFIG, McpFailure, ToolError, call_tool, handshake, o
 from trip_page import (
     FIELD_DESTINATION,
     KINDS,
+    SECTION_BASICS,
+    SECTION_DAYS,
     URL,
     Day,
     Item,
@@ -54,6 +56,8 @@ from trip_page import (
 
 SERVER = "wanderlog"
 SECTION_WANDERLOG = "Wanderlog"
+# The sections of the trip file read here: what cannot be read of these is reported.
+SYNC_SECTIONS = frozenset({SECTION_BASICS, SECTION_DAYS, SECTION_WANDERLOG})
 NO_DESTINATION = (
     f"no destination for Wanderlog. Add `- **{FIELD_DESTINATION}:** <city in English>, "
     "<country>` under Basics (or pass --destination). It is never taken from the heading: "
@@ -151,6 +155,9 @@ class Call:
 class Plan:
     create: Call
     calls: tuple[Call, ...]
+    # The lines of the day plan that could not be read (0: it is not in the file). With one,
+    # nothing is sent: an item would be missing, and once the line is fixed it would be new.
+    unread: tuple[int, ...] = ()
 
 
 def _hhmm(text: str) -> str:
@@ -261,7 +268,7 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
             f"{CONFIRMED_STATUSES[-1]} is created in Wanderlog"
         )
 
-    trip = screen(parse(text, report), report).trip
+    trip = screen(parse(text, report, SYNC_SECTIONS), report).trip
     destination = destination or destination_field(text, report)
     if not title:
         heading = HEADING1.search(text)
@@ -321,7 +328,18 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         },
         trip.title.number,
     )
-    return Plan(create, tuple(calls))
+    return Plan(create, tuple(calls), trip.unread)
+
+
+def unreadable(plan: Plan) -> str:
+    """Why this plan must not be sent: the lines of the day plan that could not be read."""
+    lines = [f"line {number}" for number in sorted(plan.unread) if number]
+    if 0 in plan.unread:
+        lines.append(f"no '## {SECTION_DAYS}' section")
+    return (
+        f"part of the day plan could not be read ({', '.join(lines)}): the notes above say why. "
+        "Nothing was sent. Fix the trip file and look at the preview again"
+    )
 
 
 def linked_already(text: str) -> str:
@@ -729,6 +747,10 @@ def main(argv: list[str] | None = None) -> int:
     if not args.apply:
         print("wanderlog-sync: preview only, nothing was sent. Run with --apply to send.")
         return 0
+
+    if plan.unread:
+        print(f"wanderlog-sync: refused: {unreadable(plan)}", file=sys.stderr)
+        return 2
 
     try:
         with live_caller() as call:

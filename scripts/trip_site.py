@@ -259,6 +259,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 from trip_page import (
+    ANY_HEADING,
     COL_LINK,
     COL_PAGE,
     COL_PAGE_ID,
@@ -267,6 +268,7 @@ from trip_page import (
     COL_SEARCHED,
     COL_SOURCE,
     CURRENCIES,
+    EXPECTED_SECTIONS,
     FIELD_TRAVELLERS,
     HEADING3,
     LINK_PARAMETER_WORDS,
@@ -281,6 +283,8 @@ from trip_page import (
     Option,
     Report,
     Rule,
+    check_sections,
+    check_tables,
     clean,
     first_url,
     fold,
@@ -291,6 +295,7 @@ from trip_page import (
     parse_subsections,
     parse_table,
     read_basics,
+    read_tables,
     screen,
     screen_link,
     screen_text,
@@ -360,6 +365,12 @@ OPTION_SECTIONS = {
 }
 
 
+# The sections of the trip file the site is made from: what cannot be read of these is reported.
+SITE_SECTIONS = frozenset(
+    {*EXPECTED_SECTIONS, *OPTION_SECTIONS, SECTION_PAGE, SECTION_TIPS, SECTION_TRIP_SITE}
+)
+
+
 class WaypointKind(StrEnum):
     AIRPORT = "airport"
     VIA = "via"
@@ -391,6 +402,13 @@ class ChoiceStatus(StrEnum):
 
 class PageMissing(Exception):
     """The trip file has no `## Page` section, or no stop in it."""
+
+
+def stopped(message: str, report: Report) -> PageMissing:
+    """The error for a run that stops here: no report is printed after it, so it carries the
+    report's lines, where the cause is."""
+    said = report.omitted or report.notes or report.warnings
+    return PageMissing(f"{message}\n{report.text()}" if said else message)
 
 
 class AtlasMissing(Exception):
@@ -849,13 +867,30 @@ def stop_ids(names: list[str]) -> list[str]:
     return ids
 
 
-def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
+def stop_rows(body: list[Line]) -> tuple[list[Option], frozenset[int]]:
+    """The rows of "Stops", with the ones left out for their number of cells in their place: they
+    hold a stop's name and nothing else, and the set has their lines."""
+    rows = {row.line: row for row in parse_table(body)}
+    unread = set()
+    for table in read_tables(body):
+        column = table.header.index("Stop") if "Stop" in table.header else 0
+        for number, cells in table.misfits():
+            rows[number] = Option(number, {"Stop": clean("".join(cells[column : column + 1]))})
+            unread.add(number)
+    return [rows[number] for number in sorted(rows)], frozenset(unread)
+
+
+def parse_stops(
+    rows: list[Option], screener: Screener, unread: frozenset[int] = frozenset()
+) -> list[Stop]:
     report = screener.report
     kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
     names = [
         screener.text(
             Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
         )
+        if row.line not in unread
+        else None
         for row in rows
     ]
     # Every row takes its id before any is dropped, so a dropped row moves no other id. A
@@ -869,7 +904,7 @@ def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
     for stop_id, row, name in zip(ids, rows, names, strict=True):
         cells = row.cells
         if name is None:
-            if not cells.get("Stop", "").strip():
+            if row.line not in unread and not cells.get("Stop", "").strip():
                 report.note(row.line, "stop dropped: it has no name")
             continue
         arrive = parse_iso(cells.get("Arrive", ""))
@@ -965,6 +1000,7 @@ class Page:
     private_words: tuple[str, ...]
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
+    unread_stops: frozenset[int]  # the lines of the `stops` that only hold a name and its id
     waypoints: list[Option]
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
@@ -979,8 +1015,6 @@ def bullets(lines: list[Line]) -> list[Line]:
     ]
 
 
-# However far it is indented, and quoted (`> ### Sintra`) too.
-ANY_HEADING = re.compile(r"^[\s>]*#+\s*(.*?)\s*$")
 PAGE_HEADINGS = frozenset({SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE})
 
 
@@ -1076,9 +1110,10 @@ def read_currency(line: Line) -> str | None:
 def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     body = parts.get(SECTION_PAGE)
     if body is None:
-        raise PageMissing(
+        raise stopped(
             "the trip file has no '## Page' section. Add one, with a '### Stops' table "
-            "(| Stop | Arrive | Nights | By | Coordinates | Label |), as trips/_template.md shows"
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), as trips/_template.md shows",
+            report,
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
@@ -1124,11 +1159,14 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
-    stops = parse_table(subs.get(SUB_STOPS, []))
-    if not stops:
-        raise PageMissing(
+    for name in (SUB_STOPS, SUB_WAYPOINTS):
+        check_tables(subs.get(name, []), report)
+    stops, unread_stops = stop_rows(subs.get(SUB_STOPS, []))
+    if len(stops) == len(unread_stops):
+        raise stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
-            "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop"
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
+            report,
         )
     # A `### To decide` holding nothing but the template's placeholder counts as absent.
     to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
@@ -1151,6 +1189,7 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         private,
         currency or DEFAULT_CURRENCY,
         stops,
+        unread_stops,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
@@ -1660,7 +1699,7 @@ def days_json(
 ) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
-    parsed = parse(text, report)
+    parsed = parse(text, report, SITE_SECTIONS)
     # The comparisons are the offline page's; the site reads its options with `options_json`.
     trip = screen(replace(parsed, comparisons=()), report).trip
     raw_items = {item.line: item for day in parsed.days for item in day.items}
@@ -3035,6 +3074,8 @@ def build(
     report = Report()
     lines = text.splitlines()
     parts = sections(lines)
+    if SECTION_PAGE not in parts:  # `read_page` stops the run, and says what these say
+        check_sections(lines, SITE_SECTIONS, report)
     page = read_page(parts, report)
     basics = read_basics(parts)
     travellers = basics.fields[FIELD_TRAVELLERS]
@@ -3069,9 +3110,9 @@ def build(
         )
     screener = Screener(report, names)
 
-    stops = parse_stops(page.stops, screener)
+    stops = parse_stops(page.stops, screener, page.unread_stops)
     if not stops:
-        raise PageMissing("no stop in '### Stops' passed the checks: see the report")
+        raise stopped("no stop in '### Stops' passed the checks: see the report", report)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None
     days, header = days_json(text, stops, screener, fx)
