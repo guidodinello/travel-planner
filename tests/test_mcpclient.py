@@ -1,6 +1,7 @@
-"""Tests for the MCP client over HTTP: a server that hangs up, and one that redirects.
+"""Tests for the MCP client: a local server it starts, and one over HTTP that hangs up,
+redirects or asks it to wait.
 
-Every server here is a local one. Nothing reaches the network.
+Every server here is a made-up one on this machine. Nothing reaches the network.
 """
 
 import json
@@ -13,12 +14,15 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import mcpclient
 import pytest
-from mcpclient import HttpSession, McpFailure, request
+from mcpclient import HttpSession, McpFailure, call_tool, handshake, open_session, request
 
 import smoke
 
 Answer = Callable[[socket.socket, bytes], None]
+
+LOCAL_SERVER = Path(__file__).parent / "fixtures" / "mcp_server.py"
 
 
 def read_request(connection: socket.socket) -> bytes:
@@ -175,3 +179,97 @@ def test_the_smoke_check_goes_on_after_a_server_that_hangs_up(
     rows = {line.split()[0]: line.split()[1] for line in capsys.readouterr().out.splitlines()[3:5]}
     assert rows == {"a-hangs-up": "FAIL", "b-answers": "PASS"}
     assert status == 1
+
+
+def local_server(*arguments: str, env: dict[str, str] | None = None) -> dict:
+    """The made-up server as .mcp.json would configure it."""
+    return {"command": sys.executable, "args": [str(LOCAL_SERVER), *arguments], "env": env or {}}
+
+
+def environment_of(config: dict) -> list[str]:
+    session = open_session(config)
+    try:
+        assert handshake(session) == ["environment"]
+        return json.loads(call_tool(session, "environment", {}))
+    finally:
+        session.close()
+
+
+def test_a_local_server_is_started_and_answers_a_call_without_another_s_secret(monkeypatch):
+    monkeypatch.setenv("OWN_SECRET", "made-up")
+    monkeypatch.setenv("OTHER_SERVERS_SECRET", "made-up")
+
+    names = environment_of(local_server(env={"OWN_KEY": "${OWN_SECRET}"}))
+
+    assert "OWN_KEY" in names
+    assert "OWN_SECRET" not in names
+    assert "OTHER_SERVERS_SECRET" not in names
+
+
+def test_a_server_that_exits_is_reported_with_its_own_error_text():
+    session = open_session(local_server("--exits"))
+
+    try:
+        with pytest.raises(McpFailure, match="server exited with status 3: made-up server: no key"):
+            handshake(session)
+    finally:
+        session.close()
+
+
+class Clock:
+    """Stands in for `time` inside mcpclient: each wait is recorded and none happens."""
+
+    monotonic = staticmethod(time.monotonic)
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    made = Clock()
+    monkeypatch.setattr(mcpclient, "time", made)
+    return made
+
+
+def too_many(*headers: str) -> Answer:
+    lines = ["HTTP/1.1 429 Too Many Requests", *headers, "Content-Length: 0", "Connection: close"]
+    return sends("\r\n".join(lines) + "\r\n\r\n")
+
+
+def in_turn(*answers: Answer) -> Answer:
+    remaining = iter(answers)
+    return lambda connection, received: next(remaining)(connection, received)
+
+
+def test_a_server_that_says_how_long_to_wait_is_asked_again_after_that(serve, clock):
+    server = serve(in_turn(too_many("Retry-After: 5"), mcp_server))
+
+    reply = HttpSession(server.url, {}).call(request(1, "tools/list"), 5)
+
+    assert reply["result"] == {"tools": [{"name": "ping"}]}
+    assert clock.waits == [6.0]  # a second more than it said
+    assert len(server.received) == 2
+
+
+def test_a_server_that_keeps_refusing_is_given_up_on_after_two_waits(serve, clock):
+    server = serve(too_many("Retry-After: 5"))
+
+    with pytest.raises(McpFailure, match="HTTP 429 from "):
+        HttpSession(server.url, {}).call(request(1, "tools/list"), 5)
+
+    assert clock.waits == [6.0, 6.0]
+    assert len(server.received) == 3
+
+
+def test_a_server_that_gives_no_waiting_time_is_not_asked_again(serve, clock):
+    server = serve(too_many())
+
+    with pytest.raises(McpFailure, match="HTTP 429 from "):
+        HttpSession(server.url, {}).call(request(1, "tools/list"), 5)
+
+    assert clock.waits == []
+    assert len(server.received) == 1
