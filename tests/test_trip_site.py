@@ -143,7 +143,6 @@ def lisboa(atlas) -> tuple[str, dict, str]:
         ("localizador", "line 33: heading dropped, its rows stay: mentions a booking reference"),
         ("pnr=", "line 31: link of this option dropped, the option stays: the link carries"),
         ("KXPLMB", "line 163: waypoint dropped (its flight name): has a code shaped like"),
-        ("0012345678", "line 126: open question dropped: looks like payment details"),
         ("X1234567", "line 68: 'note' sub-line dropped, its item stays"),
     ],
 )
@@ -219,7 +218,6 @@ def test_kept_text_with_a_travellers_name_or_a_private_word_is_flagged_with_its_
     assert "Julián elige los paseos del día 3." in decided  # warned, not dropped
     assert "line 170: a decision holds 'Julián'" in report
     assert "line 171: a decision holds 'Benfica'" in report
-    assert "line 123: an open question holds 'Marta'" in report
 
 
 def test_names_match_whole_words_without_accents(atlas):
@@ -300,13 +298,11 @@ def test_a_day_items_markdown_link_keeps_its_label(atlas):
     assert (first_item(data)["link"], first_item(data)["link_label"]) == (OFFER, "el museo")
 
 
-def test_only_unchecked_open_questions_are_written(lisboa):
-    _, data, _ = lisboa
+def test_a_trip_with_no_to_decide_shows_no_question(lisboa):
+    _, data, report = lisboa
 
-    assert data["questions"] == [
-        {"title": None, "text": "¿Hotel en Alfama o apartamento en Graça? Decide Marta."},
-        {"title": None, "text": "¿Llevamos el cochecito de Emilia?"},
-    ]
+    assert data["questions"] == []
+    assert SHOWS_NO_QUESTION in report
 
 
 def test_a_price_line_is_split_into_amount_source_and_search_date(lisboa):
@@ -1178,47 +1174,11 @@ def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
     assert "line 5: Dates is not understood" in report
 
 
-def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
-    questions = "## Open questions\n\n- [ ] ¿Pregunta interna del dueño?\n\n"
-    more = "### To decide\n\n- ¿Playa o montaña el día 3?\n"
-    base = trip(LISBOA_STOP).replace("## Page", questions + "## Page")
-
-    with_list, _ = run(base.replace("### Stops", more + "\n### Stops"), atlas)
-    without, _ = run(base, atlas)
-
-    placeholder, _ = run(
-        base.replace(
-            "### Stops", "### To decide\n\n- <question for the family, in Spanish>\n\n### Stops"
-        ),
-        atlas,
-    )
-
-    assert with_list["questions"] == [{"title": None, "text": "¿Playa o montaña el día 3?"}]
-    assert without["questions"] == [{"title": None, "text": "¿Pregunta interna del dueño?"}]
-    assert placeholder["questions"] == without["questions"]
-
-
-@pytest.mark.parametrize(
-    "list_",
-    [
-        "### To decide\n\n#### Alojamiento\n\n- ¿Hotel o casa?\n",
-        "### To decide\n\n# revisar\n- ¿Hotel o casa?\n",
-        "###To decide\n\n- ¿Hotel o casa?\n",
-        "#### To decide\n\n- ¿Hotel o casa?\n",
-    ],
-)
-def test_a_to_decide_list_cut_by_a_heading_never_brings_out_the_open_questions(atlas, list_):
-    text = trip(LISBOA_STOP, more=list_).replace(
-        "## Page", "## Open questions\n\n- [ ] ¿Pregunta interna del dueño?\n\n## Page"
-    )
-    document, report = build(text, atlas)
-
-    assert json.loads(document)["questions"] == []
-    assert "Pregunta interna" not in document
-    assert "'Open questions' is not shown in place of 'To decide'" in warnings(report)
-
-
 OWNERS_NOTE = "## Open questions\n\n- [ ] ¿Regalo sorpresa para Berta?\n\n## Page"
+SHOWS_NO_QUESTION = (
+    "the site shows no question for the family: write them under '### To decide'. "
+    "'Open questions' are your notes and stay out of it"
+)
 QUESTION_LEFT_OUT = (
     "an open question with a '<...>' in it: left out. Write an address without the '<' and '>'"
 )
@@ -1234,34 +1194,59 @@ def public(text: str, atlas: Path) -> tuple[dict, str, Report]:
 @pytest.mark.parametrize(
     "written",
     [
-        "- ¿Vamos? <https://example.com/x>",
-        "- <a confirmar>",
-        "- <question for the family, in Spanish> ¿y el hotel?",
-        "* ¿Hotel o casa?",
-        "1. ¿Hotel o casa?",
-        "  - ¿Hotel o casa?",
-        "¿Hotel o casa?",
-        "- ¿Llamamos al 4111 1111 1111 1111?",
+        "",
+        "### To decide\n",
+        "### To decide\n\n- <question for the family, in Spanish>\n",
+        "### To decide\n\n- ¿Playa o montaña?\n",
+        "### To decide\n\n- ¿Vamos? <https://example.com/x>\n",
+        "### To decide\n\n* ¿Hotel o casa?\n",
+        "### To decide\n\n- ¿Llamamos al 4111 1111 1111 1111?\n",
+        "### To decide\n\n#### Alojamiento\n\n- ¿Hotel o casa?\n",
+        "#### To decide\n\n- ¿Hotel o casa?\n",
+        "## To decide\n\n- ¿Hotel o casa?\n",
+        "### Decided\n\n- ok\n\n## revisar\n\n### To decide\n\n- ¿Hotel?\n",
+        "## Tips\n\n### To decide\n\n- ¿Hotel?\n",
+        "### Decided\n\n- ok\n\n**To decide**\n\n- ¿Hotel?\n",
     ],
 )
-def test_a_to_decide_bullet_that_cannot_be_shown_never_brings_out_the_open_questions(
-    atlas, written
-):
-    text = trip(LISBOA_STOP, more=f"### To decide\n\n{written}\n")
+def test_the_site_never_reads_the_open_questions(atlas, written):
+    text = trip(LISBOA_STOP) + "\n" + written
+    notes = "\n## Open questions\n\n- [ ] ¿Regalo sorpresa para Berta?\n- [ ] ¿<a confirmar>?\n"
 
-    data, out, _ = public(text, atlas)
+    without, silent = build(text, atlas)
+    document, report = build(text + notes, atlas)
+
+    assert document == without
+    assert "sorpresa" not in document + render(document)
+    assert [note for note in report.notes if note != SHOWS_NO_QUESTION] == [
+        note for note in silent.notes if note != SHOWS_NO_QUESTION
+    ]
+    assert report.omitted == silent.omitted and report.warnings == silent.warnings
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "",
+        "- <question for the family, in Spanish>",
+        "- ¿Vamos? <https://example.com/x>",
+    ],
+)
+def test_a_site_with_no_question_says_the_open_questions_stay_out(atlas, written):
+    data, _, report = public(trip(LISBOA_STOP, more=f"### To decide\n\n{written}\n"), atlas)
 
     assert data["questions"] == []
-    assert "sorpresa" not in out and "Berta" not in out
+    assert report.notes.count(SHOWS_NO_QUESTION) == 1
 
 
-@pytest.mark.parametrize("nothing", ["", "- <question for the family, in Spanish>", "- ", "---"])
-def test_with_nothing_written_under_to_decide_the_open_questions_are_shown(atlas, nothing):
-    data, out, report = public(trip(LISBOA_STOP, more=f"### To decide\n\n{nothing}\n"), atlas)
+def test_the_line_about_the_open_questions_needs_a_note_and_no_question(atlas):
+    listed = trip(LISBOA_STOP, more="### To decide\n\n- ¿Playa o montaña?\n")
 
-    assert data["questions"] == [{"title": None, "text": "¿Regalo sorpresa para Berta?"}]
-    assert "sorpresa" in out
-    assert not [note for note in report.notes if "To decide" in note or "<...>" in note]
+    data, _, report = public(listed, atlas)
+    _, without_notes = build(trip(LISBOA_STOP), atlas)
+
+    assert [card["text"] for card in data["questions"]] == ["¿Playa o montaña?"]
+    assert SHOWS_NO_QUESTION not in report.notes + without_notes.notes
 
 
 @pytest.mark.parametrize(
@@ -1290,8 +1275,14 @@ def test_a_line_of_a_page_list_that_is_left_out_is_said(atlas, heading, written,
 @pytest.mark.parametrize("heading", ["To decide", "Decided"])
 def test_a_page_list_written_twice_is_read_whole(atlas, heading):
     more = f"### {heading}\n\n- ¿Hotel o casa?\n\n### {heading}\n\n- ¿Tren o auto?\n"
+    text = trip(LISBOA_STOP, more=more)
 
-    data, _, _ = public(trip(LISBOA_STOP, more=more), atlas)
+    data, _, report = public(text, atlas)
+
+    written = text.replace("## Page", OWNERS_NOTE, 1).splitlines()
+    first, second = (n for n, line in enumerate(written, 1) if line == f"### {heading}")
+    said = f"line {second}: '### {heading}' is also on line {first}: both are read"
+    assert said in report.notes
 
     key = "questions" if heading == "To decide" else "decided"
     assert [card["text"] for card in data[key]] == ["¿Hotel o casa?", "¿Tren o auto?"]
@@ -1348,6 +1339,13 @@ def test_a_placeholder_never_empties_the_check_for_a_travellers_name(atlas, priv
         "Private words: Ana, <apellidos>",
         "Private words: <apellidos>\nPrivate words: Ana",
         "Private words: <names or words, comma-separated>",
+        "Private words: secreto\nPrivate words:",
+        "Private words:\nPrivate words: secreto",
+        "Private words: secreto\nPrivate words: <names or words, comma-separated>",
+        "Private words: Ana, <2 nombres>",
+        "Private words: Ana, <...>",
+        "Private words: Ana, <ñandú>",
+        "Private words: Ana, <Luis",
     ],
 )
 def test_a_list_of_private_words_still_to_fill_leaves_the_travellers_read(atlas, private):
@@ -1359,6 +1357,77 @@ def test_a_list_of_private_words_still_to_fill_leaves_the_travellers_read(atlas,
     assert "Zafiro" in warnings(report)
 
 
+@pytest.mark.parametrize(
+    ("private", "travellers", "checked"),
+    [
+        ("Private words: <apellidos>", "2 adultos", "apellidos"),
+        ("", "<Apellidos>", "Apellidos"),
+        ("", "2 adultos; <Apellidos>", "Apellidos"),
+        ("Private words: <apellidos", "2 adultos", "apellidos"),
+        ("", "2 adultos; <Apellidos", "Apellidos"),
+    ],
+)
+def test_words_from_a_placeholder_are_checked_and_never_pass_for_names(
+    atlas, private, travellers, checked
+):
+    text = trip(LISBOA_STOP, more=f"{private}\n").replace("2 adultos; Ana y Luis", travellers)
+
+    _, _, report = public(text, atlas)
+
+    assert f"names checked for: {checked}" in report.notes
+    assert "no traveller's name found" in warnings(report)
+
+
+@pytest.mark.parametrize("private", ["", "Private words: Ana"])
+def test_the_templates_hint_after_the_names_hides_none_of_them(atlas, private):
+    more = f"{private}\n\n### Decided\n\n- Vamos con Zafiro y Cobalto.\n"
+    text = trip(LISBOA_STOP, more=more).replace(
+        "2 adultos; Ana y Luis", "Zafiro y Cobalto (<adults, children; first names only>)"
+    )
+
+    _, _, report = public(text, atlas)
+
+    assert "'Zafiro'" in warnings(report) and "'Cobalto'" in warnings(report)
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["### Waypoints\n\n| Place | Coordinates | Kind | Between |\n|---|---|---|---|\n"],
+)
+def test_waypoints_written_twice_are_said(atlas, written):
+    text = trip(LISBOA_STOP) + "\n" + written
+
+    _, report = build(text, atlas)
+
+    first, second = (n for n, line in enumerate(text.splitlines(), 1) if line == "### Waypoints")
+    said = f"line {second}: '### Waypoints' is also on line {first}: only the last one is read"
+    assert said in report.notes
+
+
+def test_a_total_with_a_placeholder_in_it_is_said(atlas):
+    text = trip(LISBOA_STOP, more="Total: unos 900 <https://example.com/x>\n")
+
+    data, _, report = public(text, atlas)
+
+    number = (
+        text.replace("## Page", OWNERS_NOTE, 1)
+        .splitlines()
+        .index("Total: unos 900 <https://example.com/x>")
+    )
+    assert data["total"] is None
+    said = QUESTION_LEFT_OUT.replace("an open question", "'Total:'")
+    assert f"line {number + 1}: {said}" in report.notes
+
+
+def test_the_templates_total_is_not_reported(atlas):
+    written = "Total: <one line, e.g. unos 3600 USD para los tres>"
+    assert written in (FIXTURES.parents[2] / "trips" / "_template.md").read_text(encoding="utf-8")
+
+    _, _, report = public(trip(LISBOA_STOP, more=f"{written}\n"), atlas)
+
+    assert not [note for note in report.notes if "Total" in note]
+
+
 def test_the_templates_travellers_line_still_gives_no_names(atlas):
     written = "<how many adults, children; first names only>"
     text = trip(LISBOA_STOP).replace("2 adultos; Ana y Luis", written)
@@ -1368,37 +1437,6 @@ def test_the_templates_travellers_line_still_gives_no_names(atlas):
 
     assert "no traveller's name found" in warnings(report)
     assert not [note for note in report.notes if note.startswith("names checked")]
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        "## To decide\n\n- ¿Hotel o casa?\n",
-        "## To Decide:\n\n- ¿Hotel o casa?\n",
-        "## To decde\n\n- ¿Hotel o casa?\n",
-        "### To decide\n\n## revisar\n\n- ¿Hotel o casa?\n",
-        "### To decide\n\n- <question for the family, in Spanish>\n\n## revisar\n\n- ¿Hotel?\n",
-    ],
-)
-def test_a_level_two_heading_around_to_decide_never_brings_out_the_open_questions(atlas, written):
-    data, out, report = public(trip(LISBOA_STOP) + "\n" + written, atlas)
-
-    assert data["questions"] == []
-    assert "sorpresa" not in out
-    assert "'Open questions' is not shown in place of 'To decide'" in warnings(report)
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        "### To decide\n\n- <question for the family, in Spanish>\n\n## Booked by the owner\n",
-        "## Mis notas\n\n- algo\n",
-    ],
-)
-def test_a_section_after_an_empty_to_decide_keeps_the_open_questions(atlas, written):
-    data, _, _ = public(trip(LISBOA_STOP) + "\n" + written, atlas)
-
-    assert data["questions"] == [{"title": None, "text": "¿Regalo sorpresa para Berta?"}]
 
 
 @pytest.mark.parametrize("heading", ["# nota", "#1 borrador", "##nota"])
@@ -3753,8 +3791,9 @@ def test_the_filled_template_gives_the_site_no_line_about_what_cannot_be_read(at
 
     assert report.splitlines() == [
         "Left out for privacy: nothing.",
-        "Notes (1):",
+        "Notes (2):",
         "  names checked for: Ana, Luis",
+        f"  {SHOWS_NO_QUESTION}",
     ]
 
 
@@ -4086,7 +4125,6 @@ def test_a_section_name_inside_page_never_puts_the_open_questions_on_the_site(at
     data, report = run(f"{text}\n{heading}\n\n### To decide\n\n#### Nota\n", atlas)
 
     assert "entre nosotros" not in json.dumps(data, ensure_ascii=False)
-    assert "'Open questions' is not shown in place of 'To decide'" in report
 
 
 @pytest.mark.parametrize("heading", LESSER_HEADINGS)

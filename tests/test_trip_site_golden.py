@@ -31,9 +31,9 @@ OUTLINES = (("map", "land_stops"), ("map", "land_other"), ("globe", "land"))
 # after the change and diff the two (one value a line). If the change is meant, paste the new
 # hash from the failure.
 GOLDEN = {
-    "2027-03-lisboa-site": "e8487cceeecd687aef52fe6fbf64abff186c106a0775b15ca64548259bf74d1f",
-    "2027-05-costa-site": "045029d6dee056af242d8cca8d79c3e7576c499c7b36bfa9eaf3deb2069d1434",
-    "2027-07-pacifico-site": "72f81d5af4cefddc3b0dab148e2d5378bfeabdc8f2b05e66d514202ac7d8b325",
+    "2027-03-lisboa-site": "d542b4c8ac170e484587cc29c7102fdb74358214636665879baa1c1c7d8f06c5",
+    "2027-05-costa-site": "1839ece0aee8ff4444045ae78cabee2a174a9ff082c3c26a5f2e2a728657ee9c",
+    "2027-07-pacifico-site": "3452d2bd1099f882d15c28fbc8ce4fa2ea6bc6c57860ed3a7317f6436884ded1",
 }
 
 

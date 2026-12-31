@@ -386,6 +386,7 @@ HEADING_ANYHOW = re.compile(
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
 UNREAD_QUESTION = re.compile(r"^\W*(?:\d+\W*)?\[\s*\]")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
+TEMPLATE = Path(__file__).resolve().parent.parent / "trips" / "_template.md"
 # The question of trips/_template.md, not filled in yet (a test compares them).
 TEMPLATE_QUESTION = "- [ ] <question, and who answers it>"
 # A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
@@ -407,10 +408,9 @@ LIST_LINE = re.compile(r"\s*(?:[-+•–]|\*\s|\d+[.)]\s)")
 DAY_OUTSIDE = re.compile(rf"[\s>]*#+\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
 _TAG = r"\s*(?P<time>\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*)?\[(?P<kind>[^\[\]]*)\]"
 ITEM_OUTSIDE = re.compile(rf"\s*(?:[-*+]|#{{1,2}}){_TAG}")
-# An item and a line of one with no `-`. Read as such only above the first day, where nothing else
-# can be meant: in another section they are text.
+# An item with no `-`. Read as one only above the first day, where a time and a `[kind]` can mean
+# nothing else: in another section it is text.
 ITEM_NO_MARK = re.compile(_TAG)
-SUB_NO_MARK = re.compile(rf"\s+(?:{'|'.join(Sub)}):", re.IGNORECASE)
 SUB_OUTSIDE = re.compile(rf"(?:\s+-\s+|\s*#{{1,2}}(?!#)\W*)(?:{'|'.join(Sub)}):", re.IGNORECASE)
 # The day of trips/_template.md, not filled in yet (a test compares them).
 TEMPLATE_DAY = frozenset(
@@ -1044,6 +1044,17 @@ def outside_plan(lines: list[str], plan: list[Line], report: Report) -> list[Pro
     return problems
 
 
+def template_plan_lines() -> frozenset[str]:
+    """The lines of the template's "Day by day", its own explanation among them. With no
+    template to read, none."""
+    try:
+        template = TEMPLATE.read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    body = sections(template.splitlines()).get(SECTION_DAYS, [])
+    return frozenset(line.text.rstrip() for line in body)
+
+
 def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem]]:
     """The days, and every line that makes the plan uncertain: with one, the days are not to be
     used. The plan goes from its heading to the next `#` or `##`. What is read of it is what the
@@ -1059,6 +1070,7 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
     days: list[tuple[Day, list[tuple[Line, list[Line]]]]] = []  # each with its items, as written
     seen: dict[str, int] = {}  # the days, their dates and the names under each item
     indent = ""  # of the lines under the last item
+    above: list[Line] = []  # text above the first day, which is in no day
 
     def once(key: str, number: int, what: str) -> None:
         if seen.setdefault(key, number) != number:
@@ -1072,11 +1084,13 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
             continue
         if not days:
             item = ITEM_NO_MARK.match(MD_LINK.sub("", text))
-            tagged = item and closest(item["kind"], Kind)
-            if tagged or LIST_LINE.match(text) or SUB_NO_MARK.match(text) or is_row(text):
+            timed = item and item["time"] and closest(item["kind"], Kind)
+            if timed or LIST_LINE.match(text) or is_row(text):
                 problems.append((number, ABOVE_THE_DAYS))
             elif LIKE_A_DAY.match(text):
                 problems.append((number, NOT_READ))
+            else:
+                above.append(Line(text, number))
             continue
         items = days[-1][1]
         if why := why_unread(text, bool(items)):
@@ -1092,6 +1106,13 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
             if (keyed := SUB_KEYED.match(sub[2])) and (name := keyed[1].lower()) != Sub.NOTE:
                 once(f"{items[-1][0].number} {name}", number, f"this item's '{name}:'")
             items[-1][1].append(Line(sub[2], number))
+    own = template_plan_lines() if above else frozenset()
+    if unread := [str(line.number) for line in above if line.text not in own]:
+        report.note(
+            0,
+            f"text above the first day of '## {SECTION_DAYS}' is not read: "
+            f"line{'s' if len(unread) > 1 else ''} {', '.join(unread)}",
+        )
     if problems:
         return [], problems
     return [replace(d, items=tuple(parse_item(*i, report) for i in items)) for d, items in days], []

@@ -75,7 +75,7 @@ TRANSITOUS_SAID = "Unknown fromPlace: it_no_such_stop"
 class Refusing(Quiet):
     """HTTP 400 with the JSON body Transitous sends for a request it cannot answer."""
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         body = json.dumps({"error": TRANSITOUS_SAID}).encode()
         self.send_response(400)
         self.send_header("Content-Type", "application/json")

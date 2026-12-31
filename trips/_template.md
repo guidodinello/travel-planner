@@ -158,9 +158,9 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   the page stays in USD. Write it above the first `###`. The rates
   copy must be made against it (`scripts/fx_rates.py <trip> --base EUR ...`).
 - `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the
-  reliable list. Only when it is empty, or still holds a `<...>`, does the script guess names
-  from the capitalised words of `Travellers`, which misses a name written in lowercase and
-  flags words that are not names.
+  reliable list. While it is missing, empty or still holds a `<...>`, the script also guesses
+  names from the capitalised words of `Travellers`, which misses a name written in lowercase
+  and flags words that are not names.
 - Stops: in the trip's order. `Arrive` is `yyyy-mm-dd`; each day of "Day by day" goes to the last
   stop that arrived on or before it. `Nights` is optional. `By` is how you get there: `flight`,
   `train`, `bus`, `car` or `ferry`. `Coordinates` is `lat, lon` in decimal degrees, rounded to 2
@@ -177,11 +177,9 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   no leg, with `Between` left empty.
 - Decided: one bullet per decision already made, in Spanish. A leading bold part
   (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
-- To decide: optional, the questions for the family, bullets like Decided. When this subsection
-  has anything written, the site shows its bullets and not "Open questions", which can stay
-  notes for the owner: a line that can't be shown is reported and nothing takes its place. Left
-  as the placeholder, or empty, the site shows the unchecked "Open questions". Put no other
-  heading inside it: the lines under one are left out.
+- To decide: optional, the questions for the family, bullets like Decided. They are the only
+  questions the site shows: "Open questions" are your own notes and stay out of it (the offline
+  page still shows them). Put no other heading inside it: the lines under one are left out.
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish
   (what the price covers, seats, deposit, excess). Price, source, date and link come from the row.

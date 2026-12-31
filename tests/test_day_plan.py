@@ -794,24 +794,50 @@ def test_a_file_with_problems_writes_no_page_and_lists_every_line_once(tmp_path,
 @pytest.mark.parametrize(
     "above",
     [
-        "Una línea por ítem.\n`place:` es opcional.\n  Y sigue acá.",
+        "Llegamos el día 1 a la tarde.",
         "3 dias en Lisboa.",
         "**Nota:** horarios locales.",
-        "Llegamos el día 1 a la tarde.",
         "10:00 Tres",
-        "El 2027-05-01",
         "10:00 [Bus](https://example.com/b), el primero",
-        "[opcional] leer antes",
-        "Cada ítem lleva su `[flight]`.",
-        "El [flight] va primero.",
-        "note: una línea suelta",
-        "  Y un [bus] sigue acá.",
+        "[bus] y tren según el día.",
+        "[flights] Uno",
+        "  Note: ...",
+        "  price: 9 EUR (Kiwi, searched 2026-12-09)",
+        "**09:00** [flight] Uno",
+        "09.00 [flight] Uno",
+        "**[flight]** Uno",
     ],
 )
-def test_the_explanation_above_the_first_day_is_not_part_of_the_plan(above):
-    trip, report = read(PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,"))
+def test_other_text_above_the_first_day_is_said_and_stops_nothing(above):
+    text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
 
-    assert content(trip) == CLEAN and report.notes == []
+    trip, report = read(text)
+
+    assert content(trip) == CLEAN
+    assert report.notes == [not_read(f"line {number_of(text, above)}")]
+
+
+def not_read(where: str) -> str:
+    return f"text above the first day of '## Day by day' is not read: {where}"
+
+
+def test_the_lines_above_the_first_day_are_said_in_one_line():
+    text = PLAN.replace("### Day 1,", "Uno.\n\nDos.\n  Tres.\n\n### Day 1,")
+
+    _, report = read(text)
+
+    numbers = ", ".join(str(number_of(text, line)) for line in ("Uno.", "Dos.", "  Tres."))
+    assert report.notes == [not_read(f"lines {numbers}")]
+
+
+def test_the_templates_own_lines_above_the_first_day_are_not_said():
+    template = (Path(__file__).parents[1] / "trips" / "_template.md").read_text(encoding="utf-8")
+    start = template.index("## Day by day\n") + len("## Day by day\n")
+    intro = template[start : template.index("### Day 1,", start)]
+
+    _, report = read(PLAN.replace("### Day 1,", f"{intro}### Day 1,"))
+
+    assert report.notes == []
 
 
 @pytest.mark.parametrize("above", ["- 10:00 [bus] Uno", "* Dos", "- Tres", "**2027-05-01**"])
@@ -821,21 +847,8 @@ def test_a_line_of_the_plan_above_the_first_day_stops_the_run(above):
     assert refused(text) == [number_of(text, above)]
 
 
-@pytest.mark.parametrize(
-    "above",
-    [
-        "09:00 [flight] Uno",
-        "  09:00-10:00 [ferry] Uno",
-        "[flights] Uno",
-        "  price: 9 EUR (Kiwi, searched 2026-12-09)",
-        "  Price: 9 EUR",
-        "  link: https://example.com/x",
-        "  note: Uno",
-        "  place: Uno",
-        "  checkout: 2027-05-02",
-    ],
-)
-def test_an_item_or_a_line_of_one_with_no_mark_above_the_first_day_stops_the_run(above):
+@pytest.mark.parametrize("above", ["09:00 [flight] Uno", "  09:00-10:00 [ferry] Uno"])
+def test_an_item_with_no_mark_above_the_first_day_stops_the_run(above):
     text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
 
     assert refused(text) == [number_of(text, above)]

@@ -51,7 +51,7 @@ checked for sources.
 | Día por día | "Day by day" |
 | Precios | `## Page` `Total:`; the rows of "Flights", "Lodging" and "Transport" with a `Page` cell |
 | Prices in the trip's currency | `## Page` `Currency:` (USD without it); each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
-| Falta decidir | `## Page` "Decided"; "To decide", or, with nothing written there, the unchecked "Open questions" |
+| Falta decidir | `## Page` "Decided" and "To decide". Never "Open questions": those are the owner's notes |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
 | Tips | `## Tips`: one group per stop in the route's order, each tip with its sources (`Oficial`, `Viajeros` or `Guía`) as links; a tip with no such source with an https link is left out |
 | Notas | The live notes of signed-in readers, and the copy in `trips/<trip>.notes.json` |
@@ -73,7 +73,7 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      each place visited on a day trip from a stop as a `visit` (a named dot, `Between` empty).
    - `Private words:` always: every traveller's name and any word the family would not want
      public. The report checks it, plus the names after the `;` of `Travellers` (or every
-     capitalised word of `Travellers` when `Private words:` is empty or still holds a `<...>`), and lists them all in one
+     capitalised word of `Travellers` while `Private words:` is missing, empty or holds a `<...>`), and lists them all in one
      line, `names checked for: ...`.
    - `Total:`, "Decided", and "To decide" for the questions the family should see. Write them
      in plain Spanish. A leading bold part (`**Auto:** ...`) becomes the card's title.
