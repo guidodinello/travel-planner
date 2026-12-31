@@ -854,6 +854,41 @@ def test_a_run_that_dies_midway_is_resumed_from_the_file_and_nothing_is_sent_twi
     assert set(saved_statuses(synced_trip)) == {"sent"}
 
 
+def test_resending_without_applying_is_refused_and_nothing_is_touched(
+    synced_trip, command, capsys, monkeypatch
+):
+    assert command(synced_trip, Server()) == 0  # creates the trip
+    state = synced_trip.with_suffix(".wanderlog.json")
+    before = state.read_bytes()
+    capsys.readouterr()
+
+    def no_server():
+        raise AssertionError("a refused command line must not start the server")
+
+    monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
+    with pytest.raises(SystemExit) as error:
+        main([str(synced_trip), "--resend-uncertain"])
+
+    assert error.value.code == 2 and state.read_bytes() == before
+    said = capsys.readouterr()
+    assert "--resend-uncertain only works with --apply" in said.err and said.out == ""
+
+
+def test_resending_without_applying_is_refused_before_any_file_is_read(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main([str(tmp_path / "no-such-trip.md"), "--resend-uncertain"])
+
+    err = capsys.readouterr().err
+    assert "only works with --apply" in err and "no such trip file" not in err
+
+
+@pytest.mark.parametrize("trip", ["", ".", "/"])
+def test_a_folder_given_as_the_trip_is_no_such_trip_file(trip, capsys):
+    assert main([trip]) == 2
+
+    assert "no such trip file" in capsys.readouterr().err
+
+
 def test_a_trip_creation_with_no_answer_is_not_sent_again_by_the_next_run(
     synced_trip, command, capsys
 ):

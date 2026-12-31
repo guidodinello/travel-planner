@@ -3297,7 +3297,31 @@ def replace_file(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def main(argv: list[str] | None = None) -> int:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InputCopy:
+    """One of the copies a run reads next to the trip file."""
+
+    path: Path
+    named: bool  # on the command line: then it must be there
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunOptions:
+    """What the command line asks of a run, with the paths it leaves to their place."""
+
+    trip: Path
+    data: Path  # the JSON
+    page: Path | None  # None: `--json`, no page is written
+    notes: InputCopy
+    votes: InputCopy
+    rates: InputCopy
+    atlas: Path
+    check: bool
+    earlier: tuple[Path, ...]  # what an earlier run may have left: said when this one is refused
+
+
+def options_of(argv: list[str] | None) -> RunOptions:
+    """The command line, read."""
     parser = argparse.ArgumentParser(
         description="Write a trip file's trip site: the page and its JSON."
     )
@@ -3319,26 +3343,47 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
     args = parser.parse_args(argv)
+    # "", "." and "/" have no name to build on. `main` refuses them, as it does any folder.
+    named = args.trip if args.trip.name else args.trip / "_"
+    page, data, notes, votes, rates = default_paths(named)
+    data = args.out or data
+    page = args.html_out or page
 
-    if not args.trip.is_file():
-        print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
+    def copy_at(given: Path | None, default: Path) -> InputCopy:
+        return InputCopy(path=given or default, named=given is not None)
+
+    return RunOptions(
+        trip=args.trip,
+        data=data,
+        page=None if args.json else page,
+        notes=copy_at(args.notes, notes),
+        votes=copy_at(args.votes, votes),
+        rates=copy_at(args.rates, rates),
+        atlas=args.atlas,
+        check=args.check,
+        earlier=(data, page),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    options = options_of(argv)
+    if not options.trip.is_file():
+        print(f"trip-site: no such trip file: {options.trip}", file=sys.stderr)
         return 2
-    page_path, data_path, notes_path, votes_path, rates_path = default_paths(args.trip)
-    data_path = args.out or data_path
-    page_path = None if args.json else (args.html_out or page_path)
+    data_path, page_path = options.data, options.page
     for out in (data_path, page_path):
         refusal = out and output_refusal(out)
         if refusal:
             print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
             return 2
     copies: dict[str, str | None] = {}
-    for what, given, default in (
-        ("notes", args.notes, notes_path),
-        ("votes", args.votes, votes_path),
-        ("rates", args.rates, rates_path),
+    for what, copy in (
+        ("notes", options.notes),
+        ("votes", options.votes),
+        ("rates", options.rates),
     ):
-        path = given or default
-        if given and not path.is_file():
+        path = copy.path
+        if copy.named and not path.is_file():
             print(f"trip-site: no such {what} file: {path}", file=sys.stderr)
             return 2
         try:
@@ -3346,13 +3391,10 @@ def main(argv: list[str] | None = None) -> int:
         except UnicodeDecodeError:
             print(f"trip-site: the {what} file is not UTF-8 text: {path}", file=sys.stderr)
             return 2
-    notes_path = args.notes or notes_path
-    votes_path = args.votes or votes_path
-    rates_path = args.rates or rates_path
     notes, votes, rates = copies["notes"], copies["votes"], copies["rates"]
     try:
         document, report = build(
-            args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes, rates
+            options.trip.read_text(encoding="utf-8"), options.atlas, notes, votes, rates
         )
     except (
         PageMissing,
@@ -3364,7 +3406,7 @@ def main(argv: list[str] | None = None) -> int:
         Unreadable,
     ) as error:
         print(f"trip-site: nothing written: {error}", file=sys.stderr)
-        warn_old((data_path, args.html_out or default_paths(args.trip)[0]), "trip-site")
+        warn_old(options.earlier, "trip-site")
         return 2
     try:
         outputs = [(data_path, document.encode("utf-8"))]
@@ -3378,7 +3420,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     stale = []
     for out, data in outputs:
-        if not args.check:
+        if not options.check:
             replace_file(out, data)
             print(f"trip-site: wrote {out}")
         elif not out.is_file() or out.read_bytes() != data:
@@ -3387,11 +3429,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"trip-site: up to date: {out}")
     if notes is not None:
-        print(f"trip-site: read the notes copy {notes_path}")
+        print(f"trip-site: read the notes copy {options.notes.path}")
     if votes is not None:
-        print(f"trip-site: read the votes copy {votes_path}")
+        print(f"trip-site: read the votes copy {options.votes.path}")
     if rates is not None:
-        print(f"trip-site: read the rates copy {rates_path}")
+        print(f"trip-site: read the rates copy {options.rates.path}")
     print(report.text())
     return 1 if stale else 0
 

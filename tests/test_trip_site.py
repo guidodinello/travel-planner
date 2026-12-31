@@ -3790,6 +3790,13 @@ def test_every_heading_above_a_row_of_the_stops_is_named_in_one_run(atlas, headi
     assert [number for number, _ in error.value.problems] == [lines.index(h) + 1 for h in headings]
 
 
+@pytest.mark.parametrize("given", ["", ".", "/"])
+def test_a_folder_given_as_the_trip_is_no_such_trip_file(given, capsys):
+    assert main([given]) == 2
+
+    assert "no such trip file" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("options", [[], ["--json"], ["--check"], ["--check", "--json"]])
 def test_a_refused_run_names_every_file_of_an_earlier_one(atlas, tmp_path, capsys, options):
     file = tmp_path / "x.md"

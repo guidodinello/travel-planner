@@ -757,7 +757,20 @@ def live_caller() -> Generator[Caller]:
 # --------------------------------------------------------------------------------------
 
 
-def main(argv: list[str] | None = None) -> int:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunOptions:
+    """What the command line asks of a run."""
+
+    trip: Path
+    state: Path  # what was already sent, next to the trip file
+    apply: bool
+    resend_uncertain: bool
+    title: str
+    destination: str
+
+
+def options_of(argv: list[str] | None) -> RunOptions:
+    """The command line, read. One that cannot be followed exits before any file is read."""
     parser = argparse.ArgumentParser(
         description="Create a confirmed trip plan in Wanderlog. Without --apply: a preview."
     )
@@ -780,18 +793,33 @@ def main(argv: list[str] | None = None) -> int:
         "field under Basics",
     )
     args = parser.parse_args(argv)
+    if args.resend_uncertain and not args.apply:
+        parser.error("--resend-uncertain only works with --apply")
+    # "", "." and "/" have no name to build on. `main` refuses them, as it does any folder.
+    named = args.trip if args.trip.name else args.trip / "_"
+    return RunOptions(
+        trip=args.trip,
+        state=named.with_suffix(".wanderlog.json"),
+        apply=args.apply,
+        resend_uncertain=args.resend_uncertain,
+        title=args.title,
+        destination=args.destination,
+    )
 
-    if not args.trip.is_file():
-        print(f"wanderlog-sync: no such trip file: {args.trip}", file=sys.stderr)
+
+def main(argv: list[str] | None = None) -> int:
+    options = options_of(argv)
+    if not options.trip.is_file():
+        print(f"wanderlog-sync: no such trip file: {options.trip}", file=sys.stderr)
         return 2
-    state_path = args.trip.with_suffix(".wanderlog.json")
-    text = args.trip.read_text(encoding="utf-8")
+    state_path = options.state
+    text = options.trip.read_text(encoding="utf-8")
     report = Report()
     try:
         refusal = output_refusal(state_path)
         if refusal:
             raise SyncRefused(refusal.replace("the page holds", "the state file holds"))
-        plan = build_plan(text, report, args.title, args.destination)
+        plan = build_plan(text, report, options.title, options.destination)
         state = load_state(state_path)
         if state is None:
             link = linked_already(text)
@@ -811,7 +839,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(preview(plan, state, report))
-    if not args.apply:
+    if not options.apply:
         print("wanderlog-sync: preview only, nothing was sent. Run with --apply to send.")
         return 0
 
@@ -823,7 +851,7 @@ def main(argv: list[str] | None = None) -> int:
                 call,
                 lambda current: save_state(state_path, current),
                 print,
-                resend_uncertain=args.resend_uncertain,
+                resend_uncertain=options.resend_uncertain,
             )
     except SyncRefused as refused:
         print(f"wanderlog-sync: stopped: {refused}", file=sys.stderr)
