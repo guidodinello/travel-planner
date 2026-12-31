@@ -204,7 +204,7 @@ def read_prices(rows: list[list[str]]) -> tuple[list[Price], list[str]]:
                     float(price),
                     SELF_FLAGS[is_self],
                     datetime.strptime(reported, REPORTED_AT),
-                )  # fmt: skip
+                )
             )
         except ValueError:
             unreadable.append(station)
@@ -220,7 +220,7 @@ def read_stations(rows: list[list[str]]) -> dict[str, Station]:
     return {
         row[0]: Station(
             brand=row[2], kind=row[3], address=row[5].strip(), municipality=row[6], province=row[7]
-        )  # fmt: skip
+        )
         for row in rows
     }
 
@@ -398,8 +398,10 @@ def fuel_report(cache: DayCache, municipality: str | None, province: str | None)
     unreadable_here = area.dropped["price_unreadable"] + area.dropped["station_row_unreadable"]
     if found["stations"] == 0 and unreadable_here:
         coverage_zero = [
-            f"{area.name} has stations whose prices could not be read ({unreadable_here} price "
-            "rows): no price can be given, which does not mean there is no station."
+            (
+                f"{area.name} has stations whose prices could not be read ({unreadable_here} price "
+                "rows): no price can be given, which does not mean there is no station."
+            )
         ]
     elif found["stations"] == 0:
         if municipality and not places().regions_of(municipality):
@@ -408,14 +410,20 @@ def fuel_report(cache: DayCache, municipality: str | None, province: str | None)
     else:
         coverage_zero = []
     notes = coverage_zero + [
-        "Prices are what each station reported to the ministry, in force at 08:00 of the "
-        "extraction date; a station's price may have changed since.",
-        f"Prices older than {STALE_AFTER.days} days, and prices below {ABSURD_BELOW} or above "
-        f"{ABSURD_ABOVE} times the national median for the same fuel and service, are left "
-        "out: see `dropped`.",
+        (
+            "Prices are what each station reported to the ministry, in force at 08:00 of the "
+            "extraction date; a station's price may have changed since."
+        ),
+        (
+            f"Prices older than {STALE_AFTER.days} days, and prices below {ABSURD_BELOW} or above "
+            f"{ABSURD_ABOVE} times the national median for the same fuel and service, are left "
+            "out: see `dropped`."
+        ),
         "`typical` is the median over the area's stations. Motorway stations are counted apart.",
-        "Only petrol (Benzina), diesel (Gasolio), LPG (GPL) and methane (Metano) are "
-        "summarised; branded products are counted in `other_products`.",
+        (
+            "Only petrol (Benzina), diesel (Gasolio), LPG (GPL) and methane (Metano) are "
+            "summarised; branded products are counted in `other_products`."
+        ),
         f"For live prices by station: {LIVE_SEARCH}.",
     ]
     if station_file.extracted != extracted:

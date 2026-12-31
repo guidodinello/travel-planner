@@ -34,7 +34,9 @@ def inner_run(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     (tmp_path / "test_inner.py").write_text(PRELUDE + body)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "."]
-    return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    return subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False
+    )
 
 
 FAILED, ERROR = "1 failed", "1 error"  # as pytest's last line says it
@@ -87,30 +89,36 @@ def one_test(line: str) -> str:
             FAILED,
         ),
         (
-            "def test_it():\n"
-            "    reach = lambda: quietly(lambda: socket.gethostbyname('thread.invalid'))\n"
-            "    thread = threading.Thread(target=reach)\n"
-            "    thread.start()\n"
-            "    thread.join()\n",
+            (
+                "def test_it():\n"
+                "    reach = lambda: quietly(lambda: socket.gethostbyname('thread.invalid'))\n"
+                "    thread = threading.Thread(target=reach)\n"
+                "    thread.start()\n"
+                "    thread.join()\n"
+            ),
             "thread.invalid",
             FAILED,
         ),
         (
-            "@pytest.fixture(scope='module')\n"
-            "def late():\n"
-            "    yield\n"
-            "    quietly(lambda: socket.gethostbyname('teardown.invalid'))\n\n"
-            "def test_it(late):\n"
-            "    pass\n",
+            (
+                "@pytest.fixture(scope='module')\n"
+                "def late():\n"
+                "    yield\n"
+                "    quietly(lambda: socket.gethostbyname('teardown.invalid'))\n\n"
+                "def test_it(late):\n"
+                "    pass\n"
+            ),
             "teardown.invalid",
             ERROR,
         ),
         (
-            "@pytest.fixture\n"
-            "def early():\n"
-            "    quietly(lambda: socket.gethostbyname('setup.invalid'))\n\n"
-            "def test_it(early):\n"
-            "    pass\n",
+            (
+                "@pytest.fixture\n"
+                "def early():\n"
+                "    quietly(lambda: socket.gethostbyname('setup.invalid'))\n\n"
+                "def test_it(early):\n"
+                "    pass\n"
+            ),
             "setup.invalid",
             ERROR,
         ),

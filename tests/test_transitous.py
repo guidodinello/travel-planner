@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 from collections.abc import Iterator
+from typing import Self
 
 import http_source
 import pytest
@@ -544,7 +545,7 @@ class Response:
     def read(self) -> bytes:
         return self.body
 
-    def __enter__(self) -> Response:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -656,7 +657,7 @@ def loopback() -> Iterator[tuple[str, str, list[str]]]:
 
 
 def test_a_redirect_is_an_error_and_no_request_reaches_the_other_host(loopback):
-    first, target, visits = loopback
+    first, _, visits = loopback
     with pytest.raises(SourceError, match="redirects are not followed"):
         http_fetch(f"{first}/api/v1/geocode?text=x", f"travel-planner-transit/{VERSION} (+x)")
     assert visits == []

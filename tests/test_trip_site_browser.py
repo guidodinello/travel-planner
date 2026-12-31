@@ -1378,9 +1378,12 @@ def test_prices_start_in_usd_with_the_whole_original_line_below(browser, server)
         ["Remise a Cabo Norte", ["3.500 ARS"]],  # no rate: as written
     ]
     assert browser.js(SHOWN, "footer #fxsrc") == [
-        "Conversión aproximada a dólares: Frankfurter, cambio del 16 de diciembre de 2026"
-        " (1 USD = 0,92987 EUR) y del 15 de diciembre de 2026 (1 USD = 41,6 UYU). Es un cambio de"
-        " referencia, no el que cobra un banco o una tarjeta."
+        (
+            "Conversión aproximada a dólares: Frankfurter, cambio del 16 de diciembre de 2026"
+            " (1 USD = 0,92987 EUR) y del 15 de diciembre de 2026 (1 USD = 41,6 UYU). Es un cambio"
+            " de"
+            " referencia, no el que cobra un banco o una tarjeta."
+        )
     ]
 
 
@@ -1463,9 +1466,11 @@ def test_a_eur_trip_opens_in_euros_and_switches_both_ways(browser, server):
     ]
     assert prices(browser) == euros
     assert browser.js(SHOWN, "footer #fxsrc") == [
-        "Conversión aproximada a euros: Frankfurter, cambio del 16 de diciembre de 2026"
-        " (1 EUR = 1,0746 USD; 1 EUR = 44,74 UYU). Es un cambio de"
-        " referencia, no el que cobra un banco o una tarjeta."
+        (
+            "Conversión aproximada a euros: Frankfurter, cambio del 16 de diciembre de 2026"
+            " (1 EUR = 1,0746 USD; 1 EUR = 44,74 UYU). Es un cambio de"
+            " referencia, no el que cobra un banco o una tarjeta."
+        )
     ]
 
     browser.click('#money [data-money="orig"]')
