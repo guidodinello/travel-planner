@@ -1393,7 +1393,7 @@ def test_the_templates_page_bullets_are_the_ones_the_reader_knows():
 def test_a_placeholder_never_empties_the_private_words(atlas, private):
     more = f"{private}\n\n### Decided\n\n- Vamos con Zafiro.\n"
 
-    data, out, report = public(trip(LISBOA_STOP, more=more), atlas)
+    _, out, report = public(trip(LISBOA_STOP, more=more), atlas)
 
     assert "Zafiro" in out  # flagged for the owner, not dropped
     assert "Zafiro" in warnings(report)
@@ -1411,7 +1411,7 @@ def test_a_placeholder_never_empties_the_check_for_a_travellers_name(atlas, priv
     more = f"{private}\n\n### Decided\n\n- Vamos con Zafiro.\n"
     text = trip(LISBOA_STOP, more=more).replace("2 adultos; Ana y Luis", travellers)
 
-    data, out, report = public(text, atlas)
+    _, out, report = public(text, atlas)
 
     assert "Zafiro" in out
     assert "Zafiro" in warnings(report)
@@ -1563,7 +1563,7 @@ def test_inline_markdown_never_reaches_the_page_raw(atlas):
     )
     more = "### Decided\n\n- Vamos en _tren_.\n"
     notes = notes_file({"stop": "viaje", "kind": "Nota", "text": "Ver **el río**", "src": "wa"})
-    page, data, _ = site(trip(LISBOA_STOP, more=more, days=days), atlas, notes)
+    _, data, _ = site(trip(LISBOA_STOP, more=more, days=days), atlas, notes)
 
     item = data["days"][0]["items"][0]
     assert item["title"] == "Paseo por Alfama y Graça"
@@ -1631,7 +1631,7 @@ def test_the_report_names_whom_it_checks_for_once_each(atlas):
 
 def test_a_plain_http_link_is_reported_as_not_shown_on_the_site(atlas):
     days = "### Day 1, 2027-03-12\n\n- [activity] Plano\n  - link: http://example.com/plano\n"
-    _, data, report = site(trip(LISBOA_STOP, days=days), atlas)
+    _, _, report = site(trip(LISBOA_STOP, days=days), atlas)
 
     assert "link not shown on the site: it is plain http, change it to https" in report
 
@@ -1684,7 +1684,7 @@ def votes_file(*votes: dict, as_of: str = "2027-01-05") -> str:
 
 
 def test_a_vote_points_at_rows_by_their_page_id_and_copies_nothing_of_them(atlas):
-    data, report = run(voting(vote()), atlas)
+    data, _ = run(voting(vote()), atlas)
 
     assert [o["id"] for o in data["options"]] == ["hotel-a", "casa-b"]
     assert data["votes"] == [
@@ -2821,8 +2821,10 @@ def test_a_value_split_between_the_lead_and_the_text_or_the_labels_drops_the_tip
     "tip",
     [
         "(Oficial: [QWK](https://example.org/1), [RTP](https://example.org/2))",
-        "(Oficial: [horarios](https://example.org/0), [QWK](https://example.org/1), "
-        "[RTP](https://example.org/2), [mapa](https://example.org/3))",
+        (
+            "(Oficial: [horarios](https://example.org/0), [QWK](https://example.org/1), "
+            "[RTP](https://example.org/2), [mapa](https://example.org/3))"
+        ),
         "(Oficial: [QWK](https://example.org/1)) (Guía: [RTP](https://example.org/2))",
         "Hoy 4111 11 (Oficial: [11 1111](https://example.org/1))",
         "Código QWK (Oficial: [RTP](https://example.org/1))",
@@ -2843,10 +2845,14 @@ def test_a_value_split_among_the_text_and_the_sources_drops_the_tip(atlas, tip):
 @pytest.mark.parametrize(
     "tip",
     [
-        "La tarjeta recargable sale menos. (Oficial: [tarifas](https://example.org/1)) "
-        "(Viajeros, marzo de 2025: [foro](https://example.org/2))",
-        "Llevar el pasaporte. (Oficial, 2026-12-16: [requisitos 2026](https://example.org/1), "
-        "[web](https://example.org/2))",
+        (
+            "La tarjeta recargable sale menos. (Oficial: [tarifas](https://example.org/1)) "
+            "(Viajeros, marzo de 2025: [foro](https://example.org/2))"
+        ),
+        (
+            "Llevar el pasaporte. (Oficial, 2026-12-16: [requisitos 2026](https://example.org/1), "
+            "[web](https://example.org/2))"
+        ),
         "Comer lejos de la avenida. (Viajeros, 12 de mayo de 2024: [foro](https://example.org/1))",
         "Vale 1,50 EUR. (Oficial, 2026-12-16: [ATAC](https://example.org/1))",
         "Vale 1,50 EUR (Oficial, 2026-12-16: [EAV](https://example.org/1))",
@@ -2875,8 +2881,10 @@ def test_the_date_of_a_source_does_not_drop_a_tip_that_is_fine(atlas, tip):
         "(Oficial: [Villa](https://example.org/a), [Rosa](https://example.org/b))",
         "(Oficial: [Villa](https://example.org/a)) (Guía: [Rosa](https://example.org/b))",
         "En Villa (Oficial: [Rosa](https://example.org/b))",
-        "(Oficial: [ver](https://example.org/a), [Villa Ro](https://example.org/b), "
-        "[sa](https://example.org/c))",
+        (
+            "(Oficial: [ver](https://example.org/a), [Villa Ro](https://example.org/b), "
+            "[sa](https://example.org/c))"
+        ),
     ],
 )
 def test_a_private_word_split_among_the_text_and_the_sources_is_flagged_once(atlas, tip):
@@ -4208,7 +4216,7 @@ def test_a_section_name_inside_page_never_puts_the_open_questions_on_the_site(at
     text = trip(LISBOA_STOP).replace(
         "## Page", "## Open questions\n\n- [ ] Algo entre nosotros\n\n## Page"
     )
-    data, report = run(f"{text}\n{heading}\n\n### To decide\n\n#### Nota\n", atlas)
+    data, _ = run(f"{text}\n{heading}\n\n### To decide\n\n#### Nota\n", atlas)
 
     assert "entre nosotros" not in json.dumps(data, ensure_ascii=False)
 

@@ -138,29 +138,40 @@ KINDS: dict[Kind, tuple[str, str]] = {
     ),
     Kind.LODGING: (
         "Alojamiento",
-        '<path d="M3 6v13M3 15h18v4M11 15v-5h7a3 3 0 0 1 3 3v2"/>'
-        '<circle cx="7" cy="11.5" r="1.7"/>',
+        (
+            '<path d="M3 6v13M3 15h18v4M11 15v-5h7a3 3 0 0 1 3 3v2"/>'
+            '<circle cx="7" cy="11.5" r="1.7"/>'
+        ),
     ),
     Kind.CAR: (
         "Auto",
-        '<path d="M4 16.5H3v-3.5l2-1 2-4h8.5l3 4 2.5 1v3.5h-1M8.5 16.5h7M6 12h12"/>'
-        '<circle cx="6.5" cy="16.5" r="2"/><circle cx="17.5" cy="16.5" r="2"/>',
+        (
+            '<path d="M4 16.5H3v-3.5l2-1 2-4h8.5l3 4 2.5 1v3.5h-1M8.5 16.5h7M6 12h12"/>'
+            '<circle cx="6.5" cy="16.5" r="2"/><circle cx="17.5" cy="16.5" r="2"/>'
+        ),
     ),
     Kind.TRAIN: (
         "Tren",
-        '<rect x="6" y="3" width="12" height="14" rx="3"/>'
-        '<path d="M6 10.5h12M9.5 17l-2 4M14.5 17l2 4"/>'
-        '<circle cx="9.5" cy="13.7" r=".6"/><circle cx="14.5" cy="13.7" r=".6"/>',
+        (
+            '<rect x="6" y="3" width="12" height="14" rx="3"/>'
+            '<path d="M6 10.5h12M9.5 17l-2 4M14.5 17l2 4"/>'
+            '<circle cx="9.5" cy="13.7" r=".6"/><circle cx="14.5" cy="13.7" r=".6"/>'
+        ),
     ),
     Kind.BUS: (
         "Ómnibus",
-        '<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M3.5 11h17M9 5v6M15 5v6"/>'
-        '<circle cx="7.5" cy="18.5" r="1.5"/><circle cx="16.5" cy="18.5" r="1.5"/>',
+        (
+            '<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M3.5 11h17M9 5v6M15 5v6"/>'
+            '<circle cx="7.5" cy="18.5" r="1.5"/><circle cx="16.5" cy="18.5" r="1.5"/>'
+        ),
     ),
     Kind.FERRY: (
         "Barco",
-        '<path d="M3 13h18l-2.5 5h-13zM7 13V8.5h10V13M12 8.5V4.5M2.5 21.5c1.6-1 3.2-1 4.8 0s3.2 1 '
-        '4.7 0 3.2-1 4.8 0 3.1 1 4.7 0"/>',
+        (
+            '<path d="M3 13h18l-2.5 5h-13zM7 13V8.5h10V13M12 8.5V4.5M2.5 21.5c1.6-1 3.2-1 4.8 0'
+            "s3.2 1 "
+            '4.7 0 3.2-1 4.8 0 3.1 1 4.7 0"/>'
+        ),
     ),
     Kind.ACTIVITY: (
         "Actividad",

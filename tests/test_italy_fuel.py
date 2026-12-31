@@ -26,7 +26,7 @@ FRESH = "09/03/2027 07:00:00"
 
 
 def station(ident: str, town: str = "SIENA", province: str = "SI", kind: str = "Stradale") -> str:
-    return f"{ident}|Operator {ident}|Brand {ident}|{kind}|Name {ident}|Via Finta {ident}|{town}|{province}|43.3|11.3"  # noqa: E501
+    return f"{ident}|Operator {ident}|Brand {ident}|{kind}|Name {ident}|Via Finta {ident}|{town}|{province}|43.3|11.3"
 
 
 def price(ident: str, value: float, fuel: str = "Benzina", is_self: str = "1", when: str = FRESH):

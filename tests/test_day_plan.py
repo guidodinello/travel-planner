@@ -878,7 +878,7 @@ def test_an_empty_plan_with_no_heading_of_the_owners_below_it_is_not_reported(be
 
 def test_the_untouched_template_gives_one_line_for_its_day():
     template = Path(__file__).parents[1] / "trips" / "_template.md"
-    page, report = build(template.read_text(encoding="utf-8"))
+    _, report = build(template.read_text(encoding="utf-8"))
 
     assert len([note for note in report.notes if "<...>" in note]) == 1
     assert not [note for note in report.notes if "Day" in note or "first day" in note]

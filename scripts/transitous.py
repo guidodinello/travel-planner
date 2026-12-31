@@ -252,7 +252,7 @@ def moment(stamp: Any) -> datetime | None:
     if stamp is None or stamp == "":
         return None
     try:
-        found = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        found = datetime.fromisoformat(stamp)
     except (AttributeError, TypeError, ValueError) as error:
         raise Unreadable(f"Transitous gave a time that cannot be read ({echo(stamp)})") from error
     if found.tzinfo is None:

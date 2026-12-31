@@ -84,8 +84,10 @@ def test_connection_without_a_dns_name_is_never_allowed():
     lines = [
         f'1 execve("{hexed("/usr/bin/bwrap")}", [], 0x0) = 0',
         f'2 execve("{hexed("/work/tool")}", [], 0x0) = 0',
-        "2 connect(5, {sa_family=AF_INET, sin_port=htons(443), "
-        f'sin_addr=inet_addr("{hexed("203.0.113.9")}")}}, 16) = 0',
+        (
+            "2 connect(5, {sa_family=AF_INET, sin_port=htons(443), "
+            f'sin_addr=inet_addr("{hexed("203.0.113.9")}")}}, 16) = 0'
+        ),
     ]
     report = build_report(after_sandbox_start(parse_calls(lines)))
     problems = findings(report, allow_hosts=["*"], allow_paths=[])
@@ -95,8 +97,10 @@ def test_connection_without_a_dns_name_is_never_allowed():
 def test_call_split_across_threads_is_joined():
     address = hexed("203.0.113.9")
     lines = [
-        "7 connect(5, {sa_family=AF_INET, sin_port=htons(443), "
-        f'sin_addr=inet_addr("{address}")}}, 16 <unfinished ...>',
+        (
+            "7 connect(5, {sa_family=AF_INET, sin_port=htons(443), "
+            f'sin_addr=inet_addr("{address}")}}, 16 <unfinished ...>'
+        ),
         f'8 openat(AT_FDCWD, "{hexed("/work/a")}", O_RDONLY) = 3',
         "7 <... connect resumed>) = -1 EINPROGRESS (Operation now in progress)",
     ]
@@ -452,9 +456,11 @@ def test_a_lookup_split_over_two_pieces_is_read():
         [many("sendmmsg", 5, message(RESOLVER, NOT_A_LOOKUP))],
         [
             connected(5, *RESOLVER),
-            "2 connect(5, {sa_family=AF_INET6, sin6_port=htons(0), "
-            f'inet_pton(AF_INET6, "{hexed("2001:db8::1")}", &sin6_addr)}}, 28) '
-            "= -1 ENETUNREACH (Network is unreachable)",
+            (
+                "2 connect(5, {sa_family=AF_INET6, sin6_port=htons(0), "
+                f'inet_pton(AF_INET6, "{hexed("2001:db8::1")}", &sin6_addr)}}, 28) '
+                "= -1 ENETUNREACH (Network is unreachable)"
+            ),
             sent(5, NOT_A_LOOKUP),
         ],
     ],
@@ -702,8 +708,10 @@ RECORDED_PATHS = """\
     [
         (
             "example.com",
-            "FAIL: 4 unexplained\n"
-            "  - host not on the allow list: example.org port 443 (104.20.26.136)\n",
+            (
+                "FAIL: 4 unexplained\n"
+                "  - host not on the allow list: example.org port 443 (104.20.26.136)\n"
+            ),
         ),
         ("example.org", "FAIL: 3 unexplained\n"),
     ],

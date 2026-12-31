@@ -284,6 +284,19 @@ def test_an_unreadable_run_time_is_a_source_error() -> None:
         found(source)
 
 
+def test_a_run_time_that_is_not_text_is_a_source_error() -> None:
+    source = files([], [], mit_runs=runs("success", updated=1765000000))
+    with pytest.raises(SourceError, match="run time 1765000000 is unreadable"):
+        found(source)
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-16T04:00:00", "2027-03-10Z08:05:00"])
+def test_a_run_time_without_a_time_zone_is_a_source_error(stamp: str) -> None:
+    source = files([], [], mit_runs=runs("success", updated=stamp))
+    with pytest.raises(SourceError, match=f"run time '{stamp}' is unreadable"):
+        found(source)
+
+
 def test_a_failed_download_is_an_error_never_an_empty_list() -> None:
     source = files([mit()], [cgsse()])
     source.answers[f"{RAW}/cgsse/cgsse_data.csv"] = SourceError("HTTP 503")

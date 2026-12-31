@@ -210,10 +210,14 @@ def iso_day(text: str | None) -> date | None:
 
 
 def parse_stamp(calendar: Calendar, stamp: Any) -> datetime:
+    unreadable = f"{calendar.name}: GitHub's run time {stamp!r} is unreadable"
     try:
-        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except (ValueError, AttributeError) as error:
-        raise SourceError(f"{calendar.name}: GitHub's run time {stamp!r} is unreadable") from error
+        found = datetime.fromisoformat(stamp)
+    except (ValueError, TypeError) as error:
+        raise SourceError(unreadable) from error
+    if found.tzinfo is None:
+        raise SourceError(unreadable)
+    return found
 
 
 def sectors_hit(
@@ -419,8 +423,10 @@ def freshness(calendar: Calendar, run: dict[str, Any], now: datetime) -> dict[st
 
 def coverage_notes(ask: Ask, calendars: dict[str, dict[str, Any]]) -> list[str]:
     notes = [
-        "Strikes are announced weeks ahead, not months: none listed for a date means none "
-        "announced yet, not that none will happen.",
+        (
+            "Strikes are announced weeks ahead, not months: none listed for a date means none "
+            "announced yet, not that none will happen."
+        ),
         "The two calendars overlap: one strike can appear in both.",
     ]
     for name, facts in calendars.items():

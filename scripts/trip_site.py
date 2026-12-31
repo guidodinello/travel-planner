@@ -256,6 +256,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from enum import StrEnum
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
@@ -949,7 +950,7 @@ def parse_stops(rows: list[Option], screener: Screener) -> tuple[list[Stop], lis
 
 def find_leg(stops: list[Stop], first: str, second: str) -> tuple[str, str] | None:
     """The ids of two consecutive stops with these names."""
-    for before, after in zip(stops, stops[1:], strict=False):
+    for before, after in pairwise(stops):
         if before.folded == fold(first.strip()) and after.folded == fold(second.strip()):
             return before.id, after.id
     return None
@@ -2630,7 +2631,7 @@ def continuous(ring: Ring) -> Ring:
         return ring
     out: Ring = [ring[0]]
     shift = 0.0
-    for (lon0, _), (lon1, lat1) in zip(ring, ring[1:], strict=False):
+    for (lon0, _), (lon1, lat1) in pairwise(ring):
         step = lon1 - lon0
         if step > 180:
             shift -= 360.0
@@ -3001,7 +3002,7 @@ def globe_land(globe: Globe, shapes: list[Shape]) -> list[Geo]:
         rings = []
         for ring in shape.rings:
             dense: list[Point] = []
-            for a, b in zip(ring, ring[1:], strict=False):
+            for a, b in pairwise(ring):
                 steps = 1 if abs(a[0] - b[0]) > 180 else max(1, int(math.dist(a, b) / 4))
                 dense += [
                     (a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps)
@@ -3065,7 +3066,7 @@ def globe_json(airports: list[Waypoint], land: list[Shape], report: Report) -> d
     arcs = []
     for stops in flights.values():
         pieces = []
-        for a, b in zip(stops, stops[1:], strict=False):
+        for a, b in pairwise(stops):
             arc = great_circle(globe, (a.lon, a.lat), (b.lon, b.lat))
             if arc is None:
                 report.note(
@@ -3118,7 +3119,7 @@ def map_json(
 
     positions = {stop.id: view.project(stop.lon, stop.lat) for stop in stops}
     legs = []
-    for before, after in zip(stops, stops[1:], strict=False):
+    for before, after in pairwise(stops):
         via = [view.project(w.lon, w.lat) for w in waypoints if w.leg == (before.id, after.id)]
         line = [positions[before.id], *via, positions[after.id]]
         legs.append(

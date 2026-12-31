@@ -618,7 +618,10 @@ def test_the_page_tells_the_browser_to_load_nothing(lisboa):
 
 def test_git_ignores_a_page_written_next_to_a_trip_file():
     ignored = subprocess.run(
-        ["git", "check-ignore", "trips/2027-03-anything.html"], cwd=REPO, capture_output=True
+        ["git", "check-ignore", "trips/2027-03-anything.html"],
+        cwd=REPO,
+        capture_output=True,
+        check=False,
     )
 
     assert ignored.returncode == 0
@@ -744,8 +747,10 @@ def test_a_basics_field_written_twice_is_reported_once_and_the_last_one_is_shown
 
     assert "2 adultos; Ana y Luis" in page
     assert [note for note in report.notes if "Travellers" in note] == [
-        "line 7: 'Travellers' is under '## Basics' more than once (also on line 6): "
-        "the last one is used"
+        (
+            "line 7: 'Travellers' is under '## Basics' more than once (also on line 6): "
+            "the last one is used"
+        )
     ]
 
 
@@ -1165,8 +1170,10 @@ def filled_template() -> str:
         ("<one city in English, country; only for the wanderlog-sync skill>", "Lisbon, Portugal"),
         (
             f"{blank}{chosen} option",
-            f"| Hotel Sol | Centro | 12 al 20 | 80 USD | {offer} | Hotel | | sol |\n"
-            f"{chosen} option",
+            (
+                f"| Hotel Sol | Centro | 12 al 20 | 80 USD | {offer} | Hotel | | sol |\n"
+                f"{chosen} option"
+            ),
         ),
         (blank, f"| bus | Rede | 2 h | 9 EUR | {offer} | Bus | | bus |\n"),
         (blank[2:], f"| MVD a LIS | TAP | 800 USD | {offer} | Ida | | ida |\n"),

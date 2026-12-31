@@ -4,6 +4,7 @@ Every polygon is a box, its rings quantized and delta-encoded the way world-atla
 """
 
 import json
+from itertools import pairwise
 from pathlib import Path
 
 SCALE = 0.001
@@ -43,7 +44,7 @@ def encode_ring(ring: list[tuple[float, float]]) -> list[list[int]]:
         (round((x - TRANSLATE[0]) / SCALE), round((y - TRANSLATE[1]) / SCALE)) for x, y in ring
     ]
     deltas = [list(points[0])]
-    for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
+    for (x0, y0), (x1, y1) in pairwise(points):
         deltas.append([x1 - x0, y1 - y0])
     return deltas
 
