@@ -1227,6 +1227,28 @@ def test_a_date_in_a_remark_changes_nothing_that_is_sent():
     assert plain == remark
 
 
+def test_a_remark_left_unfilled_after_the_dates_syncs_and_is_said():
+    report = Report()
+    text = oporto(ONE_DAY).replace("(fixed)", "(<fixed | flexible by N days>)")
+
+    plan = build_plan(text, report)
+
+    assert plan.create.arguments["start_date"] == "2027-05-01"
+    assert plan.create.arguments["end_date"] == "2027-05-06"
+    assert [note for note in report.notes if "remark after the dates" in note]
+
+
+def test_half_filled_dates_are_refused_with_the_line_that_says_why(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    text = oporto(ONE_DAY, basics=basics).replace("2027-05-06 (fixed)", "<to>")
+    trip.write_text(text, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    assert "line 7: Dates has a date and a '<...>'" in capsys.readouterr().err
+
+
 PASEO = "- 10:00 [activity] Paseo"
 UNREAD_DAY_PLANS = {
     "a mistyped day": (PASEO, f"#### Day 2, 2027-05-02\n{PASEO}"),

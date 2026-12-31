@@ -1228,7 +1228,7 @@ def test_a_lesser_heading_does_not_hide_the_fields_at_the_top_of_page(atlas, hea
     assert json.loads(document)["total"] == "unos 900 USD"
     assert "a decision holds 'Zafiro'" in warnings(report)
     assert "under it only Total:, Currency: and Private words: are" in report.text()
-    with pytest.raises(trip_site.CurrencyUnknown):
+    with pytest.raises(CurrencyUnknown):
         build(text.replace("Currency: EUR", "Currency: XYZ"), atlas)
 
 
@@ -3644,6 +3644,70 @@ def test_a_row_of_the_stops_that_cannot_be_used_stops_the_site(atlas, porto, cau
         build(text, atlas)
     said = str(error.value)
     assert not [name for name in ("Porto", "Falsa", "tuktuk", "cerca") if name in said]
+
+
+WRONG_CURRENCIES = [
+    ("Currency: XYZ", "'XYZ' is not a currency the page knows"),
+    ("- Currency: EUR", "this currency line is not written as it is read"),
+    ("Currency: EUR\nCurrency: USD", "a second Currency: line says USD"),
+]
+
+
+@pytest.mark.parametrize(("currency", "said"), WRONG_CURRENCIES)
+@pytest.mark.parametrize(("porto", "cause"), UNUSABLE_STOPS[:3])
+def test_one_run_lists_a_wrong_currency_and_the_bad_rows_of_the_stops(
+    atlas, currency, said, porto, cause
+):
+    text = trip(SIX_STOPS, more=f"{currency}\n").replace(PORTO, porto)
+    number = text.splitlines().index(porto) + 1
+
+    with pytest.raises(Unreadable, match=rf"line {number}: .*{cause}") as error:
+        build(text, atlas)
+
+    assert said in str(error.value)
+
+
+@pytest.mark.parametrize(("currency", "said"), WRONG_CURRENCIES)
+@pytest.mark.parametrize("stops", [SIX_STOPS, ""], ids=["stops", "no stop"])
+def test_a_wrong_currency_with_nothing_else_wrong_is_the_error_it_was(atlas, currency, said, stops):
+    with pytest.raises(CurrencyUnknown) as error:
+        build(trip(stops, more=f"{currency}\n"), atlas)
+
+    assert said in str(error.value) and str(error.value).startswith("line ")
+
+
+def test_a_row_of_the_stops_under_a_blank_line_and_an_empty_row_stops_the_site(atlas):
+    text = trip(SIX_STOPS.replace(PORTO, f"\n| | | | | | |\n{PORTO}"))
+    number = text.splitlines().index("| | | | | | |") + 1
+
+    with pytest.raises(Unreadable, match=rf"line {number}: a table with no '\|---\|' line"):
+        build(text, atlas)
+
+
+@pytest.mark.parametrize(
+    ("written", "dates", "said"),
+    [
+        (
+            "2027-03-12 to 2027-03-20 (<fixed | flexible by N days>)",
+            {"start": "2027-03-12", "end": "2027-03-20"},
+            "the remark after the dates is still a '<...>': fill it in or take it out",
+        ),
+        (
+            "2027-03-12 to <to>",
+            {"start": None, "end": None},
+            "Dates has a date and a '<...>', so no date is read from it: fill it in or take it out",
+        ),
+    ],
+)
+def test_dates_with_a_placeholder_give_the_site_one_line(atlas, written, dates, said):
+    text = trip(LISBOA_STOP).replace("2027-03-12 to 2027-03-20 (fixed)", written)
+
+    data, report = run(text, atlas)
+
+    assert data["dates"] == dates
+    number = text.splitlines().index(f"- **Dates:** {written}") + 1
+    lines = [line.strip() for line in report.splitlines() if f"line {number}:" in line]
+    assert lines == [f"line {number}: {said}"]
 
 
 def test_one_run_lists_the_problems_of_the_stops_and_of_the_plan(atlas, tmp_path, capsys):

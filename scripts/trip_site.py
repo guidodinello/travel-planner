@@ -984,6 +984,8 @@ class Page:
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
     votes: list[tuple[Line, list[Line]]]  # each `### Vote <id>`: its id and the lines under it
+    # The first wrong `Currency:` line, raised once the rows of "Stops" are checked too.
+    wrong_currency: CurrencyUnknown | None
 
 
 def bullets(lines: list[Line]) -> list[Line]:
@@ -1118,12 +1120,16 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
     total = Line("", 0)
     private: tuple[str, ...] = ()
     currency: str | None = None
+    wrong: CurrencyUnknown | None = None
     # The fields at the top end at the first `###`. A lesser heading among them (`# nota`) does
     # not end them: a private word or a wrong currency below it would go unnoticed.
     top = next((i for i, line in enumerate(body) if line.text.startswith("###")), len(body))
     unread = []
     for number, line in enumerate(body):
-        value = read_currency(line)
+        try:
+            value = read_currency(line)
+        except CurrencyUnknown as error:
+            value, wrong = None, wrong or error
         if CURRENCY_NO_COLON.match(line.text):
             report.note(
                 line.number,
@@ -1132,10 +1138,11 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             )
         if value:
             if currency not in (None, value):
-                raise CurrencyUnknown(
+                wrong = wrong or CurrencyUnknown(
                     f"line {line.number}: a second Currency: line says {value}, the first says "
                     f"{currency}. Leave only one"
                 )
+                continue
             if currency == value:
                 report.note(line.number, "Currency: is written twice, with the same value")
             if number >= top:
@@ -1180,7 +1187,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             problems.append((table.line, why))
             stops = []
     if not stops and not problems:
-        raise stopped(
+        raise wrong or stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
             report,
@@ -1211,6 +1218,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
         votes,
+        wrong,
     )
 
 
@@ -3138,7 +3146,12 @@ def build(
     screener = Screener(report, names)
 
     stops, wrong_stops = parse_stops(page.stops, screener)
-    if problems := [*problems, *page.problems, *wrong_stops]:
+    problems = [*problems, *page.problems, *wrong_stops]
+    if error := page.wrong_currency:
+        if problems:
+            raise Unreadable([*problems, (0, str(error))]) from error
+        raise error
+    if problems:
         raise Unreadable(problems)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None

@@ -800,6 +800,12 @@ def test_a_file_with_problems_writes_no_page_and_lists_every_line_once(tmp_path,
         "Llegamos el día 1 a la tarde.",
         "10:00 Tres",
         "El 2027-05-01",
+        "10:00 [Bus](https://example.com/b), el primero",
+        "[opcional] leer antes",
+        "Cada ítem lleva su `[flight]`.",
+        "El [flight] va primero.",
+        "note: una línea suelta",
+        "  Y un [bus] sigue acá.",
     ],
 )
 def test_the_explanation_above_the_first_day_is_not_part_of_the_plan(above):
@@ -813,6 +819,48 @@ def test_a_line_of_the_plan_above_the_first_day_stops_the_run(above):
     text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
 
     assert refused(text) == [number_of(text, above)]
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "09:00 [flight] Uno",
+        "  09:00-10:00 [ferry] Uno",
+        "[flights] Uno",
+        "  price: 9 EUR (Kiwi, searched 2026-12-09)",
+        "  Price: 9 EUR",
+        "  link: https://example.com/x",
+        "  note: Uno",
+        "  place: Uno",
+        "  checkout: 2027-05-02",
+    ],
+)
+def test_an_item_or_a_line_of_one_with_no_mark_above_the_first_day_stops_the_run(above):
+    text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
+
+    assert refused(text) == [number_of(text, above)]
+    with pytest.raises(Unreadable, match="above the first day only text is read"):
+        build(text)
+
+
+@pytest.mark.parametrize("blank", ["", "\n"])
+def test_a_heading_right_below_an_empty_plan_is_said(blank):
+    text = f"# Oporto\n\n## Day by day\n{blank}## Mis notas\n\n* 10:00 Museo\n\n## Flights\n"
+
+    _, report = read(text)
+
+    number = number_of(text, "## Mis notas")
+    [entry] = [note for note in report.notes if note.startswith(f"line {number}: ")]
+    assert "ends at this heading" in entry
+
+
+@pytest.mark.parametrize("below", ["## Flights", "\n## Research notes", "Todavía nada."])
+def test_an_empty_plan_with_no_heading_of_the_owners_below_it_is_not_reported(below):
+    text = f"# Oporto\n\n## Day by day\n{below}\n\n## Open questions\n"
+
+    _, report = read(text)
+
+    assert not [note for note in report.notes if "ends at this heading" in note]
 
 
 def test_the_untouched_template_gives_one_line_for_its_day():
