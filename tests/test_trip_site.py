@@ -16,7 +16,7 @@ import pytest
 import trip_site
 from atlas import write_atlas
 from test_trip_page import filled_template
-from trip_page import Line, Report, link_reason, text_reason
+from trip_page import Line, Report, Unreadable, link_reason, text_reason
 from trip_page import build as build_page
 from trip_site import (
     ATLAS,
@@ -134,16 +134,15 @@ def lisboa(atlas) -> tuple[str, dict, str]:
 @pytest.mark.parametrize(
     ("planted", "reported"),
     [
-        ("Calle Falsa", "line 150: stop dropped (its name): looks like a street address"),
-        ("ZX81QP", "line 163: waypoint dropped (its place): has a code shaped like a booking"),
-        ("4111", "line 172: decision dropped: has a long number"),
+        ("ZX81QP", "line 160: waypoint dropped (its place): has a code shaped like a booking"),
+        ("4111", "line 169: decision dropped: has a long number"),
         ("30123", "line 140: 'Total' dropped: looks like a document or ID number"),
         ("0991234567", "line 46: option dropped (its 'Page' cell): has a long number"),
         ("UY12", "line 54: 'Page note' dropped, the option stays: looks like payment details"),
         ("QWKRTP", "line 55: link label dropped, the link stays: has a code shaped like"),
         ("localizador", "line 33: heading dropped, its rows stay: mentions a booking reference"),
         ("pnr=", "line 31: link of this option dropped, the option stays: the link carries"),
-        ("KXPLMB", "line 166: waypoint dropped (its flight name): has a code shaped like"),
+        ("KXPLMB", "line 163: waypoint dropped (its flight name): has a code shaped like"),
         ("0012345678", "line 126: open question dropped: looks like payment details"),
         ("X1234567", "line 68: 'note' sub-line dropped, its item stays"),
     ],
@@ -161,10 +160,8 @@ def test_a_planted_value_in_each_field_never_reaches_the_json_and_is_reported(
 @pytest.mark.parametrize(
     ("dropped", "reported"),
     [
-        ("Cascais", "line 152: stop dropped: unknown By 'tuktuk'"),
-        ("Évora", "line 153: stop dropped: Coordinates is not 'lat, lon' in degrees"),
-        ("Faro", "line 164: waypoint dropped: unknown Kind 'lighthouse'"),
-        ("Belém", "line 165: waypoint dropped: Between does not name two consecutive stops"),
+        ("Faro", "line 161: waypoint dropped: unknown Kind 'lighthouse'"),
+        ("Belém", "line 162: waypoint dropped: Between does not name two consecutive stops"),
     ],
 )
 def test_a_row_with_a_value_it_cannot_read_is_left_out_and_reported(lisboa, dropped, reported):
@@ -220,8 +217,8 @@ def test_kept_text_with_a_travellers_name_or_a_private_word_is_flagged_with_its_
 
     decided = [card["text"] for card in data["decided"]]
     assert "Julián elige los paseos del día 3." in decided  # warned, not dropped
-    assert "line 173: a decision holds 'Julián'" in report
-    assert "line 174: a decision holds 'Benfica'" in report
+    assert "line 170: a decision holds 'Julián'" in report
+    assert "line 171: a decision holds 'Benfica'" in report
     assert "line 123: an open question holds 'Marta'" in report
 
 
@@ -769,17 +766,6 @@ def test_stop_ids_are_never_the_same_twice():
     assert stop_ids(["Lisboa", "Lisboa", "Lisboa 2"]) == ["lisboa", "lisboa-2", "lisboa-2-2"]
 
 
-def test_a_dropped_stop_does_not_move_the_ids_after_it(atlas):
-    rows = (
-        LISBOA_STOP
-        + "| Lisboa | 2027-03-13 | 1 | train | cerca | |\n"
-        + "| Lisboa | 2027-03-14 | 1 | train | 38.71, -9.14 | |\n"
-    )
-    data, _ = run(trip(rows), atlas)
-
-    assert [s["id"] for s in data["stops"]] == ["lisboa", "lisboa-3"]
-
-
 def test_impossible_dates_are_reported_not_a_traceback(atlas):
     days = (
         "### Day 1, 2027-03-12\n\n- [flight] Vuelo\n"
@@ -793,7 +779,7 @@ def test_impossible_dates_are_reported_not_a_traceback(atlas):
         "text": "600 USD (Kiwi, searched 2026-02-30)",
         "converted": None,
     }
-    assert "line 5: Dates holds a date that does not exist" in report
+    assert "line 5: Dates is not understood" in report
     assert "the price line's date does not exist, shown as written" in report
     # The owner approves it before it goes public.
     approve = report.split("Check before sharing")[1]
@@ -1189,7 +1175,7 @@ def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
 
     assert data["dates"] == {"start": None, "end": None}
     assert report.count("Dates") == 1
-    assert "line 5: Dates holds no yyyy-mm-dd date" in report
+    assert "line 5: Dates is not understood" in report
 
 
 def test_to_decide_replaces_the_open_questions_for_the_site(atlas):
@@ -2248,7 +2234,7 @@ def test_tips_go_by_the_route_and_a_heading_that_names_no_stop_comes_last(lisboa
         ("troia", "Tróia"),
         (None, "Oporto"),
     ]
-    assert "line 230: tips under 'Oporto' name no stop: shown last, under their own name" in report
+    assert "line 227: tips under 'Oporto' name no stop: shown last, under their own name" in report
 
 
 def test_a_trip_without_tips_or_with_the_templates_placeholder_has_none(atlas):
@@ -2425,8 +2411,8 @@ def test_a_held_back_line_never_reaches_the_json_and_is_reported_with_its_line(l
     document, data, report = lisboa
 
     assert "QWKRTP" not in document
-    assert "line 237: tip dropped: has a code shaped like a booking reference" in report
-    assert "line 239: a tip's lead holds 'Marta'" in report
+    assert "line 234: tip dropped: has a code shaped like a booking reference" in report
+    assert "line 236: a tip's lead holds 'Marta'" in report
     assert "Pedir la mesa al lado de Marta." in [
         tip["lead"] for group in data["tips"] for tip in group["tips"]
     ]
@@ -3133,12 +3119,20 @@ def test_a_fuel_price_is_never_converted_with_its_unit_or_without(atlas, unit):
     assert report.text().count("price not converted to USD") == 2
 
 
-@pytest.mark.parametrize("key", ["**Price:**", "Price :", "PRICE:", "*price*:", "- Price"])
-def test_a_price_written_another_way_never_skips_the_rule_of_its_source(atlas, key):
+@pytest.mark.parametrize("key", ["PRICE:", "Price:"])
+def test_a_price_in_capitals_never_skips_the_rule_of_its_source(atlas, key):
     item = f"- 10:00 [activity] Museo\n  - {key} 51 EUR (Viator, searched 2026-12-16)\n"
     data, _ = run(offers(items=item), atlas)
 
     assert "51 EUR" not in json.dumps(data)
+
+
+@pytest.mark.parametrize("key", ["**Price:**", "Price :", "*price*:", "- Price"])
+def test_a_price_written_another_way_stops_the_page(atlas, key):
+    item = f"- 10:00 [activity] Museo\n  - {key} 51 EUR (Viator, searched 2026-12-16)\n"
+
+    with pytest.raises(Unreadable, match="not read as a line of an item"):
+        build(offers(items=item), atlas)
 
 
 def test_a_fuel_price_in_a_table_is_shown_with_its_source(atlas):
@@ -3582,16 +3576,16 @@ def test_the_filled_template_gives_the_site_no_line_about_what_cannot_be_read(at
 @pytest.mark.parametrize(
     "line", ["### Day 2: 2027-03-13", "Day 2, 2027-03-13", "* [ferry] Cruce", "  - hotel: Casa B"]
 )
-def test_a_day_with_a_line_that_is_not_read_is_not_on_the_site(atlas, line):
+def test_a_day_with_a_line_that_is_not_read_stops_the_site(atlas, line):
     price = "  - price: 59 EUR (Ferryhopper, searched 2026-12-16)"
     days = (
         f"### Day 1, 2027-03-12\n\n- [bus] Uno\n{line}\n{price}\n\n"
         "### Day 3, 2027-03-14\n\n- [bus] Tres\n"
     )
-    data, report = run(trip(LISBOA_STOP, days=days), atlas)
+    text = trip(LISBOA_STOP, days=days)
 
-    assert [[item["title"] for item in day["items"]] for day in data["days"]] == [["Tres"]]
-    assert report.count("day 1 is left out whole") == 1
+    with pytest.raises(Unreadable, match=f"line {text.splitlines().index(line) + 1}: "):
+        build(text, atlas)
 
 
 def test_an_extra_cell_never_shows_the_private_verdict_as_a_title(atlas):
@@ -3623,35 +3617,89 @@ SIX_STOPS = (
     "| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |\n"
 )
 IN_PORTO = "### Day 5, 2027-03-16\n\n- [bus] Traslado\n"
+PORTO = "| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |"
+UNUSABLE_STOPS = [
+    ("| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 |", "a row with 5 cells"),
+    ("Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |", "does not start with one"),
+    ("| Porto | 15/3 | 2 | train | 41.15, -8.61 | |", "Arrive is not a yyyy-mm-dd date"),
+    ("| Porto | **2027-03-15** | 2 | train | 41.15, -8.61 | |", "Arrive is not a yyyy-mm-dd date"),
+    ("| Porto | 2027-03-15 | 2 | train | cerca de Lisboa | |", "Coordinates is not 'lat, lon'"),
+    ("| Porto | 2027-03-15 | 2 | tuktuk | 41.15, -8.61 | |", "By is not one of flight, train, bus"),
+    ("| | 2027-03-15 | 2 | train | 41.15, -8.61 | |", "Stop is empty or refused"),
+    ("| Casa en Calle Falsa 1234 | 2027-03-15 | 2 | car | 41.15, -8.61 | |", "refused by the priv"),
+]
 
 
-@pytest.mark.parametrize(
-    ("porto", "cause"),
-    [
-        ("| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 |", "a row of '### Stops' is not read"),
-        ("Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |", "a row of '### Stops' is not read"),
-        ("| Porto | 15/3 | 2 | train | 41.15, -8.61 | |", "has no yyyy-mm-dd date in Arrive"),
-        ("| Porto | 2027-03-15 | 2 | train | cerca | |", "the plan has days in that stop"),
-        ("| Porto | 2027-03-15 | 2 | tren | 41.15, -8.61 | |", "the plan has days in that stop"),
-    ],
-)
-def test_a_day_never_shows_under_another_stop_when_its_own_is_not_read(atlas, porto, cause):
-    good = "| Porto | 2027-03-15 | 2 | train | 41.15, -8.61 | |"
-    text = trip(SIX_STOPS, days=IN_PORTO)
-    assert run(text, atlas)[0]["days"][0]["stop"] == "porto"
+@pytest.mark.parametrize("days", [IN_PORTO, ""])
+@pytest.mark.parametrize(("porto", "cause"), UNUSABLE_STOPS)
+def test_a_row_of_the_stops_that_cannot_be_used_stops_the_site(atlas, porto, cause, days):
+    text = trip(SIX_STOPS, days=days)
+    data, _ = run(text, atlas)
+    assert [stop["id"] for stop in data["stops"]] == ["lisboa", "sintra", "porto"]
+    assert [day["stop"] for day in data["days"]] == ["porto"] * bool(days)
 
-    text = text.replace(good, porto)
+    text = text.replace(PORTO, porto)
     number = text.splitlines().index(porto) + 1
-    with pytest.raises(trip_site.PageMissing, match=rf"^line {number}: .*{cause}"):
+    with pytest.raises(Unreadable, match=rf"line {number}: .*{cause}") as error:
+        build(text, atlas)
+    said = str(error.value)
+    assert not [name for name in ("Porto", "Falsa", "tuktuk", "cerca") if name in said]
+
+
+def test_one_run_lists_the_problems_of_the_stops_and_of_the_plan(atlas, tmp_path, capsys):
+    text = trip(SIX_STOPS, days=f"{IN_PORTO}* [bus] Otro\n")
+    text = text.replace("38.80, -9.38", "cerca").replace("| 2027-03-15 |", "| 15/3 |")
+    lines = text.splitlines()
+    sintra = next(n for n, line in enumerate(lines, 1) if "Sintra" in line)
+    file, out, page = tmp_path / "x.md", tmp_path / "x.json", tmp_path / "x.html"
+    file.write_text(text, encoding="utf-8")
+    page.write_text("old page", encoding="utf-8")
+
+    status = main([str(file), "--atlas", str(atlas), "--out", str(out), "--html-out", str(page)])
+
+    err = capsys.readouterr().err
+    assert status == 2 and not out.exists() and page.read_text(encoding="utf-8") == "old page"
+    assert f"{page} is from an earlier run" in err and f"{out} is from" not in err
+    for number in (lines.index("* [bus] Otro") + 1, sintra, sintra + 1):
+        assert f"  line {number}: " in err
+
+
+def test_a_file_with_no_page_section_says_what_is_wrong_with_its_plan_too(atlas):
+    text = trip(LISBOA_STOP, days="* [bus] Otro\n").replace("## Page", "## Otra")
+
+    with pytest.raises(Unreadable, match="(?s)has no '## Page' section.*above the first day"):
         build(text, atlas)
 
 
-def test_a_dropped_stop_with_no_day_of_the_plan_does_not_stop_the_page(atlas):
-    text = trip(SIX_STOPS, days=IN_PORTO).replace("38.80, -9.38", "cerca")
+@pytest.mark.parametrize("hashes", ["#", "##", "###", "####"])
+@pytest.mark.parametrize(
+    "name", ["Norte", "Decided", "Waypoints", "Stops", "Vote norte", "Lodging", "Tips", "Page"]
+)
+def test_after_a_heading_at_any_row_the_stops_are_whole_or_the_site_stops(atlas, hashes, name):
+    lines = trip(SIX_STOPS, days=IN_PORTO).splitlines()
+    whole, _ = run("\n".join(lines), atlas)
+    start = lines.index("### Stops")
+    for at in range(start + 1, lines.index("### Waypoints") + 1):
+        for gap in ([], [""]):
+            text = "\n".join([*lines[:at], *gap, f"{hashes} {name}", *gap, *lines[at:]]) + "\n"
+            where = f"{hashes} {name} at line {at + 1}"
+            try:
+                data, _ = run(text, atlas)
+            except Unreadable as error:
+                assert all(number for number, _ in error.problems), where
+            except trip_site.PageMissing as error:
+                assert "has no stop" in str(error), where  # it is above the whole table
+            else:
+                same = [data[key] == whole[key] for key in ("stops", "days", "map")]
+                assert all(same), where
+
+
+def test_a_text_with_a_pipe_under_the_stops_that_touches_no_table_is_only_reported(atlas):
+    text = trip(f"{SIX_STOPS}\nHorarios: ida | vuelta\n", days=IN_PORTO)
     data, report = run(text, atlas)
 
-    assert [stop["id"] for stop in data["stops"]] == ["lisboa", "porto"]
-    assert data["days"][0]["stop"] == "porto" and "stop dropped" in report
+    assert len(data["stops"]) == 3
+    assert f"line {text.splitlines().index('Horarios: ida | vuelta') + 1}: " in report
 
 
 @pytest.mark.parametrize(
@@ -3659,8 +3707,6 @@ def test_a_dropped_stop_with_no_day_of_the_plan_does_not_stop_the_page(atlas):
     [
         ("## Page", "## Pages", "it looks like '## Page'"),
         ("## Page", "##Page", "it looks like '## Page'"),
-        ("| 38.71, -9.14 | |", "| 38.71, -9.14 |", "a row with 5 cells"),
-        ("| 38.71, -9.14 | |", "| cerca | |", "Coordinates is not"),
     ],
 )
 def test_a_run_that_stops_for_the_page_section_says_the_cause(atlas, old, new, cause):
@@ -3682,14 +3728,14 @@ def test_a_mistyped_page_column_is_the_reason_an_option_is_not_on_the_site(atlas
 @pytest.mark.parametrize(
     ("old", "new", "said"),
     [
-        ("| Coordinates |", "| Coordinate |", "almost like 'Coordinates'"),
-        ("| Coordinates |", "| Donde |", "no 'Coordinates' column"),
+        ("| Coordinates |", "| Coordinate |", "no column named Coordinates"),
+        ("| Stop | Arrive |", "| Donde | Llegada |", "no column named Stop, Arrive"),
     ],
 )
 def test_a_run_that_stops_for_the_stops_columns_says_which(atlas, old, new, said):
     text = trip(LISBOA_STOP).replace(old, new, 1)
 
-    with pytest.raises(trip_site.PageMissing, match=said):
+    with pytest.raises(Unreadable, match=said):
         build(text, atlas)
 
 
@@ -3755,5 +3801,5 @@ def test_a_mistyped_page_heading_below_the_tips_is_named(atlas, heading):
 def test_a_stops_table_with_no_separator_stops_the_page(atlas):
     text = trip(LISBOA_STOP * 2).replace("|---|---|---|---|---|---|\n", "", 1)
 
-    with pytest.raises(trip_site.PageMissing, match=r"a table with no '\|---\|' line"):
+    with pytest.raises(Unreadable, match=r"a table with no '\|---\|' line"):
         build(text, atlas)

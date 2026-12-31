@@ -1215,7 +1215,7 @@ def test_the_refusal_comes_with_the_line_that_says_what_is_wrong_with_the_dates(
 
     assert main([str(trip)]) == 2
 
-    assert "line 7: Dates holds more than two dates" in capsys.readouterr().err
+    assert "line 7: Dates is not understood" in capsys.readouterr().err
 
 
 def test_a_date_in_a_remark_changes_nothing_that_is_sent():
@@ -1258,19 +1258,15 @@ def test_a_synced_trip_with_a_line_that_cannot_be_read_sends_nothing(
 
     monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
 
-    assert main([str(trip)]) == 0  # the preview is always printed
-    out = capsys.readouterr().out
-    assert "Notes (" in out
-    # The items of a day left out are still in the file: nobody is to delete them in Wanderlog.
-    assert "no longer in the trip file" not in out and "Not compared with the last sync" in out
-    assert main([str(trip), "--apply"]) == 2
-    err = capsys.readouterr().err
-    assert "refused" in err
-    assert re.search(r"line \d+|no '## Day by day' section", err)
+    for options in ([], ["--apply"]):
+        assert main([str(trip), *options]) == 2
+        out, err = capsys.readouterr()
+        assert "refused, nothing sent" in err and out == ""  # no list of what to delete by hand
+        assert re.search(r"lines? \d+", err)
     assert state.read_text(encoding="utf-8") == SYNCED_STATE
 
 
-def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(tmp_path, capsys):
+def test_a_mistyped_day_is_what_is_said_and_not_the_checkout_it_hides(tmp_path, capsys):
     trip = tmp_path / "2027-05-oporto.md"
     other = "- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
     days = f"{ONE_STAY}### Day 2, 2027-05-02\n- [bus] Uno\n### Day 3: 2027-05-03\n{other}"
@@ -1279,8 +1275,31 @@ def test_the_reason_a_stay_is_refused_comes_with_the_heading_that_was_not_read(t
     assert main([str(trip)]) == 2
 
     err = capsys.readouterr().err
-    assert "the last stay needs a `checkout" in err
-    assert "line 15: " in err and "is read as a day" in err
+    assert "line 15: not read as a day" in err and "the last stay needs" not in err
+
+
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_plan_that_is_still_the_templates_is_refused(tmp_path, capsys, synced):
+    template = (REPO / "trips" / "_template.md").read_text(encoding="utf-8")
+    day = template[template.index("### Day 1, <") : template.index("## Research notes")]
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    trip.write_text(oporto(day, basics=basics), encoding="utf-8")
+    if synced:
+        trip.with_suffix(".wanderlog.json").write_text(SYNCED_STATE, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    out, err = capsys.readouterr()
+    assert out == "" and "is still the template's" in err
+
+
+def test_a_file_with_no_day_plan_is_refused():
+    text = oporto(ONE_DAY)
+    text = text[: text.index("## Day by day")] + "## Research notes\n"
+
+    with pytest.raises(SyncRefused, match="the file has no '## Day by day' section"):
+        build_plan(text, Report())
 
 
 @pytest.mark.parametrize("heading", ["# Wanderlog", "##Tips"])

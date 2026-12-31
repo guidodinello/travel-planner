@@ -8,7 +8,8 @@ The trip file is the source of truth and Wanderlog is a view of it. This script 
 trip file the way the trip page does (the same parser and the same privacy rules), turns
 "Day by day" into a fixed list of calls to the `wanderlog` MCP server, and makes them itself.
 No model sits between the trip file and the server, so the server's own advice to the
-assistant (add more places, checklists, expenses) is never read.
+assistant (add more places, checklists, expenses) is never read. A day plan with a line that is
+not read sends nothing: the run ends with every line to fix.
 
 What it sends: the title, the destination, the dates and the day items. A day item with a
 `place:` sub-line becomes a place (a hotel, for a `lodging` item); every other item becomes a
@@ -37,6 +38,7 @@ from mcpclient import MCP_CONFIG, McpFailure, ToolError, call_tool, handshake, o
 from trip_page import (
     FIELD_DESTINATION,
     KINDS,
+    PLACEHOLDER,
     SECTION_BASICS,
     SECTION_DAYS,
     URL,
@@ -271,8 +273,11 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         )
 
     trip = screen(parse(text, report, SYNC_SECTIONS), report).trip
-    if not trip.days:
-        raise SyncRefused(f"no day with an item under '## {SECTION_DAYS}': there is no plan yet")
+    plan = sections(text.splitlines()).get(SECTION_DAYS)
+    if plan is None:
+        raise SyncRefused(f"the file has no '## {SECTION_DAYS}' section")
+    if not trip.days and any(PLACEHOLDER.search(line.text) for line in plan):
+        raise SyncRefused(f"'## {SECTION_DAYS}' is still the template's")
     destination = destination or destination_field(text, report)
     if not title:
         heading = HEADING1.search(text)

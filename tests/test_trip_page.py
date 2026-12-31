@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from trip_page import SECTIONS, build, main, output_refusal, text_reason
+from trip_page import SECTIONS, Unreadable, build, main, output_refusal, text_reason
 
 REPO = Path(__file__).resolve().parent.parent
 FIXTURE = REPO / "tests" / "fixtures" / "trip-page" / "2027-03-lisboa.md"
@@ -753,17 +753,25 @@ def test_a_missing_dates_line_is_reported_and_a_placeholder_is_not():
 
 # What each output does with a `Dates` line: the page's header, or None for "as written".
 UNREAD_DATES = [
-    ("2027-03-12 or 2027-03-13 to 2027-03-20", "holds more than two dates"),
-    ("2027-03-20 to 2027-03-12", "ends before it starts"),
-    ("2027-03-12 to 2027-02-30", "holds a date that does not exist"),
-    ("en marzo", "holds no yyyy-mm-dd date"),
-    ("2027-03-12 to 2027-03-20 (or 2027-03-21", "has a bracket that is not closed, with a number"),
-    ("2027-03-12 (viernes to 20 de marzo", "has a bracket that is not closed, with a number"),
-    ("2027-03-12 to 2027-03-200", "holds a number or a month outside its yyyy-mm-dd dates"),
-    ("12027-03-12 to 2027-03-20", "holds a number or a month outside its yyyy-mm-dd dates"),
-    ("2027-03-12 to 20/03/2027", "holds a number or a month outside its yyyy-mm-dd dates"),
-    ("2027-03-12 al 20 de marzo", "holds a number or a month outside its yyyy-mm-dd dates"),
-    ("2027-03-12, o en Abril", "holds a number or a month outside its yyyy-mm-dd dates"),
+    "2027-03-12 or 2027-03-13 to 2027-03-20",
+    "2027-03-20 to 2027-03-12",
+    "2027-03-12 to 2027-02-30",
+    "2027-02-30",
+    "en marzo",
+    "2027-03-12 to 2027-03-20 (fixed",
+    "2027-03-12 to 2027-03-20 (or 2027-03-21",
+    "2027-03-12 (viernes to 20 de marzo",
+    "2027-03-12 to 2027-03-200",
+    "12027-03-12 to 2027-03-20",
+    "2027-03-12 to 20/03/2027",
+    "2027-03-12 al 20 de marzo",
+    "2027-03-12 al domingo",
+    "2027-03-12 to next Friday",
+    "2027-03-12 / una semana",
+    "2027-03-12, o en Abril",
+    "2027-03-12 al 2027-03-20, fijas",
+    "2027-03-12 - 2027-03-20",
+    "del 2027-03-12 al 2027-03-20",
 ]
 
 
@@ -773,10 +781,9 @@ UNREAD_DATES = [
         ("2027-03-12 to 2027-03-20 (fixed on 2026-12-01)", "12 al 20 de marzo de 2027"),
         ("2027-03-12 (viernes) to 2027-03-20 (sábado)", "12 al 20 de marzo de 2027"),
         ("2027-03-12 to 2027-03-20 (fixed (since 2026-12-01))", "12 al 20 de marzo de 2027"),
-        ("2027-03-12 to 2027-03-20 (fixed", "12 al 20 de marzo de 2027"),
+        ("2027-03-12 al 2027-03-20 (fijas)", "12 al 20 de marzo de 2027"),
         ("2027-03-12 to 2027-04-02", "12 de marzo al 2 de abril de 2027"),
         ("2027-03-12", "12 de marzo de 2027"),
-        ("2027-03-12 al 2027-03-20, fijas", "12 al 20 de marzo de 2027"),
     ],
 )
 def test_a_remark_in_brackets_after_the_dates_can_hold_a_date(written, shown):
@@ -786,33 +793,33 @@ def test_a_remark_in_brackets_after_the_dates_can_hold_a_date(written, shown):
     assert "Dates" not in report.text()
 
 
-@pytest.mark.parametrize(("written", "why"), UNREAD_DATES)
-def test_dates_that_are_not_understood_are_shown_as_written_and_reported_once(written, why):
+@pytest.mark.parametrize("written", UNREAD_DATES)
+def test_dates_that_are_not_understood_are_shown_as_written_and_reported_once(written):
     page, report = build(
         trip("- [flight] Vuelo\n").replace("2027-03-12 to 2027-03-20 (fixed)", written)
     )
 
     assert f'<p class="when">{written}</p>' in page
     [entry] = lines_about(report, 5)
-    assert f"Dates {why}" in entry
+    assert "Dates is not understood" in entry
     assert not [note for note in report.notes if "outside the trip" in note]
 
 
-@pytest.mark.parametrize(
-    ("day", "why"),
-    [
-        ("2027-02-30", "with a date that exists"),
-        ("2028-03-12", "this day is outside the trip's dates"),
-    ],
-)
-def test_a_day_that_does_not_exist_or_is_outside_the_trip_is_reported_once(day, why):
-    text = trip("- [flight] Vuelo\n").replace("### Day 1, 2027-03-12", f"### Day 1, {day}")
+def test_a_day_outside_the_trip_is_reported_once():
+    text = trip("- [flight] Vuelo\n").replace("### Day 1, 2027-03-12", "### Day 1, 2028-03-12")
 
     page, report = build(text)
 
-    assert ("Vuelo" in page) == (day == "2028-03-12")
+    assert "Vuelo" in page
     [entry] = lines_about(report, 9)
-    assert why in entry
+    assert "this day is outside the trip's dates" in entry
+
+
+def test_a_day_with_a_date_that_does_not_exist_stops_the_run():
+    text = trip("- [flight] Vuelo\n").replace("### Day 1, 2027-03-12", "### Day 1, 2027-02-30")
+
+    with pytest.raises(Unreadable, match=r"line 9: .* with a date that exists"):
+        build(text)
 
 
 def test_a_day_is_not_compared_with_a_trip_of_one_date():
@@ -864,44 +871,40 @@ def test_an_option_with_a_price_and_no_source_or_date_is_reported(source, search
 
 
 def unread(report) -> list[str]:
-    """The notes, without the one about the sections the small trip of these tests lacks."""
-    return [note for note in report.notes if not note.startswith("the file has no '## ")]
+    """The notes, without those about the sections and items the small trip of these tests lacks."""
+    lacks = ("the file has no '## ", "line 9: a day with no item")
+    return [note for note in report.notes if not note.startswith(lacks)]
 
 
-def test_a_day_with_a_line_that_is_not_read_is_left_out_of_the_page_whole():
+def test_a_day_with_a_line_that_is_not_read_stops_the_run():
     days = (
         "- 09:00 [activity] Paseo\n* 10:00 [ferry] Cruce\n- [bus] Traslado\n"
         "### Day 3, 2027-03-14\n- [car] Auto\n"
     )
-    page, report = build(trip(days))
 
-    assert "Auto" in page
-    assert not [title for title in ("Paseo", "Cruce", "Traslado") if title in page]
-    [entry] = lines_about(report, 11)
-    assert "neither an item" in entry
-    assert "day 1 is left out whole" in lines_about(report, 9)[0]
-    assert len(unread(report)) == 2
+    with pytest.raises(Unreadable, match="line 11: not read as a day") as error:
+        build(trip(days))
+    assert [number for number, _ in error.value.problems] == [11]
 
 
-@pytest.mark.parametrize(
-    ("written", "meant"),
-    [
-        ("## Day by Day", "Day by day"),
-        ("##Day by day", "Day by day"),
-        ("# Day by day", "Day by day"),
-        (" ## Basics", "Basics"),
-    ],
-)
-def test_a_section_with_a_mistyped_heading_is_named_and_left_out(written, meant):
-    text = trip("- [bus] Traslado\n").replace(f"## {meant}\n", f"{written}\n")
+def test_a_section_with_a_mistyped_heading_is_named_and_left_out():
+    text = trip("- [bus] Traslado\n").replace("## Basics\n", " ## Basics\n")
     _, report = build(text)
 
-    number = text.splitlines().index(written) + 1
-    [entry] = lines_about(report, number)
-    assert f"it looks like '## {meant}'" in entry
+    [entry] = lines_about(report, text.splitlines().index(" ## Basics") + 1)
+    assert "it looks like '## Basics'" in entry
     assert len(unread(report)) - len([n for n in unread(report) if "per person" in n]) == 1
     [missing] = [note for note in report.notes if note.startswith("the file has no '## ")]
-    assert meant not in missing
+    assert "Basics" not in missing
+
+
+@pytest.mark.parametrize("written", ["## Day by Day", "##Day by day", "# Day by day"])
+def test_a_mistyped_heading_of_the_day_plan_stops_the_run(written):
+    text = trip("- [bus] Traslado\n").replace("## Day by day\n", f"{written}\n")
+
+    number = text.splitlines().index(written) + 1
+    with pytest.raises(Unreadable, match=rf"line {number}: write it '## Day by day'"):
+        build(text)
 
 
 OPTIONS = (
@@ -1034,18 +1037,12 @@ def test_an_impossible_time_is_shown_as_written_and_reported_once(time, why):
     assert why in entry
 
 
-@pytest.mark.parametrize("key", ["price", "link"])
-def test_a_second_price_or_link_is_reported_and_the_last_one_is_kept(key):
-    values = {
-        "price": ("5 EUR (Kiwi, searched 2026-12-09)", "6 EUR (Kiwi, searched 2026-12-09)"),
-        "link": ("https://example.com/uno", "https://example.org/dos"),
-    }[key]
-    page, report = build(trip("- [bus] Traslado\n" + "".join(f"  - {key}: {v}\n" for v in values)))
+@pytest.mark.parametrize("key", ["price", "link", "place", "checkout"])
+def test_a_second_line_with_the_same_name_under_an_item_stops_the_run(key):
+    text = trip(f"- [bus] Traslado\n  - {key}: 5 EUR\n  - {key}: 6 EUR\n")
 
-    assert values[0][:19] not in page
-    [entry] = lines_about(report, 12)
-    assert f"'{key}:'" in entry and "the last one is used" in entry
-    assert len(unread(report)) == 1
+    with pytest.raises(Unreadable, match=f"line 12: this item's '{key}:' is also on line 11"):
+        build(text)
 
 
 @pytest.mark.parametrize(
@@ -1059,10 +1056,10 @@ def test_a_second_price_or_link_is_reported_and_the_last_one_is_kept(key):
     ],
 )
 def test_a_line_that_cannot_be_read_is_never_quoted(written):
-    _, report = build(trip(f"- [bus] Traslado\n{written}\n"))
+    with pytest.raises(Unreadable, match="line 11: ") as error:
+        build(trip(f"- [bus] Traslado\n{written}\n"))
 
-    assert lines_about(report, 11)
-    assert "X1234567" not in report.text() and "4111" not in report.text()
+    assert "X1234567" not in str(error.value) and "4111" not in str(error.value)
 
 
 def filled_template() -> str:

@@ -27,7 +27,8 @@ Steps:
 
 1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section (its
            `### Vote <id>` subsections too), the `Page`, `Page note` and `Page id` columns of
-           "Flights", "Lodging" and each "Transport" leg, and the `## Tips` section.
+           "Flights", "Lodging" and each "Transport" leg, and the `## Tips` section. The day plan
+           and the "Stops" table are read whole, or the run ends with every line to fix.
 2. screen  every string with trip_page.py's privacy rules (`text_reason`, `link_reason`). A hit
            is left out and listed in the run report: the control fails closed. Coordinates are
            parsed strictly and rounded to 2 decimals; only projected positions are written.
@@ -300,6 +301,7 @@ from trip_page import (
     parse_table,
     read_basics,
     read_plan,
+    read_tables,
     screen,
     screen_link,
     screen_text,
@@ -1086,8 +1088,9 @@ def read_currency(line: Line) -> str | None:
 
 
 def after_stops(lines: list[str], start: int) -> list[Problem]:
-    """The heading right after "Stops", which starts at `start`, unless the template has it: the
-    rows under any other would be lost, and their days would show under the stop above."""
+    """The heading right after "Stops", which starts at `start`, if the template does not have it
+    or it cuts the table: the rows under it would be lost, and their days would show under the
+    stop above."""
     for number, raw in enumerate(lines[start:], start=start + 1):
         if not ANY_HEADING.match(raw):
             continue
@@ -1095,8 +1098,12 @@ def after_stops(lines: list[str], start: int) -> list[Problem]:
         known = (section and section[1] in SECTIONS) or (
             sub and (sub[1] in PAGE_HEADINGS or SUB_VOTE.match(sub[1]))
         )
-        why = f"a heading inside '### {SUB_STOPS}': move it below the next one of the template"
-        return [] if known else [(number, why)]
+        below = [line for line in lines[number:] if line.strip()][:2]
+        cuts = bool(read_tables([Line(line, 0) for line in below])[1])  # rows with no header
+        if known and not cuts:
+            return []
+        why = f"a heading inside '### {SUB_STOPS}': move it below the table, under another one"
+        return [(number, why)]
     return []
 
 
@@ -1153,21 +1160,25 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
     problems: list[Problem] = []
-    first: dict[str, int] = {}
-    for heading, _ in subsections:
-        if first.setdefault(heading.text, heading.number) != heading.number:
-            why = f"'### {heading.text}' is also on line {first[heading.text]}: leave one"
-            problems.append((heading.number, why))
-        elif heading.text == SUB_STOPS:
-            problems += after_stops(lines, heading.number)
+    tables = [heading.number for heading, _ in subsections if heading.text == SUB_STOPS]
+    for number in tables:
+        problems += after_stops(lines, number)
+    for number in tables[1:]:
+        problems.append((number, f"'### {SUB_STOPS}' is also on line {tables[0]}: leave one"))
     for name, columns in PAGE_TABLES.items():
-        lost = check_tables(subs.get(name, []), columns, report)
+        lost = check_tables(subs.get(name, []), columns, report, quote=name != SUB_STOPS)
         if name == SUB_STOPS:
             problems += lost
         else:
             for problem in lost:
                 report.note(*problem)
     stops = parse_table(subs.get(SUB_STOPS, []))
+    for table in read_tables(subs.get(SUB_STOPS, []))[0]:
+        absent = [name for name in PAGE_TABLES[SUB_STOPS].required if name not in table.header]
+        if absent:  # no row of it can be used: only its header is said
+            why = f"the table of '### {SUB_STOPS}' has no column named {', '.join(absent)}"
+            problems.append((table.line, why))
+            stops = []
     if not stops and not problems:
         raise stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "

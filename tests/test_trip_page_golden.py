@@ -36,19 +36,19 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-# (page sha256, report sha256), computed before trip_site.py existed.
+# (page sha256, report sha256). The pages were computed before trip_site.py existed.
 GOLDEN = {
     "lisboa": (
         "141abe6edfa34a8c5e6489e69ff2d27d3a40ca8d88c922fe894ac3d4201da9d0",
-        "b952f1221520f6a74427d466fe8e99863a685de871285751d266853e43353158",
+        "a07fa80947e95218d76808520454e6988046d3e8543c99155e7eb44c4a75cdab",
     ),
     "template": (
         "04a8b2488e3fa50f9d5abff2a2841a4bbe753d7d02e8ef221605d016225d552d",
-        "657a1279fc2957f911c786e90901c760d4ddf88352376129b4d5e996e83ed230",
+        "acb7251784b5da68a0de704c0640b82b029f59a958713258c0d961cb49725fe4",
     ),
     "plan-trip-sections": (
         "141abe6edfa34a8c5e6489e69ff2d27d3a40ca8d88c922fe894ac3d4201da9d0",
-        "cadd2d4978985a4dce9b471644066fc6b8b229a253c5940efa110d6ab1422b60",
+        "afbbea48e00a7ff939a0374a4ff10f5906ac371286b177ab3714c58ea815373f",
     ),
 }
 

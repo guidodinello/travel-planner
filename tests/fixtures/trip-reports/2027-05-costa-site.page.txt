@@ -1,3 +1,4 @@
 Left out for privacy: nothing.
-Notes (1):
+Notes (2):
+  line 56: a jump from the day above: a day may be missing between them
   estimated total per person shown as 'a definir': it needs a Budget **Total** estimate like '2400 USD' and a number of travellers

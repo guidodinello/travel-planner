@@ -1,55 +1,53 @@
-Left out for privacy (20):
-  line 150: stop dropped (its name): looks like a street address
-  line 163: waypoint dropped (its place): has a code shaped like a booking reference (a word in capitals also looks like one)
-  line 166: waypoint dropped (its flight name): has a code shaped like a booking reference (a word in capitals also looks like one)
-  line 167: waypoint dropped (its flight name): has a code shaped like a booking reference (a word in capitals also looks like one)
+Left out for privacy (19):
+  line 160: waypoint dropped (its place): has a code shaped like a booking reference (a word in capitals also looks like one)
+  line 163: waypoint dropped (its flight name): has a code shaped like a booking reference (a word in capitals also looks like one)
+  line 164: waypoint dropped (its flight name): has a code shaped like a booking reference (a word in capitals also looks like one)
   line 68: 'note' sub-line dropped, its item stays: looks like a document or ID number
   line 69: whole item dropped (the hit is in the item line): looks like a street address
   line 82: whole item dropped (the hit is in the item line): mentions a booking reference
   line 93: 'note' sub-line dropped, its item stays: has a long number (document, card or phone)
   line 92: 'link' sub-line dropped, its item stays: the link carries a booking or personal parameter
   line 126: open question dropped: looks like payment details
-  line 172: decision dropped: has a long number (document, card or phone)
+  line 169: decision dropped: has a long number (document, card or phone)
   line 140: 'Total' dropped: looks like a document or ID number
   line 46: option dropped (its 'Page' cell): has a long number (document, card or phone)
   line 54: 'Page note' dropped, the option stays: looks like payment details
   line 55: link label dropped, the link stays: has a code shaped like a booking reference (a word in capitals also looks like one)
   line 33: heading dropped, its rows stay: mentions a booking reference
   line 31: link of this option dropped, the option stays: the link carries a booking or personal parameter
-  line 183: 'con' dropped: looks like payment details
-  line 209: vote dropped (its question): has a long number (document, card or phone)
-  line 237: tip dropped: has a code shaped like a booking reference (a word in capitals also looks like one)
-Notes (24):
+  line 180: 'con' dropped: looks like payment details
+  line 206: vote dropped (its question): has a long number (document, card or phone)
+  line 234: tip dropped: has a code shaped like a booking reference (a word in capitals also looks like one)
+Notes (23):
   names checked for: Benfica, Tiburón, Marta, Julián, Emilia
-  line 152: stop dropped: unknown By 'tuktuk'
-  line 153: stop dropped: Coordinates is not 'lat, lon' in degrees
   line 148: unknown Label 'sideways', the side is chosen for it
-  line 164: waypoint dropped: unknown Kind 'lighthouse'
-  line 165: waypoint dropped: Between does not name two consecutive stops
-  line 166: waypoint dropped: an airport needs a flight name
-  line 167: waypoint dropped: an airport needs a flight name
+  line 161: waypoint dropped: unknown Kind 'lighthouse'
+  line 162: waypoint dropped: Between does not name two consecutive stops
+  line 163: waypoint dropped: an airport needs a flight name
+  line 164: waypoint dropped: an airport needs a flight name
   line 80: no [kind] on this item, shown with the neutral icon
   line 104: unknown kind [taxi], shown with the neutral icon
+  line 95: a jump from the day above: a day may be missing between them
   line 78: 'price' sub-line left out, its item stays: source 'castelodesaojorge.pt' is not in the table of sources (an official site is not in it either)
   line 79: 'link' sub-line left out with its price, its item stays
   line 91: 'price' sub-line left out, its item stays: source 'parquesdesintra.pt' is not in the table of sources (an official site is not in it either)
   line 92: 'link' sub-line left out with its price, its item stays
   line 31: price left out: it needs a Source and a yyyy-mm-dd Searched date
-  line 188: option casa-conocido dropped: no row on the page has that 'Page id'
-  line 200: vote cochecito is a draft: not on the page
-  line 227: tip left out: it has no source at the end of the line, as (Oficial: [label](https://...)) (no link, no tip)
-  line 228: tip left out: no source it can show: no https link that passed the checks (no link, no tip)
-  line 230: tips under 'Oporto' name no stop: shown last, under their own name
-  line 238: tip left out: it does not start with a **bold** lead
-  line 240: a line under a tips heading that is not read
-  line 250: a tip's source left out: it is not 'Oficial', 'Viajeros' or 'Guía'
-  line 250: tip left out: no source it can show: a label that is not 'Oficial', 'Viajeros' or 'Guía' (no link, no tip)
+  line 185: option casa-conocido dropped: no row on the page has that 'Page id'
+  line 197: vote cochecito is a draft: not on the page
+  line 224: tip left out: it has no source at the end of the line, as (Oficial: [label](https://...)) (no link, no tip)
+  line 225: tip left out: no source it can show: no https link that passed the checks (no link, no tip)
+  line 227: tips under 'Oporto' name no stop: shown last, under their own name
+  line 235: tip left out: it does not start with a **bold** lead
+  line 237: a line under a tips heading that is not read
+  line 247: a tip's source left out: it is not 'Oficial', 'Viajeros' or 'Guía'
+  line 247: tip left out: no source it can show: a label that is not 'Oficial', 'Viajeros' or 'Guía' (no link, no tip)
 Check before sharing (8):
-  line 173: a decision holds 'Julián' (a traveller's name or private word)
-  line 174: a decision holds 'Benfica' (a traveller's name or private word)
+  line 170: a decision holds 'Julián' (a traveller's name or private word)
+  line 171: a decision holds 'Benfica' (a traveller's name or private word)
   line 123: an open question holds 'Marta' (a traveller's name or private word)
   line 125: an open question holds 'Emilia' (a traveller's name or private word)
-  line 186: a vote's pro holds 'Julián' (a traveller's name or private word)
-  line 216: the votes' WhatsApp text carries Trip site Link: check it is this trip's page
-  line 228: link not shown on the site: it is plain http, change it to https
-  line 239: a tip's lead holds 'Marta' (a traveller's name or private word)
+  line 183: a vote's pro holds 'Julián' (a traveller's name or private word)
+  line 213: the votes' WhatsApp text carries Trip site Link: check it is this trip's page
+  line 225: link not shown on the site: it is plain http, change it to https
+  line 236: a tip's lead holds 'Marta' (a traveller's name or private word)

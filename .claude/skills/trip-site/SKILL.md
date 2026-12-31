@@ -67,7 +67,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    - Stops in the trip's order, with `Arrive`, `Nights`, `By`. `Coordinates` come from `osm`
      `geocode` of a landmark in each place (the station, the cathedral, the main square). Check
      the place it names (`osm` can read a city as the province of the same name) and never use
-     a home or a lodging address.
+     a home or a lodging address. Every row has to be usable: one with a bad `Arrive`, `By` or
+     `Coordinates`, or a heading inside the table, stops the run.
    - Waypoints: the airports of each flight (`ida`, `vuelta`), any `via` point a leg passes, and
      each place visited on a day trip from a stop as a `visit` (a named dot, `Between` empty).
    - `Private words:` always: every traveller's name and any word the family would not want
@@ -194,13 +195,11 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      A number such as `59.63` is not guessed: if the owner wants it converted, write it the trip
      file's way in the trip file and render again.
 
-4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
-   say what it was and whether it is really sensitive (it belongs in no trip file, or only under
-   "Booked by the owner") or a false alarm (reword the line in the trip file and render again).
-   `day N is left out whole` means that the page lacks that day, because of a line in it that is
-   not written as the template writes it: fix the lines the report names and render again.
-   `everything from here to '## ...' is left out` means the same for every day below that
-   heading: move it, and what is under it, out of the plan.
+4. **Relay the whole report.** If the run stops with "the trip file is not read", nothing was
+   written: fix the lines it names and run it again. If not, relay every line, the "Left out for
+   privacy" lines first. For each one say what it was and whether it is really sensitive (it
+   belongs in no trip file, or only under "Booked by the owner") or a false alarm (reword the
+   line in the trip file and render again).
    Then say which prices and links were left out for their source, and why. Never rewrite a
    source's name or move a price into free text to get it onto the page.
    Then ask the owner about **each** line under `Check before sharing (N):`, one at a time:
