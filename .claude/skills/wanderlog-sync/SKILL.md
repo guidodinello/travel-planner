@@ -110,6 +110,10 @@ A second run sends only what is new; with nothing new it sends nothing.
 - If it refuses because the state file `is damaged`, show the owner the whole message. Do not
   delete the file to get past it: that can create the trip a second time. Compare the file with
   what Wanderlog holds and correct what the message names. Show the owner the diff.
+- If it refuses because the state file `cannot be read`, show the owner the whole message. Do
+  not delete, move or replace the file: that can create the trip a second time. If the reason
+  given is access or the disk, run the preview again once the file opens. If it is what the
+  file holds, correct that as for `is damaged`.
 - If the script says the trip is no longer in the account, the owner deleted it. Delete the
   state file and the link in the trip file only if the owner wants it created again.
 - A changed `checkout:` on a trip already synced adds a second hotel block, because the sync

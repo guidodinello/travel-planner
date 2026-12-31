@@ -444,19 +444,19 @@ def _state_of(raw: dict[str, Any]) -> State:
 
 
 def load_state(path: Path) -> State | None:
-    if not path.is_file():
-        return None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if raw["version"] != STATE_VERSION:
             raise SyncRefused(f"{path} is of a version this script does not read")
         return _state_of(raw)
+    except FileNotFoundError:
+        return None  # never synced; a file that cannot be read is refused below
     except Damaged as damage:
         raise SyncRefused(
             f"{path} is damaged: {damage}. Nothing was sent. Compare it with Wanderlog and "
             "correct the file; deleting it can create the trip twice"
         ) from damage
-    except (ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         raise SyncRefused(f"{path} cannot be read ({error}); it is not replaced blindly") from error
 
 
