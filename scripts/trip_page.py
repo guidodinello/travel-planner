@@ -437,6 +437,11 @@ def clean(text: str) -> str:
     return "" if PLACEHOLDER.search(text) else text
 
 
+def placeholder_left_out(what: str) -> str:
+    """The report's words for a line `clean` emptied that the owner did write."""
+    return f"{what} with a '<...>' in it: left out. Write an address without the '<' and '>'"
+
+
 def fold(text: str) -> str:
     """Lowercase without accents, for matching names and making ids."""
     decomposed = unicodedata.normalize("NFKD", text)
@@ -1148,11 +1153,7 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
         elif SECTION_QUESTIONS not in reads or line.text.strip() == TEMPLATE_QUESTION:
             continue
         elif match and PLACEHOLDER.search(match.group(1)):
-            report.note(
-                line.number,
-                "an open question with a '<...>' in it: left out. Write an address without the "
-                "'<' and '>'",
-            )
+            report.note(line.number, placeholder_left_out("an open question"))
         elif not match and UNREAD_QUESTION.match(line.text):
             report.note(line.number, "an open question that is not written '- [ ] ...': left out")
 

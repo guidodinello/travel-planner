@@ -270,11 +270,13 @@ from trip_page import (
     CURRENCIES,
     EXPECTED_SECTIONS,
     FIELD_TRAVELLERS,
+    HEADING2,
     HEADING3,
     LINK_PARAMETER_WORDS,
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
+    SECTIONS,
     TEXT_RULES,
     URL,
     Columns,
@@ -289,6 +291,7 @@ from trip_page import (
     check_sections,
     check_tables,
     clean,
+    closest,
     first_url,
     fold,
     is_row,
@@ -299,6 +302,7 @@ from trip_page import (
     parse,
     parse_subsections,
     parse_table,
+    placeholder_left_out,
     read_basics,
     read_plan,
     read_tables,
@@ -339,6 +343,13 @@ SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
 SECTION_TRIP_SITE = "Trip site"
 SECTION_TIPS = "Tips"
 
+# The template's own lines of "Page": they are nothing the owner wrote. A test compares them
+# with trips/_template.md.
+TEMPLATE_BULLETS = {
+    SUB_DECIDED: "- <decision already made, in Spanish>",
+    SUB_TO_DECIDE: "- <question for the family, in Spanish>",
+}
+TEMPLATE_PRIVATE_WORDS = "<names or words, comma-separated>"
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
 CURRENCY_LINE = re.compile(r"^Currency:\s*(.*)$")
@@ -988,12 +999,47 @@ class Page:
     wrong_currency: CurrencyUnknown | None
 
 
-def bullets(lines: list[Line]) -> list[Line]:
-    return [
-        Line(match.group(1).strip(), line.number)
-        for line in lines
-        if (match := BULLET.match(line.text)) and clean(match.group(1))
-    ]
+def page_list(
+    name: str, subsections: list[tuple[Line, list[Line]]], what: str, report: Report
+) -> tuple[list[Line], bool]:
+    """The bullets of every `### <name>` of "Page", and whether the owner wrote anything there.
+    A line that was written and can't be shown is reported."""
+    shown: list[Line] = []
+    written = False
+    for line in (line for heading, lines in subsections if heading.text == name for line in lines):
+        if line.text.strip() == TEMPLATE_BULLETS[name]:
+            continue
+        bullet = BULLET.match(line.text)
+        if bullet and clean(bullet.group(1)):
+            shown.append(Line(bullet.group(1).strip(), line.number))
+        elif not any(character.isalnum() for character in line.text):
+            continue  # blank, a lone "-", a rule
+        elif bullet:
+            report.note(line.number, placeholder_left_out(what))
+        else:
+            report.note(
+                line.number,
+                f"a line under '### {name}' that is not read: write it as a bullet, '- ...'",
+            )
+        written = True
+    return shown, written
+
+
+def lost_to_decide(lines: list[str]) -> int:
+    """The line of a `##` heading that may have taken the "To decide" list out of "Page", or 0:
+    one that reads like it, or one of no known section right under it."""
+    listing = False
+    for number, raw in enumerate(lines, start=1):
+        if match := HEADING2.match(raw):
+            name = match.group(1)
+            if closest(name.strip(" *_`:#"), (SUB_TO_DECIDE,)) or (
+                listing and name not in SECTIONS
+            ):
+                return number
+            listing = False
+        elif match := ANY_HEADING.match(raw):
+            listing = match.group(1) == SUB_TO_DECIDE
+    return 0
 
 
 # However far it is indented, and quoted (`> ### Sintra`) too.
@@ -1162,7 +1208,10 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
         elif match := TOTAL.match(line.text):
             total = Line(clean(match.group(1)), line.number)
         elif match := PRIVATE_WORDS.match(line.text):
-            private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
+            words = match.group(1).strip()
+            if words != TEMPLATE_PRIVATE_WORDS:
+                # A `<...>` never empties the list: what is in it is checked for too.
+                private += tuple(w.strip() for w in re.split(r"[,<>]", words) if w.strip())
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
@@ -1192,16 +1241,20 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
             report,
         )
-    # A `### To decide` holding nothing but the template's placeholder counts as absent.
-    to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
-    if to_decide is None and unread:
+    decided, _ = page_list(SUB_DECIDED, subsections, "a decision", report)
+    # "Open questions" stands in for a list the owner wrote nothing in, never for one that was
+    # written and can't be shown.
+    asked, written = page_list(SUB_TO_DECIDE, subsections, "an open question", report)
+    to_decide = asked if written else None
+    elsewhere = lost_to_decide(lines)
+    if to_decide is None and (unread or elsewhere):
         # The heading not read can be the list's own, mistyped, or have cut it short: the
         # owner's notes in "Open questions" never go out in its place.
         to_decide = []
         report.warn(
-            unread[0],
+            unread[0] if unread else elsewhere,
             "'Open questions' is not shown in place of 'To decide', which has no bullet: this "
-            "heading of '## Page' is not read, and the list may be under it",
+            "heading is not read, and the list may be under it",
         )
     votes = [
         (Line(clean(match.group(1)), heading.number), lines)
@@ -1215,7 +1268,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
         stops,
         problems,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
-        bullets(subs.get(SUB_DECIDED, [])),
+        decided,
         to_decide,
         votes,
         wrong,
@@ -3117,11 +3170,13 @@ def build(
     # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
     # written as a sentence it gives words that are not names, so then only without that list.
     # Each line is read on its own: a `;` in one says nothing of the other.
+    # As written: `read_basics` empties a value with a `<...>`, and its names would go with it.
+    as_written = [lines[line.number - 1].partition(":**")[2] for line in travellers]
     listed = tuple(
         name
-        for line in travellers
-        if ";" in line.text or not page.private_words
-        for name in traveller_names(line.text)
+        for value in as_written
+        if ";" in value or not page.private_words
+        for name in traveller_names(value)
     )
     names = tuple(dict.fromkeys(page.private_words + listed))
     if names:

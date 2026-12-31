@@ -177,8 +177,9 @@ the offline page; a traveller's name or a private word is flagged in the run rep
 - Decided: one bullet per decision already made, in Spanish. A leading bold part
   (`**Auto:** lo alquilamos en Lisboa.`) becomes the card's title on the site.
 - To decide: optional, the questions for the family, bullets like Decided. When this subsection
-  has a bullet, the site shows these and not "Open questions", which can stay notes for the
-  owner. Left as the placeholder, the site shows the unchecked "Open questions". Put no other
+  has anything written, the site shows its bullets and not "Open questions", which can stay
+  notes for the owner: a line that can't be shown is reported and nothing takes its place. Left
+  as the placeholder, or empty, the site shows the unchecked "Open questions". Put no other
   heading inside it: the lines under one are left out.
 - A row of "Flights", "Lodging" or a "Transport" leg shows on the site only with a `Page` cell:
   the title it gets there, in Spanish. `Page note` is optional: its conditions in plain Spanish

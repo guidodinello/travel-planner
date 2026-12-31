@@ -51,7 +51,7 @@ checked for sources.
 | Día por día | "Day by day" |
 | Precios | `## Page` `Total:`; the rows of "Flights", "Lodging" and "Transport" with a `Page` cell |
 | Prices in the trip's currency | `## Page` `Currency:` (USD without it); each price's leading amount at the rate in `trips/<trip>.rates.json` (step 3) |
-| Falta decidir | `## Page` "Decided"; "To decide", or without it the unchecked "Open questions" |
+| Falta decidir | `## Page` "Decided"; "To decide", or, with nothing written there, the unchecked "Open questions" |
 | Votar | `## Page` `### Vote <id>`, its options the rows with that `Page id`; the live votes of signed-in readers, and the copy in `trips/<trip>.votes.json` |
 | Tips | `## Tips`: one group per stop in the route's order, each tip with its sources (`Oficial`, `Viajeros` or `Guía`) as links; a tip with no such source with an https link is left out |
 | Notas | The live notes of signed-in readers, and the copy in `trips/<trip>.notes.json` |
