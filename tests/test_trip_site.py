@@ -1052,6 +1052,84 @@ def test_a_notes_file_it_cannot_read_exits_2(atlas, tmp_path, capsys, content, s
     assert not out.exists()
 
 
+def unopenable(path: Path) -> Path:
+    """A link to itself: it is there, and opening it fails."""
+    path.symlink_to(path)
+    return path
+
+
+@pytest.mark.parametrize("check", [False, True], ids=["write", "check"])
+@pytest.mark.parametrize("what", ["notes", "votes", "rates"])
+def test_a_copy_that_is_there_and_cannot_be_read_stops_the_run(
+    atlas, tmp_path, capsys, what, check
+):
+    trip = tmp_path / LISBOA_SITE.name
+    trip.write_bytes(LISBOA_SITE.read_bytes())
+    page, data, notes, votes, rates = default_paths(trip)
+    command = [str(trip), "--atlas", str(atlas)]
+    if check:
+        # An earlier run without the copy: left out again, `--check` would call it up to date.
+        assert main(command) == 0
+        command.append("--check")
+    before = [out.read_bytes() for out in (data, page) if out.exists()]
+    path = unopenable({"notes": notes, "votes": votes, "rates": rates}[what])
+    capsys.readouterr()
+
+    assert main(command) == 2
+    said = capsys.readouterr()
+    assert f"the {what} file cannot be read" in said.err and str(path) in said.err
+    assert "up to date" not in said.out
+    assert [out.read_bytes() for out in (data, page) if out.exists()] == before
+
+
+def test_a_named_copy_that_cannot_be_read_is_not_called_missing(atlas, tmp_path, capsys):
+    notes = unopenable(tmp_path / "x.notes.json")
+    out = tmp_path / "x.json"
+
+    status = main(
+        [
+            str(LISBOA_SITE),
+            "--atlas",
+            str(atlas),
+            "--json",
+            "--out",
+            str(out),
+            "--notes",
+            str(notes),
+        ]
+    )
+
+    assert status == 2
+    said = capsys.readouterr().err
+    assert "the notes file cannot be read" in said and "no such" not in said
+    assert not out.exists()
+
+
+def missing(path: Path) -> None:
+    """Nothing is put there."""
+
+
+def not_utf8(path: Path) -> None:
+    path.write_bytes(b"caf\xe9")
+
+
+@pytest.mark.parametrize("spoil", [missing, not_utf8, unopenable])
+def test_a_refused_copy_says_an_earlier_page_is_not_to_be_shared(atlas, tmp_path, capsys, spoil):
+    trip = tmp_path / LISBOA_SITE.name
+    trip.write_bytes(LISBOA_SITE.read_bytes())
+    page, data, *_ = default_paths(trip)
+    command = [str(trip), "--atlas", str(atlas)]
+    assert main(command) == 0
+    notes = tmp_path / "x.notes.json"
+    spoil(notes)
+    capsys.readouterr()
+
+    assert main([*command, "--notes", str(notes)]) == 2
+    said = capsys.readouterr().err
+    for out in (data, page):
+        assert f"{out} is from an earlier run: do not share it" in said
+
+
 def test_a_note_on_a_stop_that_is_gone_or_of_an_unknown_kind_is_kept_and_reported(atlas):
     notes = notes_file(
         {"stop": "oporto", "kind": "Queja", "text": "Algo lindo", "src": "db"},

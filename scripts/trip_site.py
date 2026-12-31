@@ -3469,13 +3469,24 @@ def main(argv: list[str] | None = None) -> int:
         ("rates", options.rates),
     ):
         path = copy.path
-        if copy.named and not path.is_file():
-            print(f"trip-site: no such {what} file: {path}", file=sys.stderr)
-            return 2
         try:
-            copies[what] = path.read_text(encoding="utf-8") if path.is_file() else None
+            copies[what] = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            if copy.named:
+                print(f"trip-site: no such {what} file: {path}", file=sys.stderr)
+                warn_old(options.earlier, "trip-site")
+                return 2
+            copies[what] = None
         except UnicodeDecodeError:
             print(f"trip-site: the {what} file is not UTF-8 text: {path}", file=sys.stderr)
+            warn_old(options.earlier, "trip-site")
+            return 2
+        except OSError as error:
+            print(
+                f"trip-site: the {what} file cannot be read ({error.strerror}): {path}",
+                file=sys.stderr,
+            )
+            warn_old(options.earlier, "trip-site")
             return 2
     notes, votes, rates = copies["notes"], copies["votes"], copies["rates"]
     try:

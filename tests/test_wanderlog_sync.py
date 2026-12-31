@@ -534,6 +534,13 @@ def test_a_state_file_that_cannot_be_read_is_not_replaced(tmp_path):
         load_state(path)
 
 
+def test_a_folder_where_the_state_file_goes_is_not_a_trip_never_synced(tmp_path):
+    path = tmp_path / "trip.wanderlog.json"
+    path.mkdir()
+    with pytest.raises(SyncRefused, match="cannot be read"):
+        load_state(path)
+
+
 # ---------------------------------------------------------------- the command
 
 
@@ -852,6 +859,18 @@ def test_a_run_that_dies_midway_is_resumed_from_the_file_and_nothing_is_sent_twi
     assert command(synced_trip, server, "--resend-uncertain") == 0
     assert as_sent(server)[11:] == [lost]
     assert set(saved_statuses(synced_trip)) == {"sent"}
+
+
+def test_a_state_file_that_cannot_be_looked_at_sends_nothing(synced_trip, command, capsys):
+    state = synced_trip.with_suffix(".wanderlog.json")
+    state.symlink_to(state)  # a link to itself: there, and opening it fails
+    server = Server()
+
+    assert command(synced_trip, server) == 2
+    said = capsys.readouterr().err
+    assert "refused, nothing sent" in said and f"{state} cannot be read" in said
+    assert server.calls == []
+    assert state.is_symlink()
 
 
 def test_resending_without_applying_is_refused_and_nothing_is_touched(
