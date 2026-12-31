@@ -210,10 +210,14 @@ def iso_day(text: str | None) -> date | None:
 
 
 def parse_stamp(calendar: Calendar, stamp: Any) -> datetime:
+    unreadable = f"{calendar.name}: GitHub's run time {stamp!r} is unreadable"
     try:
-        return datetime.fromisoformat(stamp)
+        found = datetime.fromisoformat(stamp)
     except (ValueError, TypeError) as error:
-        raise SourceError(f"{calendar.name}: GitHub's run time {stamp!r} is unreadable") from error
+        raise SourceError(unreadable) from error
+    if found.tzinfo is None:
+        raise SourceError(unreadable)
+    return found
 
 
 def sectors_hit(
