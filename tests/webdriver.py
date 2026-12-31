@@ -19,6 +19,16 @@ from pathlib import Path
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the W3C key of an element reference
 START_TIMEOUT = 30.0
 OLD_PAGE = "__webdriverLeftThisPage"  # set on a page before `open` leaves it
+# Firefox is another program, which the guard in conftest.py does not reach into: what it asks
+# of another machine goes to a port nothing listens on. Such a request is blocked and does not
+# fail the test, because Firefox also makes requests of its own.
+NOWHERE = "127.0.0.1:9"
+PROXY = {
+    "proxyType": "manual",
+    "httpProxy": NOWHERE,
+    "sslProxy": NOWHERE,
+    "noProxy": ["localhost", "127.0.0.1"],
+}
 
 
 def skip_reason() -> str | None:
@@ -73,6 +83,7 @@ class Firefox:
         capabilities = {
             "browserName": "firefox",
             "pageLoadStrategy": "eager",
+            "proxy": PROXY,
             "moz:firefoxOptions": {"args": ["-headless"]},
         }
         session = self._call("POST", "/session", {"capabilities": {"alwaysMatch": capabilities}})

@@ -38,3 +38,23 @@ def test_with_both_programs_nothing_is_skipped(monkeypatch, ci):
     installed(monkeypatch, *PROGRAMS)
 
     assert webdriver.skip_reason() is None
+
+
+def test_the_browser_is_told_to_send_what_is_not_this_machine_nowhere(monkeypatch, tmp_path):
+    asked: list[dict | None] = []
+
+    def answered(self, method: str, path: str, body: dict | None = None) -> dict:
+        asked.append(body)
+        return {"ready": True, "sessionId": "made-up"}
+
+    monkeypatch.setattr(webdriver.subprocess, "Popen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(webdriver.Firefox, "_call", answered)
+
+    webdriver.Firefox(tmp_path / "geckodriver.log")
+
+    assert asked[-1]["capabilities"]["alwaysMatch"]["proxy"] == {
+        "proxyType": "manual",
+        "httpProxy": "127.0.0.1:9",
+        "sslProxy": "127.0.0.1:9",
+        "noProxy": ["localhost", "127.0.0.1"],
+    }
