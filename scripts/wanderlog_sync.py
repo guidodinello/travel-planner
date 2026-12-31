@@ -44,6 +44,7 @@ from trip_page import (
     Item,
     Kind,
     Report,
+    Unreadable,
     clean,
     output_refusal,
     parse,
@@ -159,9 +160,6 @@ class Call:
 class Plan:
     create: Call
     calls: tuple[Call, ...]
-    # The lines of the day plan that could not be read (0: it is not in the file). With one,
-    # nothing is sent: an item would be missing, and once the line is fixed it would be new.
-    unread: tuple[int, ...] = ()
 
 
 def _hhmm(text: str) -> str:
@@ -273,6 +271,8 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         )
 
     trip = screen(parse(text, report, SYNC_SECTIONS), report).trip
+    if not trip.days:
+        raise SyncRefused(f"no day with an item under '## {SECTION_DAYS}': there is no plan yet")
     destination = destination or destination_field(text, report)
     if not title:
         heading = HEADING1.search(text)
@@ -332,18 +332,7 @@ def build_plan(text: str, report: Report, title: str = "", destination: str = ""
         },
         trip.title.number,
     )
-    return Plan(create, tuple(calls), trip.unread)
-
-
-def unreadable(plan: Plan) -> str:
-    """Why this plan must not be sent: the lines of the day plan that could not be read."""
-    lines = [f"line {number}" for number in sorted(plan.unread) if number]
-    if 0 in plan.unread:
-        lines.append(f"no '## {SECTION_DAYS}' section")
-    return (
-        f"part of the day plan could not be read ({', '.join(lines)}): the notes above say why. "
-        "Nothing was sent. Fix the trip file and look at the preview again"
-    )
+    return Plan(create, tuple(calls))
 
 
 def linked_already(text: str) -> str:
@@ -552,10 +541,7 @@ def preview(plan: Plan, state: State, report: Report) -> str:
             "Wanderlog placed it. A second --apply shows the place each name matched and stops; "
             "a third adds the items."
         )
-    if plan.unread:  # what was sent from a day left out would pass for removed
-        out.append("Not compared with the last sync: part of the day plan could not be read.")
-    else:
-        out += [f"Changed since the last sync: {entry}" for entry in stale(plan, state)]
+    out += [f"Changed since the last sync: {entry}" for entry in stale(plan, state)]
     out.append(report.text())
     return "\n".join(out)
 
@@ -812,8 +798,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             state = State()
         require_destination(plan, state)
-    except SyncRefused as refused:
-        print(f"wanderlog-sync: refused: {refused}", file=sys.stderr)
+    except (SyncRefused, Unreadable) as refused:
+        print(f"wanderlog-sync: refused, nothing sent: {refused}", file=sys.stderr)
         # The cause can be a line that was not read, and no preview is printed to say it.
         if report.omitted or report.notes:
             print(report.text(), file=sys.stderr)
@@ -823,10 +809,6 @@ def main(argv: list[str] | None = None) -> int:
     if not args.apply:
         print("wanderlog-sync: preview only, nothing was sent. Run with --apply to send.")
         return 0
-
-    if plan.unread:
-        print(f"wanderlog-sync: refused: {unreadable(plan)}", file=sys.stderr)
-        return 2
 
     try:
         with live_caller() as call:

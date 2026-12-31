@@ -269,11 +269,13 @@ from trip_page import (
     CURRENCIES,
     EXPECTED_SECTIONS,
     FIELD_TRAVELLERS,
+    HEADING2,
     HEADING3,
     LINK_PARAMETER_WORDS,
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
+    SECTIONS,
     TEXT_RULES,
     URL,
     Columns,
@@ -281,8 +283,10 @@ from trip_page import (
     Kind,
     Line,
     Option,
+    Problem,
     Report,
     Rule,
+    Unreadable,
     check_sections,
     check_tables,
     clean,
@@ -295,11 +299,13 @@ from trip_page import (
     parse_subsections,
     parse_table,
     read_basics,
+    read_plan,
     screen,
     screen_link,
     screen_text,
     sections,
     text_reason,
+    warn_old,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -872,73 +878,45 @@ def stop_ids(names: list[str]) -> list[str]:
     return ids
 
 
-def parse_stops(
-    rows: list[Option], screener: Screener
-) -> tuple[list[Stop], list[tuple[date, int]]]:
-    """The stops, and the arrival and the line of each one dropped. With no arrival the run stops:
-    nobody could tell which days are that stop's, and they would show under another."""
+def parse_stops(rows: list[Option], screener: Screener) -> tuple[list[Stop], list[Problem]]:
+    """The stops, and what is wrong with each row that is not one: with any, no site is built."""
     report = screener.report
-    kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
+    stops: list[Stop] = []
+    problems: list[Problem] = []
     names = [
-        screener.text(
-            Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
-        )
+        screener.text(Line(row.cells.get("Stop", ""), row.line), "a stop's name", "not used")
         for row in rows
     ]
-    # Every row takes its id before any is dropped, so a dropped row moves no other id. A
-    # dropped name's id is never written; a kept one is a slug of the screened name.
-    ids = stop_ids(
-        [
-            name.text if name else row.cells.get("Stop", "")
-            for name, row in zip(names, rows, strict=True)
-        ]
-    )
-    dropped: list[tuple[date, int]] = []
+    ids = stop_ids([name.text if name else "" for name in names])
     for stop_id, row, name in zip(ids, rows, names, strict=True):
         cells = row.cells
         arrive = parse_iso(cells.get("Arrive", ""))
-        if arrive is None:
-            raise stopped(
-                f"line {row.line}: this row of '### Stops' has no yyyy-mm-dd date in Arrive, so "
-                "the days of that stop would show under another. Correct it",
-                report,
-            )
-        dropped.append((arrive, row.line))  # until the row is read to its end
-        if name is None:
-            if not cells.get("Stop", "").strip():
-                report.note(row.line, "stop dropped: it has no name")
-            continue
         point = parse_coordinates(cells.get("Coordinates", ""))
-        if point is None:
-            report.note(row.line, "stop dropped: Coordinates is not 'lat, lon' in degrees")
-            continue
-        by_text = cells.get("By", "").strip().lower()
-        by = None
-        if by_text:
-            if by_text not in {kind.value for kind in TRANSPORT}:
-                report.note(row.line, f"stop dropped: unknown By '{by_text}'")
-                continue
-            by = Kind(by_text)
+        by = cells.get("By", "").strip().lower()
         nights_text = cells.get("Nights", "").strip()
         nights = int(nights_text) if NIGHTS.match(nights_text) else None
         if nights_text and nights is None:
             report.note(row.line, "Nights is not a whole number, left out")
-        dropped.pop()
-        kept.append((stop_id, row, name, arrive, nights, by, point))
-
-    stops = []
-    for stop_id, row, name, arrive, nights, by, (lat, lon) in kept:
-        label_text = row.cells.get("Label", "").strip().lower()
-        label = None
-        if label_text:
-            if label_text in {side.value for side in Side}:
-                label = Side(label_text)
-            else:
-                report.note(row.line, f"unknown Label '{label_text}', the side is chosen for it")
-        stops.append(
-            Stop(stop_id, name, fold(name.text), arrive, nights, by, lat, lon, label, row.line)
-        )
-    return stops, dropped
+        label_text = cells.get("Label", "").strip().lower()
+        label = Side(label_text) if label_text in list(Side) else None
+        if label_text and not label:
+            report.note(row.line, f"unknown Label '{label_text}', the side is chosen for it")
+        wrong = [
+            why
+            for ok, why in (
+                (name, "Stop is empty or refused by the privacy rules: write another name"),
+                (arrive, "Arrive is not a yyyy-mm-dd date"),
+                (not by or by in list(TRANSPORT), f"By is not one of {', '.join(TRANSPORT)}"),
+                (point, "Coordinates is not 'lat, lon' in degrees"),
+            )
+            if not ok
+        ]
+        if name and arrive and point and not wrong:
+            way = Kind(by) if by else None
+            stop = (stop_id, name, fold(name.text), arrive, nights, way, *point, label, row.line)
+            stops.append(Stop(*stop))
+        problems += [(row.line, f"a row of '### {SUB_STOPS}': {why}") for why in wrong]
+    return stops, problems
 
 
 def find_leg(stops: list[Stop], first: str, second: str) -> tuple[str, str] | None:
@@ -998,6 +976,7 @@ class Page:
     private_words: tuple[str, ...]
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
+    problems: list[Problem]  # of "Stops"
     waypoints: list[Option]
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
@@ -1106,7 +1085,22 @@ def read_currency(line: Line) -> str | None:
     return value
 
 
-def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
+def after_stops(lines: list[str], start: int) -> list[Problem]:
+    """The heading right after "Stops", which starts at `start`, unless the template has it: the
+    rows under any other would be lost, and their days would show under the stop above."""
+    for number, raw in enumerate(lines[start:], start=start + 1):
+        if not ANY_HEADING.match(raw):
+            continue
+        section, sub = HEADING2.match(raw), HEADING3.match(raw)
+        known = (section and section[1] in SECTIONS) or (
+            sub and (sub[1] in PAGE_HEADINGS or SUB_VOTE.match(sub[1]))
+        )
+        why = f"a heading inside '### {SUB_STOPS}': move it below the next one of the template"
+        return [] if known else [(number, why)]
+    return []
+
+
+def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) -> Page:
     body = parts.get(SECTION_PAGE)
     if body is None:
         raise stopped(
@@ -1158,18 +1152,23 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
-    lost = {
-        name: check_tables(subs.get(name, []), columns, report)
-        for name, columns in PAGE_TABLES.items()
-    }
-    if lost[SUB_STOPS]:
-        raise stopped(
-            f"line {lost[SUB_STOPS][0]}: a row of '### Stops' is not read, so the days of that "
-            "stop would show under another. Correct it",
-            report,
-        )
+    problems: list[Problem] = []
+    first: dict[str, int] = {}
+    for heading, _ in subsections:
+        if first.setdefault(heading.text, heading.number) != heading.number:
+            why = f"'### {heading.text}' is also on line {first[heading.text]}: leave one"
+            problems.append((heading.number, why))
+        elif heading.text == SUB_STOPS:
+            problems += after_stops(lines, heading.number)
+    for name, columns in PAGE_TABLES.items():
+        lost = check_tables(subs.get(name, []), columns, report)
+        if name == SUB_STOPS:
+            problems += lost
+        else:
+            for problem in lost:
+                report.note(*problem)
     stops = parse_table(subs.get(SUB_STOPS, []))
-    if not stops:
+    if not stops and not problems:
         raise stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
@@ -1196,6 +1195,7 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         private,
         currency or DEFAULT_CURRENCY,
         stops,
+        problems,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
@@ -1693,34 +1693,19 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     }
 
 
-def stop_for(
-    day: date | None, stops: list[Stop], dropped: Iterable[tuple[date, int]], report: Report
-) -> Safe | None:
+def stop_for(day: date | None, stops: list[Stop]) -> Safe | None:
     """The stop a day belongs to: the last one that arrived on or before it (of two arriving
-    the same day, the later in the table). The run stops if that is a dropped one."""
+    the same day, the later in the table)."""
     if day is None:
         return None
-    rows = [(stop.arrive, stop.line, stop.id) for stop in stops]
-    rows += [(arrive, line, "") for arrive, line in dropped]
-    arrived = [row for row in rows if row[0] <= day]
-    if not arrived:
-        return None
-    _, line, stop_id = max(arrived)
-    if not stop_id:
-        raise stopped(
-            f"line {line}: this row of '### Stops' was dropped and the plan has days in that stop, "
-            "which would show under another. Correct it",
-            report,
-        )
-    return Safe(stop_id)
+    arrived = [
+        (stop.arrive, index, stop.id) for index, stop in enumerate(stops) if stop.arrive <= day
+    ]
+    return Safe(max(arrived)[2]) if arrived else None
 
 
 def days_json(
-    text: str,
-    stops: list[Stop],
-    screener: Screener,
-    fx: Converter | None = None,
-    dropped_stops: Iterable[tuple[date, int]] = (),
+    text: str, stops: list[Stop], screener: Screener, fx: Converter | None = None
 ) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
@@ -1773,7 +1758,7 @@ def days_json(
                     "number": int(day.number),
                     "date": day.when,
                     "label": again(Line(day.label, day.line), "a day heading"),
-                    "stop": stop_for(day.when, stops, dropped_stops, report),
+                    "stop": stop_for(day.when, stops),
                     "items": items,
                 }
             )
@@ -3101,7 +3086,13 @@ def build(
     parts = sections(lines)
     if SECTION_PAGE not in parts:  # `read_page` stops the run, and says what these say
         check_sections(lines, SITE_SECTIONS, report)
-    page = read_page(parts, report)
+    _, problems = read_plan(lines, Report())  # `days_json` reads it again, with the report
+    try:
+        page = read_page(lines, parts, report)
+    except (PageMissing, CurrencyUnknown) as error:
+        if problems:  # everything to fix is said in one run
+            raise Unreadable([*problems, (0, str(error))]) from error
+        raise
     basics = read_basics(parts)
     travellers = basics.fields[FIELD_TRAVELLERS]
     # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
@@ -3135,12 +3126,12 @@ def build(
         )
     screener = Screener(report, names)
 
-    stops, dropped_stops = parse_stops(page.stops, screener)
-    if not stops:
-        raise stopped("no stop in '### Stops' passed the checks: see the report", report)
+    stops, wrong_stops = parse_stops(page.stops, screener)
+    if problems := [*problems, *page.problems, *wrong_stops]:
+        raise Unreadable(problems)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None
-    days, header = days_json(text, stops, screener, fx, dropped_stops)
+    days, header = days_json(text, stops, screener, fx)
     decided = [
         card
         for line in page.decided
@@ -3346,8 +3337,10 @@ def main(argv: list[str] | None = None) -> int:
         VotesUnreadable,
         RatesUnreadable,
         CurrencyUnknown,
+        Unreadable,
     ) as error:
-        print(f"trip-site: {error}", file=sys.stderr)
+        print(f"trip-site: nothing written: {error}", file=sys.stderr)
+        warn_old(filter(None, (data_path, page_path)), "trip-site")
         return 2
     try:
         outputs = [(data_path, document.encode("utf-8"))]
