@@ -1240,6 +1240,21 @@ def test_a_table_without_its_columns_is_reported_in_one_line_and_its_own_columns
     assert "Precio" not in entry and "Equipaje" not in entry
 
 
+def test_a_mistyped_column_of_the_lodging_table_is_named():
+    table = (
+        "| Place | Price | Sources | Searched |\n|---|---|---|---|\n"
+        "| Hotel Sol | 80 USD | Kiwi | 2026-12-16 |\n"
+    )
+    text = trip().replace("## Budget", f"## Lodging\n\n{table}\n## Budget")
+
+    _, report = build(text)
+
+    [entry] = lines_about(
+        report, text.splitlines().index("| Place | Price | Sources | Searched |") + 1
+    )
+    assert "a name almost like 'Source' column, not read as such" in entry
+
+
 def test_the_budget_table_has_columns_of_its_own():
     text = trip().replace("| Item | Estimate |", "| Item | Estimated |")
     assert text != trip()
