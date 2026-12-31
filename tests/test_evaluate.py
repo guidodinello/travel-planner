@@ -4,8 +4,11 @@ No test calls a server. The comparison itself runs on the owner's machine only
 (`./run scripts/evaluate.py <category>`)."""
 
 import json
+import sys
 from datetime import date
+from pathlib import Path
 
+import evaluate
 import pytest
 from evaluate import (
     DOCS_DIR,
@@ -831,3 +834,209 @@ def test_the_apify_source_waits_for_its_run_and_then_reads_the_whole_dataset() -
         assert [step["tool"] for step in steps] == ["get-actor-run", "get-dataset-items"]
         assert steps[-1]["require"] == {"status": "SUCCEEDED"}
     assert sources["apify-trains"]["max_runs"] == 1
+
+
+# --- A typo in a declaration stops the run before any call or write ---
+
+ANSWER = {"structuredContent": {"flights": [{"price": 5}], "minutes": 4}}
+PUBLISHED = "the published table\n"
+
+
+class ToolServer:
+    """Stands in for a started MCP server with one tool, `search`."""
+
+    def call(self, message: dict, timeout_s: float) -> dict:
+        results = {"tools/list": {"tools": [{"name": "search"}]}, "tools/call": ANSWER}
+        return {"id": message["id"], "result": results.get(message["method"], {})}
+
+    def send(self, message: dict) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class Toy:
+    """A made-up category, `toy`, with a source read by price and one read by value."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        common = {"server": "toy-server", "tool": "search", "arguments": {"from": "{origin}"}}
+        self.sources = {
+            "priced": {**common, "results": "flights", "price": "price"},
+            "read": {**common, "values": {"minutes": {"path": "minutes"}}},
+        }
+        self.question = {"id": "q1", "label": "Q", "origin": "LIS", "expect": {"minutes": [1, 9]}}
+        self.questions = {"intro": [], "questions": [self.question]}
+        self.opened: list[dict] = []
+
+    @property
+    def table(self) -> Path:
+        return self.root / "docs" / "toy.md"
+
+    def open_session(self, config: dict) -> ToolServer:
+        self.opened.append(config)
+        return ToolServer()
+
+    def write(self) -> None:
+        (self.root / "questions" / "toy.json").write_text(json.dumps(self.questions))
+        (self.root / "sources" / "toy.json").write_text(json.dumps(self.sources))
+
+    def run(self, *arguments: str) -> int:
+        self.write()
+        sys.argv = ["evaluate.py", "toy", "--runs", "1", *arguments]
+        return evaluate.main()
+
+    def assert_nothing_happened(self) -> None:
+        assert self.opened == []
+        assert self.table.read_text() == PUBLISHED
+        assert not (self.root / "results").exists()
+
+
+@pytest.fixture
+def toy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Toy:
+    made = Toy(tmp_path)
+    for folder in ("questions", "sources", "docs"):
+        (tmp_path / folder).mkdir()
+    made.table.write_text(PUBLISHED)
+    config = tmp_path / ".mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"toy-server": {"command": "never-run"}}}))
+    for name, value in (
+        ("ROOT", tmp_path),
+        ("QUESTIONS_DIR", tmp_path / "questions"),
+        ("SOURCES_DIR", tmp_path / "sources"),
+        ("RESULTS_DIR", tmp_path / "results"),
+        ("DOCS_DIR", tmp_path / "docs"),
+        ("MCP_CONFIG", config),
+        ("PAUSE_S", 0),
+        ("open_session", made.open_session),
+    ):
+        monkeypatch.setattr(evaluate, name, value)
+    monkeypatch.setattr(sys, "argv", ["evaluate.py"])
+    return made
+
+
+def test_a_declaration_without_a_typo_is_measured_and_written(toy: Toy) -> None:
+    assert toy.run() == 0
+
+    assert len(toy.opened) == 1
+    assert "| `priced` |" in toy.table.read_text()
+    assert list((toy.root / "results").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("source", "edit", "said"),
+    [
+        ("priced", {"price_privat": True}, "unknown key 'price_privat'"),
+        ("read", {"reading_privat": True}, "unknown key 'reading_privat'"),
+        ("read", {"reading_private": None}, "`reading_private` must be true or false"),
+        ("read", {"reading_private": 0}, "`reading_private` must be true or false"),
+        ("priced", {"price_private": ""}, "`price_private` must be true or false"),
+        ("priced", {"reading_private": True}, "set `price_private`"),
+        ("read", {"price_private": True}, "set `reading_private`"),
+        (
+            "priced",
+            {"reading_private": True, "by_kind": {"a": {"values": {}}, "b": {}}},
+            "by_kind b: declared private",
+        ),
+        ("priced", {"by_kind": {"a": {"toool": "t"}}}, "by_kind a: unknown key 'toool'"),
+        ("priced", {"by_kind": {"a": {"max_runs": 1}}}, "unknown key 'max_runs'"),
+        ("priced", {"by_kind": {"a": {"vendor_hosted": True}}}, "unknown key 'vendor_hosted'"),
+        ("priced", {"by_kind": {"a": {"by_kind": {}}}}, "unknown key 'by_kind'"),
+        ("priced", {"by_kind": {"a": {"server": "nowhere"}}}, "not configured in .mcp.json"),
+        ("read", {"values": {"minutes": {"paht": "minutes"}}}, "unknown key 'paht'"),
+        ("priced", {"only": {"path": "x", "match": "y"}}, "unknown key 'match'"),
+        ("priced", {"then": [{"tool": "t", "argumnets": {}}]}, "unknown key 'argumnets'"),
+        ("priced", {"answer_in": "txt"}, "`answer_in`"),
+        ("priced", {"price_covers": "week"}, "`price_covers`"),
+        ("priced", {"max_runs": 0}, "`max_runs`"),
+    ],
+)
+def test_a_typo_in_a_source_stops_the_run_before_any_call_or_write(
+    toy: Toy, capsys: pytest.CaptureFixture[str], source: str, edit: dict, said: str
+) -> None:
+    toy.sources[source].update(edit)
+
+    assert toy.run() == 2
+
+    assert said in capsys.readouterr().err
+    toy.assert_nothing_happened()
+
+
+@pytest.mark.parametrize(
+    ("place", "edit", "said"),
+    [
+        ("questions", {"note": "x"}, "unknown key 'note'"),
+        ("question", {"return_in_day": 3}, "unknown key 'return_in_day'"),
+        ("question", {"expect": {"minutes": {"one_off": ["a"]}}}, "unknown key 'one_off'"),
+    ],
+)
+def test_a_typo_in_the_questions_stops_the_run_before_any_call_or_write(
+    toy: Toy, capsys: pytest.CaptureFixture[str], place: str, edit: dict, said: str
+) -> None:
+    getattr(toy, place).update(edit)
+
+    assert toy.run() == 2
+
+    assert said in capsys.readouterr().err
+    toy.assert_nothing_happened()
+
+
+def test_a_typo_in_a_source_left_out_by_only_still_stops_the_run(toy: Toy) -> None:
+    toy.sources["read"]["reading_privat"] = True
+
+    assert toy.run("--only", "priced") == 2
+
+    toy.assert_nothing_happened()
+
+
+def test_an_unknown_only_name_stops_the_run_and_lists_the_sources(
+    toy: Toy, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert toy.run("--only", "priced", "no-such-source") == 2
+
+    assert "no source `no-such-source` in toy; it has: priced, read" in capsys.readouterr().err
+    toy.assert_nothing_happened()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        (("--only",), "--only"),
+        (("--runs", "0"), "--runs must be 1 or more"),
+    ],
+)
+def test_arguments_that_would_measure_nothing_are_refused(
+    toy: Toy, capsys: pytest.CaptureFixture[str], arguments: tuple[str, ...], said: str
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        toy.run(*arguments)
+
+    assert stopped.value.code == 2
+    assert said in capsys.readouterr().err
+    toy.assert_nothing_happened()
+
+
+def test_an_unknown_category_is_refused_and_the_known_ones_are_listed(
+    toy: Toy, capsys: pytest.CaptureFixture[str]
+) -> None:
+    toy.write()
+    sys.argv = ["evaluate.py", "toyz"]
+
+    with pytest.raises(SystemExit) as stopped:
+        evaluate.main()
+
+    assert stopped.value.code == 2
+    said = capsys.readouterr().err
+    assert "invalid choice: 'toyz'" in said
+    assert "choose from" in said and "toy" in said.split("choose from")[1]
+    toy.assert_nothing_happened()
+
+
+@pytest.mark.parametrize(
+    "category", sorted(path.stem for path in evaluate.SOURCES_DIR.glob("*.json"))
+)
+def test_every_published_category_loads_without_a_complaint(category: str) -> None:
+    questions, sources, _, _ = load(category)
+
+    assert questions and sources

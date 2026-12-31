@@ -146,6 +146,10 @@ The ranking rule is fixed in the script before any run: enough questions answere
 questions with results, then lowest price, then vendor-run before unofficial, then latency.
 Like the smoke check, it calls real services and never runs in CI.
 
+A key that the script would ignore, in a source, a question or a smoke case, stops the run
+before any call, and so does an unknown category or `--only` name. A new key or question field
+is added to the lists at the top of `scripts/evaluate.py` or `scripts/smoke.py`.
+
 A category without prices (maps, weather, currency, visas) is answered with a reading:
 minutes, coordinates, a temperature, a rate, or what a passport needs. Each of its questions
 fixes beforehand the range a right answer falls in, or the few answers that are right; any

@@ -6,11 +6,14 @@ services and runs on the owner's machine only (`./run scripts/smoke.py`).
 
 import http.client
 import json
+import sys
 from datetime import date
+from pathlib import Path
 
 import pytest
 from mcpclient import MissingSecret, SignInRequired, expand_env, lookup, read_body
 
+import smoke
 from smoke import (
     CASES_FILE,
     Outcome,
@@ -360,3 +363,67 @@ def test_the_kombo_and_transitous_cases_reject_a_blank_main_field(server, good, 
 
     with pytest.raises(SmokeFailure, match=f"`{listed}.0.{field}`"):
         check_real_case(server, blank)
+
+
+GOOD_CASE = {"tool": "search", "expect": [{"path": "flights", "min_length": 1}]}
+
+
+def run_smoke(
+    case: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session: FakeSession
+) -> tuple[int, list[dict]]:
+    """smoke.main() over one made-up server. Returns its status and the servers it started."""
+    config = tmp_path / ".mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"toy": {"command": "never-run"}}}))
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps({"toy": case}))
+    opened: list[dict] = []
+    monkeypatch.setattr(smoke, "MCP_CONFIG", config)
+    monkeypatch.setattr(smoke, "CASES_FILE", cases)
+    monkeypatch.setattr(smoke, "open_session", lambda server: opened.append(server) or session)
+    monkeypatch.setattr(sys, "argv", ["smoke.py"])
+    return smoke.main(), opened
+
+
+@pytest.mark.parametrize(
+    "case",
+    [GOOD_CASE, {"tool": "search", "expect": [{"path": "flights"}]}],
+    ids=["a rule with a comparison", "a rule that only asks for the field"],
+)
+def test_a_case_without_a_typo_is_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict
+) -> None:
+    session = FakeSession(["search"], {"search": {"structuredContent": json.loads(FLIGHTS)}})
+
+    status, opened = run_smoke(case, tmp_path, monkeypatch, session)
+
+    assert status == 0
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize(
+    ("edit", "said"),
+    [
+        ({"expect": [{"path": "success", "equal": True}]}, "unknown key 'equal'"),
+        ({"expect": [{"text_matches": "x", "equals": 1}]}, "unknown key 'equals'"),
+        ({"expect": [{"equals": 1}]}, "needs `path` or `text_matches`"),
+        ({"expects": []}, "unknown key 'expects'"),
+        ({"then": [{"tool": "t", "requires": {}}]}, "unknown key 'requires'"),
+        ({"sign_in": "oaut"}, "`sign_in`"),
+    ],
+)
+def test_a_typo_in_a_smoke_case_stops_the_run_before_any_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    edit: dict,
+    said: str,
+) -> None:
+    status, opened = run_smoke({**GOOD_CASE, **edit}, tmp_path, monkeypatch, FakeSession([], {}))
+
+    assert status == 2
+    assert opened == []
+    assert said in capsys.readouterr().err
+
+
+def test_every_published_smoke_case_loads_without_a_complaint() -> None:
+    assert smoke.load_cases()
