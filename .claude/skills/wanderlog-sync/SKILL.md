@@ -91,6 +91,8 @@ one place, and write the name a map would find.
 The script keeps `trips/<trip>.wanderlog.json`: the trip's key and every call already made.
 A second run sends only what is new; with nothing new it sends nothing.
 
+- If the run stops with "the trip file is not read", nothing was sent: fix the lines it names
+  and run it again.
 - It only adds. An item changed or removed in the trip file after a sync is reported
   ("Changed since the last sync") and left as it is in Wanderlog: tell the owner to edit or
   remove that one by hand.

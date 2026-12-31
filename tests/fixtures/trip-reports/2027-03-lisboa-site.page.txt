@@ -6,6 +6,7 @@ Left out for privacy (7):
   line 92: 'link' sub-line dropped, its item stays: the link carries a booking or personal parameter
   line 56: whole option dropped (the hit is in 'Verdict'): looks like a street address
   line 126: open question dropped: looks like payment details
-Notes (2):
+Notes (3):
   line 80: no [kind] on this item, shown with the neutral icon
   line 104: unknown kind [taxi], shown with the neutral icon
+  line 95: a jump from the day above: a day may be missing between them

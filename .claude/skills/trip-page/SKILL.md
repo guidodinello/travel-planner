@@ -70,6 +70,9 @@ A day item is one line, with optional sub-lines:
    - a false alarm (a word in capitals, a hotel's phone): reword the line in the trip file
      and render again. Never work around the filter by editing the page.
 
+   If the run stops with "the trip file is not read", no page was written: fix the lines it names
+   and run it again.
+
 4. **Hand over** the path of the page, and say that it is a file to send, not a link. Say
    nothing that suggests a booking: the page shows search results.
 

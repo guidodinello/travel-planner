@@ -33,7 +33,10 @@ details, a booking reference or a street address is left out and reported.
 A price is on the page only when `SOURCES` in `scripts/trip_site.py` lists its source as public.
 A price is left out, with its link, when its source is not public (Viator, Mozio, Google Maps,
 Kombo), is not in the table (an official site, a new source, `Viator.com`) or cannot be read (a
-price line not written `<price> (<source>, searched <date>)`). So is a price that names a source
+price line not written `<price> (<source>, searched <date>)`). Two other forms are read, exactly
+as `CLAUDE.md` writes them: the ministry's fuel price, `(MIMIT open data, prices of <date> at 08:00,
+read <date>)`, is shown with the date it was read; the owner's `(Booking.com, read by the owner,
+<date>)` is left out, since Booking.com is not in the table. Also left out is a price that names a source
 that is not public, or that has a bracket followed by what could be a date (`(2 noches, del
 2027-03-12 al 2027-03-14)`, or a second price's source): write one price and one source. The item
 or option stays and the report says why under "Notes". A link to Viator, Mozio or Kombo is left
@@ -64,7 +67,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
    - Stops in the trip's order, with `Arrive`, `Nights`, `By`. `Coordinates` come from `osm`
      `geocode` of a landmark in each place (the station, the cathedral, the main square). Check
      the place it names (`osm` can read a city as the province of the same name) and never use
-     a home or a lodging address.
+     a home or a lodging address. Every row has to be usable: one with a bad `Arrive`, `By` or
+     `Coordinates`, or a heading inside the table, stops the run.
    - Waypoints: the airports of each flight (`ida`, `vuelta`), any `via` point a leg passes, and
      each place visited on a day trip from a stop as a `visit` (a named dot, `Between` empty).
    - `Private words:` always: every traveller's name and any word the family would not want
@@ -191,9 +195,11 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      A number such as `59.63` is not guessed: if the owner wants it converted, write it the trip
      file's way in the trip file and render again.
 
-4. **Relay the whole report.** Every line, the "Left out for privacy" lines first. For each one
-   say what it was and whether it is really sensitive (it belongs in no trip file, or only under
-   "Booked by the owner") or a false alarm (reword the line in the trip file and render again).
+4. **Relay the whole report.** If the run stops with "the trip file is not read", nothing was
+   written: fix the lines it names and run it again. If not, relay every line, the "Left out for
+   privacy" lines first. For each one say what it was and whether it is really sensitive (it
+   belongs in no trip file, or only under "Booked by the owner") or a false alarm (reword the
+   line in the trip file and render again).
    Then say which prices and links were left out for their source, and why. Never rewrite a
    source's name or move a price into free text to get it onto the page.
    Then ask the owner about **each** line under `Check before sharing (N):`, one at a time:

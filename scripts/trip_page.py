@@ -15,6 +15,8 @@ Three steps, in this order:
            the run report: the control fails closed.
 3. render  the screened trip, and nothing else, as HTML with inline CSS and inline SVG.
 
+The day plan is read whole, or no page is written and the run ends with every line to fix.
+
 The page loads nothing when it opens: no script, image, font or stylesheet, and a
 Content-Security-Policy that makes the browser refuse one. Links are plain anchors.
 
@@ -24,12 +26,15 @@ Standard library only.
 
 import argparse
 import html
+import itertools
 import re
 import subprocess
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import date
+import unicodedata
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
+from difflib import SequenceMatcher
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -43,6 +48,22 @@ SECTION_DAYS = "Day by day"
 SECTION_BUDGET = "Budget"
 SECTION_QUESTIONS = "Open questions"
 COMPARED_SECTIONS = {"Flights": "Vuelos", "Lodging": "Alojamiento"}
+# Every section of trips/_template.md, in its order (a test compares them). A `##` heading that
+# is none of these is the owner's own section, unless it looks like one of these mistyped.
+SECTIONS = (
+    SECTION_BASICS, "Preferences", "Route", "Transport", "Flights", "Lodging", SECTION_DAYS,
+    "Research notes", SECTION_BUDGET, SECTION_QUESTIONS, "Tips", "Page", "Booked by the owner",
+    "Wanderlog", "Trip site",
+)  # fmt: skip
+# The ones whose absence is reported.
+EXPECTED_SECTIONS = (SECTION_BASICS, *COMPARED_SECTIONS, SECTION_DAYS, SECTION_QUESTIONS)
+# The ones this page is made from. The other two scripts read others: see `parse`.
+PAGE_SECTIONS = frozenset({*EXPECTED_SECTIONS, SECTION_BUDGET})
+
+# The fields of "Basics" that a script reads. The others are for the owner.
+FIELD_DATES, FIELD_TRAVELLERS = "Dates", "Travellers"
+FIELD_DESTINATION = "Wanderlog destination"  # read by scripts/wanderlog_sync.py
+BASIC_FIELDS = (FIELD_DATES, FIELD_TRAVELLERS, FIELD_DESTINATION)
 
 # A decision with one of these values is still open.
 OPEN_DECISIONS = {"", "open", "abierta", "abierto", "a definir"}
@@ -61,6 +82,27 @@ SPECIAL_COLUMNS = {COL_PRICE, COL_SOURCE, COL_SEARCHED, COL_LINK, COL_VERDICT}
 # removes them before anything else sees a row.
 COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID = "Page", "Page note", "Page id"
 SITE_COLUMNS = frozenset({COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID})
+COL_ITEM, COL_ESTIMATE = "Item", "Estimate"
+
+
+@dataclass(frozen=True, slots=True)
+class Columns:
+    """The columns the scripts read by name in one kind of table. Any other is the owner's."""
+
+    required: tuple[str, ...]
+    optional: tuple[str, ...] = ()
+
+
+OPTION_COLUMNS = Columns(
+    (COL_PRICE, COL_SOURCE, COL_SEARCHED),
+    (COL_LINK, COL_VERDICT, COL_PAGE, COL_PAGE_NOTE, COL_PAGE_ID),
+)
+BUDGET_COLUMNS = Columns((COL_ITEM, COL_ESTIMATE))
+# The sections that hold a table of options or amounts, and the columns of each.
+TABLE_SECTIONS = {
+    **dict.fromkeys(("Transport", *COMPARED_SECTIONS), OPTION_COLUMNS),
+    SECTION_BUDGET: BUDGET_COLUMNS,
+}
 
 
 class Kind(StrEnum):
@@ -238,15 +280,43 @@ class Comparison:
 
 
 @dataclass(frozen=True, slots=True)
+class TripDates:
+    """The trip's first and last day, or its only date."""
+
+    start: date
+    end: date | None
+
+
+@dataclass(frozen=True, slots=True)
 class Trip:
     title: Line
     updated: Line
-    dates: Line
+    dates: Line  # as written
+    when: TripDates | None  # what `dates` says, if it is understood
     travellers: Line
     total: Line
     days: tuple[Day, ...]
     comparisons: tuple[Comparison, ...]
     questions: tuple[Line, ...]
+
+
+type Problem = tuple[int, str]  # a line of the trip file, and how to write it
+
+
+class Unreadable(Exception):
+    """The structure of the trip file is not certain, so nothing is made from it. It holds every
+    line to fix, and never quotes one."""
+
+    def __init__(self, problems: Iterable[Problem]) -> None:
+        self.problems = sorted(problems)
+        lines: dict[str, list[int]] = {}
+        for number, why in self.problems:
+            lines.setdefault(why, []).append(number)
+        out = ["the trip file is not read. Fix these lines and run it again:"]
+        for why, numbers in lines.items():
+            where = f"line{'s' if numbers[1:] else ''} {', '.join(map(str, numbers))}: "
+            out.append(f"  {where if any(numbers) else ''}{why}")
+        super().__init__("\n".join(out))
 
 
 @dataclass(slots=True)
@@ -291,17 +361,65 @@ class Report:
 PLACEHOLDER = re.compile(r"<[A-Za-z][^<>]*>")
 HEADING2 = re.compile(r"^##\s+(.*?)\s*$")
 HEADING3 = re.compile(r"^###\s+(.*?)\s*$")
-DAY_HEADING = re.compile(r"^###\s+(?:Day|Día|Dia)\s+(\d+)\s*(?:,\s*(.*?))?\s*$", re.IGNORECASE)
+DAY_FORM = "'### Day N, yyyy-mm-dd'"
+DAY = r"(?:Day|Día|Dia)"
+DAY_HEADING = re.compile(rf"^###\s+{DAY}\s+(\d+)\s*(?:,\s*(.*))?$", re.IGNORECASE)
 BASIC = re.compile(r"^- \*\*(.+?):\*\*\s*(.*)$")
-ITEM = re.compile(r"^- (.*)$")
-SUB_LINE = re.compile(r"^\s{2,}- (.*)$")
-SUB_KEYED = re.compile(r"^([A-Za-z]+):\s*(.*)$")
+# The start of a "Basics" field written another way: another bullet or none, the colon outside
+# the bold, no bold.
+BASIC_LOOSE = re.compile(
+    r"^\s*(?:(?:[-+*>]|\d+[.)])\s*)*[*_`]*\s*(?P<name>[^\W\d_][^:=*_`]*?)\s*(?:[*_`]|[:=])"
+)
+SUBS = frozenset(Sub)
+ITEM = re.compile(r"^-\s+(.+)$")
+SUB_LINE = re.compile(r"^( {2,})-\s+(.+)$")
+SUB_KEYED = re.compile(r"^([A-Za-z]+):(?!:)\s*(.*)$")
 ITEM_HEAD = re.compile(
     r"^(?:(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?\s+)?(?:\[([^\]]*)\]\s*)?(.*)$"
 )
+# A section's heading with one `#`, with no space after it, or indented.
+SECTION_LOOSE = re.compile(r"^\s{0,3}#{1,2}(?!#)\s*(?P<name>.*?)\s*$")
+# A heading of any level, spaced or not, indented or quoted (`> ### Sintra`), or a line in bold.
+HEADING_ANYHOW = re.compile(
+    r"^[\s>]*(?:#+\s*(?P<name>.*?)|(?:\*\*|__)(?P<bold>.+?)(?:\*\*|__):?)\s*$"
+)
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
+UNREAD_QUESTION = re.compile(r"^\W*(?:\d+\W*)?\[\s*\]")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
+# A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
+OPEN_AND_MORE = re.compile(
+    rf"^(?:{'|'.join(sorted(OPEN_DECISIONS - {''}))})(?:\s*[,;:.(/]|\s+[-–—])", re.IGNORECASE
+)
+TABLE_RULE = re.compile(r"^:?-+:?$")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# "Day 2" or a date: anywhere, and at the start of a line, where any heading is like one too.
+SAYS_A_DAY = re.compile(rf"\b{DAY}\s*\d|{ISO_DATE.pattern}", re.IGNORECASE)
+LIKE_A_DAY = re.compile(rf"[\s>]*#|\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
+# "Day 2, Sintra", "Day 2: 13/3" or "Day 2" with a date, but not "Día 2: entrada a la torre".
+A_DAY_OF_ITS_OWN = re.compile(rf"\W*{DAY}\s*\d++\s*(?:,|\W*\d|.*{ISO_DATE.pattern})", re.IGNORECASE)
+STARTS_WITH_A_TIME = re.compile(r"\W*\d{1,2}:\d{2}")
+IN_BRACKETS = re.compile(r"\[([^\[\]]*)\]")
+LIST_LINE = re.compile(r"\s*(?:[-+•–]|\*\s|\d+[.)]\s)")
+# What outside the plan can only be a part of it: a day's heading, an item with its `[kind]`, and
+# a line of an item. With a `#` or `##` for its mark, it is what ends the plan.
+DAY_OUTSIDE = re.compile(rf"[\s>]*#+\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
+ITEM_OUTSIDE = re.compile(
+    r"\s*(?:[-*+]|#{1,2})\s*(?P<time>\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*)?\[(?P<kind>[^\[\]]*)\]"
+)
+SUB_OUTSIDE = re.compile(rf"(?:\s+-\s+|\s*#{{1,2}}(?!#)\W*)(?:{'|'.join(Sub)}):", re.IGNORECASE)
+# The day of trips/_template.md, not filled in yet (a test compares them).
+TEMPLATE_DAY = frozenset(
+    {
+        "### Day 1, <yyyy-mm-dd>",
+        "- <HH:MM or HH:MM-HH:MM> [<kind>] <what and where>",
+        "  - price: <price line: amount, currency (source, searched yyyy-mm-dd)>",
+        "  - link: <source link>",
+        "  - place: <name of the place on the map, only if it is one>",
+        "  - checkout: <yyyy-mm-dd, on a lodging item: the day you leave>",
+        "  - note: <anything a reader should know>",
+    }
+)
+BLANK = re.compile(r"\s*(?:-{3,}\s*)?")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
 # A markdown link's address may hold one level of parentheses: .../wiki/Sintra_(Portugal).
 LINK_TARGET = r"(?:\([^()\s]*\)|[^)\s])+"
@@ -314,16 +432,137 @@ def clean(text: str) -> str:
     return "" if PLACEHOLDER.search(text) else text
 
 
+def fold(text: str) -> str:
+    """Lowercase without accents, for matching names and making ids."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+# How alike two names must be for one to be a typo of the other: "Links" and "Link", "Travelers"
+# and "Travellers", but not "Place" and "Page".
+ALIKE = 0.8
+
+
+def closest(written: str, names: Iterable[str]) -> str | None:
+    """The one of `names` that `written` is, but for capitals, accents or a typo."""
+
+    def likeness(name: str) -> float:
+        return SequenceMatcher(None, fold(written.strip()), fold(name)).ratio()
+
+    best = max(names, key=likeness, default=None)
+    return best if best is not None and likeness(best) >= ALIKE else None
+
+
+# The sections whose lines are shown as they come, where the rows or items of the next one would
+# pass for theirs. A section's heading written another way ends only these. "Page", "Basics" and
+# "Wanderlog" are never cut short: a private word, a traveller's name or the link to the trip
+# already made, below such a heading, would go unseen.
+CUT_SHORT = frozenset({*TABLE_SECTIONS, SECTION_DAYS, SECTION_QUESTIONS})
+# The sections where scripts/trip_site.py reports every heading it does not read.
+OWN_HEADINGS = frozenset({"Page", "Tips"})
+
+
+@dataclass(frozen=True, slots=True)
+class SectionHeading:
+    """A line that starts a section, or looks like it was meant to."""
+
+    line: int
+    name: str  # as written
+    exact: bool  # written `## <name>`
+    meant: str | None  # the known section this looks like and is not
+    within: str  # the section the line is in
+
+    @property
+    def cuts(self) -> bool:
+        """Whether it ends the section it is in, with no other in its place."""
+        return not self.exact and self.within in CUT_SHORT
+
+
+def is_row(text: str) -> bool:
+    return text.lstrip().startswith("|")
+
+
+def misplaced_kind(text: str) -> bool:
+    """Whether a `[...]` in this text, other than a link's label, is a kind, almost one, or one
+    cut in two."""
+    text = MD_LINK.sub("", text)
+    left = IN_BRACKETS.sub("", text)
+    return "[" in left or "]" in left or any(closest(k, Kind) for k in IN_BRACKETS.findall(text))
+
+
+def section_headings(lines: list[str]) -> list[SectionHeading]:
+    """Every `##` heading, and the lines that look like a known section's and are written another
+    way (`##Lodging`, `# Lodging`). In the day plan, every `#` and `##` line."""
+    exact = {
+        number: match.group(1)
+        for number, raw in enumerate(lines, start=1)
+        if (match := HEADING2.match(raw))
+    }
+    present = {name for name in exact.values() if name in SECTIONS}
+    title = next((n for n, raw in enumerate(lines, start=1) if raw.startswith("# ")), 0)
+
+    def meant(name: str, within: str) -> str | None:
+        name = name.strip(" *_`:#")
+        like = closest(name, SECTIONS)
+        # A name alike to a section that is in the file is the owner's own.
+        if like == within or (like in present and fold(like) != fold(name)):
+            return None
+        return like
+
+    found = []
+    within = ""
+    for number, raw in enumerate(lines, start=1):
+        if number in exact:
+            name = exact[number]
+            like = None if name in SECTIONS else meant(name, "")
+            found.append(SectionHeading(number, name, True, like, within))
+            within = name
+            continue
+        loose = (HEADING_ANYHOW if within in TABLE_SECTIONS else SECTION_LOOSE).match(raw)
+        name = next(filter(None, loose.groupdict().values()), "") if loose else ""
+        like = meant(name, within) if name and number != title else None
+        if like or (loose and within == SECTION_DAYS):
+            found.append(SectionHeading(number, name, False, like, within))
+            within = "" if found[-1].cuts else within
+    return found
+
+
 def sections(lines: list[str]) -> dict[str, list[Line]]:
+    """The lines under each `##` heading, by its name as written. What is under a known section's
+    heading written another way is in none, or stays in a section that is not `CUT_SHORT`. The day
+    plan ends at any `#` or `##` line, whatever it says."""
+    starts = {heading.line: heading for heading in section_headings(lines)}
     found: dict[str, list[Line]] = {}
     current: list[Line] | None = None
     for number, raw in enumerate(lines, start=1):
-        heading = HEADING2.match(raw)
-        if heading:
-            current = found.setdefault(heading.group(1), [])
+        heading = starts.get(number)
+        if heading and (heading.exact or heading.cuts):
+            current = found.setdefault(heading.name, []) if heading.exact else None
         elif current is not None:
             current.append(Line(raw.rstrip("\n"), number))
     return found
+
+
+def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> None:
+    """Report the sections among `reads` with a mistyped heading and the ones that are missing."""
+    headings = section_headings(lines)
+    exact = {heading.name for heading in headings if heading.exact}
+    for heading in headings:
+        # With no "Page" the site's run stops before it reports a heading of its own.
+        own = heading.within in OWN_HEADINGS & reads
+        if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
+            continue
+        if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
+            report.note(
+                heading.line,
+                f"a heading that is not read, what is under it is left out: it looks like "
+                f"'## {heading.meant}'",
+            )
+    seen = {heading.meant or heading.name for heading in headings}
+    missing = [name for name in EXPECTED_SECTIONS if name in reads and name not in seen]
+    if missing:
+        names = ", ".join(f"'## {name}'" for name in missing)
+        report.note(0, f"the file has no {names} section")
 
 
 def parse_date(text: str) -> date | None:
@@ -336,28 +575,244 @@ def parse_date(text: str) -> date | None:
         return None
 
 
+_DATE = rf"({ISO_DATE.pattern})(?:\s*\((?:[^()]|\([^()]*\))*\))?"  # with a remark in brackets
+TRIP_DATES = re.compile(rf"{_DATE}(?:\s+(?:to|al)\s+{_DATE})?", re.IGNORECASE)
+
+
+def read_dates(written: Line, report: Report) -> TripDates | None:
+    """The one reader of the `Dates` line: one date, or two in order, each with an optional remark
+    in brackets. Anything else is reported and gives nothing; a line that is empty or a
+    placeholder gives nothing."""
+    if not written.text:
+        return None
+    if match := TRIP_DATES.fullmatch(written.text):
+        start, end = parse_date(match[1]), parse_date(match[2] or match[1])
+        if start and end and start <= end:
+            return TripDates(start, end if match[2] else None)
+    report.note(
+        written.number,
+        "Dates is not understood: the offline page shows it as written, the trip site shows no "
+        "dates and Wanderlog is not synced. Write '<from> to <to>', as yyyy-mm-dd and in order, "
+        "with any remark in brackets",
+    )
+    return None
+
+
+def check_days(days: list[Day], when: TripDates | None, report: Report) -> None:
+    """Report each day outside the trip, and each jump from one day to the next. A plan can be half
+    written, so neither stops the run."""
+    for before, day in itertools.pairwise(days):
+        a_day_later = before.when is None or day.when in (None, before.when + timedelta(days=1))
+        if int(day.number) != int(before.number) + 1 or not a_day_later:
+            report.note(day.line, "a jump from the day above: a day may be missing between them")
+    for day in days:
+        if not day.items:
+            report.note(day.line, "a day with no item, left out")
+    if when is None or when.end is None:
+        return
+    for day in days:
+        if day.when and not when.start <= day.when <= when.end:
+            report.note(day.line, "this day is outside the trip's dates: check both")
+
+
+class FieldFault(StrEnum):
+    MISSING = "missing"
+    MISTYPED = "mistyped"
+    REPEATED = "repeated"
+
+
+@dataclass(frozen=True, slots=True)
+class FieldProblem:
+    """What is wrong with a field of "Basics". It holds no text of the file."""
+
+    field: str
+    fault: FieldFault
+    line: int  # 0: the field is not in the file
+    others: tuple[int, ...] = ()  # repeated: the other lines it is on
+
+    def __str__(self) -> str:
+        if self.fault is FieldFault.MISSING:
+            return f"no '- **{self.field}:** ...' line under '## {SECTION_BASICS}'"
+        if self.fault is FieldFault.MISTYPED:
+            return (
+                f"not read: it looks like the '{self.field}' field, which is written "
+                f"'- **{self.field}:** ...'"
+            )
+        lines = "line" if len(self.others) == 1 else "lines"
+        return (
+            f"'{self.field}' is under '## {SECTION_BASICS}' more than once "
+            f"(also on {lines} {', '.join(map(str, self.others))})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Basics:
+    """The fields of "Basics" a script reads: every readable line of each, in file order, and
+    what is wrong with them. Which line counts, and where a problem is said, is the reader's."""
+
+    fields: dict[str, tuple[Line, ...]]
+    problems: tuple[FieldProblem, ...]
+
+    def problem(self, name: str) -> FieldProblem | None:
+        """The field's first problem, the one the owner fixes first."""
+        return next((problem for problem in self.problems if problem.field == name), None)
+
+    def last(self, name: str) -> Line:
+        lines = self.fields[name]
+        return lines[-1] if lines else Line("", 0)
+
+    def note(self, name: str, used: str, report: Report) -> None:
+        """The field's problem as a note; `used` says which line of a repeated one counts."""
+        for problem in self.problems:
+            if problem.field == name:
+                repeated = problem.fault is FieldFault.REPEATED
+                report.note(
+                    problem.line, f"{problem}: the {used} one is used" if repeated else str(problem)
+                )
+
+
+def read_basics(parts: dict[str, list[Line]]) -> Basics:
+    """The one reader of "Basics". A field still holding its `<placeholder>` is read as empty,
+    not as missing. `Wanderlog destination` is optional, and read in any case."""
+    found: dict[str, list[Line]] = {name: [] for name in BASIC_FIELDS}
+    problems = []
+    for line in parts.get(SECTION_BASICS, []):
+        match = BASIC.match(line.text)
+        name = match.group(1) if match else ""
+        if name.strip().lower() == FIELD_DESTINATION.lower():
+            name = FIELD_DESTINATION
+        if match and name in found:
+            found[name].append(Line(clean(match.group(2)), line.number))
+        elif loose := BASIC_LOOSE.match(line.text):
+            meant = closest(loose.group("name"), BASIC_FIELDS)
+            if meant:
+                problems.append(FieldProblem(meant, FieldFault.MISTYPED, line.number))
+    mistyped = {problem.field for problem in problems}
+    for name, lines in found.items():
+        if len(lines) > 1:
+            *others, last = (line.number for line in lines)
+            problems.append(FieldProblem(name, FieldFault.REPEATED, last, tuple(others)))
+        elif not lines and name not in mistyped and name != FIELD_DESTINATION:
+            problems.append(FieldProblem(name, FieldFault.MISSING, 0))
+    return Basics({name: tuple(lines) for name, lines in found.items()}, tuple(problems))
+
+
+@dataclass(frozen=True, slots=True)
+class Table:
+    line: int
+    header: list[str]
+    rows: list[tuple[int, list[str]]]  # from the third line on: the line and its cells
+
+
+def row_cells(line: Line) -> list[str]:
+    # One `|` on each side and no more: `| a ||` ends in an empty cell.
+    inner = line.text.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in inner.split("|")]
+
+
+def is_rule(line: Line) -> bool:
+    return all(map(TABLE_RULE.match, row_cells(line)))
+
+
+NO_PIPE = (
+    "a line with a '|' that does not start with one: the table that touches it is left out whole. "
+    "Start a row with '|', and leave an empty line around a text"
+)
+
+
+def quotable(text: str) -> bool:
+    """Whether a report line may quote this: it passes the privacy rules, as written and without
+    the marks that could split a number."""
+    return bool(text) and not text_reason(text) and not text_reason(re.sub(r"[*_`]", "", text))
+
+
+def read_tables(body: list[Line], quote: bool = False) -> tuple[list[Table], list[Problem]]:
+    """Every run of `|` lines in `body`, each with its own header row, and the lines left out:
+    with `quote`, a row by its first cell."""
+    tables = []
+    lost: list[Problem] = []
+    for piped, lines in itertools.groupby(body, lambda line: "|" in line.text):
+        run = list(lines)
+        if not piped or not any(is_row(line.text) for line in run):
+            continue
+        if loose := [line.number for line in run if not is_row(line.text)]:
+            lost += [(number, NO_PIPE) for number in loose]
+            continue
+        if is_rule(run[0]):
+            why = "a table with no header above its '|---|' line: left out whole"
+            lost.append((run[0].number, why))
+            continue
+        table = Table(run[0].number, row_cells(run[0]), [])
+        if not any(map(is_rule, run[1:2])) and any(map(clean, table.header)):
+            why = (
+                "a table with no '|---|' line under its header: its first row is not read. "
+                "An empty line inside a table also cuts it in two"
+            )
+            lost.append((table.line, why))
+        for number, row in ((line.number, row_cells(line)) for line in run[2:]):
+            if len(row) == len(table.header):
+                table.rows.append((number, row))
+            elif any(row):
+                first = clean(row[0])
+                named = f" ('{first}')" if quote and quotable(first) else ""
+                why = (
+                    f"a row with {len(row)} cells under a header of {len(table.header)}{named}: "
+                    "left out, its cells could be in the wrong columns"
+                )
+                lost.append((number, why))
+        tables.append(table)
+    return tables, lost
+
+
 def parse_table(body: list[Line]) -> list[Option]:
     """The rows of every table in `body`, each read with its own header row."""
-    tables: list[list[Line]] = [[]]
-    for line in body:
-        if line.text.lstrip().startswith("|"):
-            tables[-1].append(line)
-        elif tables[-1]:
-            tables.append([])
-
-    def cells(line: Line) -> list[str]:
-        return [cell.strip() for cell in line.text.strip().strip("|").split("|")]
-
     options = []
-    for rows in tables:
-        if len(rows) < 3:
-            continue
-        header = cells(rows[0])
-        for row in rows[2:]:
-            values = dict(zip(header, (clean(cell) for cell in cells(row)), strict=False))
+    for table in read_tables(body)[0]:
+        for number, cells in table.rows:
+            values = dict(zip(table.header, map(clean, cells), strict=True))
             if any(values.values()):
-                options.append(Option(row.number, values))
+                options.append(Option(number, values))
     return options
+
+
+def check_columns(table: Table, columns: Columns, report: Report) -> None:
+    """Report the columns of `table` that are not read for their name. It names the known column,
+    never the written one."""
+
+    def names(found: list[str]) -> str:
+        return ", ".join(f"'{name}'" for name in found) + (" columns" if found[1:] else " column")
+
+    known = (*columns.required, *columns.optional)
+    absent = [name for name in known if name not in table.header]
+    written = [name for name in table.header if name not in known]
+    alike = {closest(name, absent) for name in written}
+    almost = [name for name in absent if name in alike]
+    if almost:
+        report.note(
+            table.line,
+            f"a table with a name almost like {names(almost)}, not read as such: write it exactly",
+        )
+    missing = [name for name in columns.required if name in absent and name not in alike]
+    if missing:
+        report.note(table.line, f"a table with no {names(missing)}")
+
+
+def check_tables(
+    body: list[Line], columns: Columns, report: Report, quote: bool = True
+) -> list[Problem]:
+    """What `read_tables` leaves out of `body`. It reports the columns that are not read for their
+    name, an address that is not read and the lines with a `|` that are in no table."""
+    tables, lost = read_tables(body, quote)
+    known = {number for number, _ in lost}
+    for number, text in ((line.number, line.text) for line in body if line.number not in known):
+        if "|" in text and not is_row(text):
+            report.note(number, NO_PIPE)
+        elif is_row(text) and "<http" in text.lower():
+            report.note(number, "an address between '<' and '>' is not read: write it alone")
+    for table in tables:
+        if table.line not in known and any(any(map(clean, cells)) for _, cells in table.rows):
+            check_columns(table, columns, report)
+    return lost
 
 
 def parse_subsections(body: list[Line]) -> list[tuple[Line, list[Line]]]:
@@ -383,12 +838,96 @@ def without_site_columns(options: list[Option]) -> list[Option]:
     return kept
 
 
-def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
-    # Every part of ITEM_HEAD is optional, so it matches any line.
+def report_time(line: int, start: str | None, end: str | None, report: Report) -> None:
+    """Report an item's time that cannot be: it is kept as written, since Wanderlog knows a sent
+    item by its exact text."""
+
+    def minutes(text: str) -> int | None:
+        hour, minute = map(int, text.split(":"))
+        return hour * 60 + minute if hour < 24 and minute < 60 else None
+
+    times = [minutes(text) for text in (start, end) if text]
+    if None in times:
+        report.note(line, "this item's time does not exist, shown as written")
+    elif len(times) == 2 and times[1] < times[0]:  # type: ignore[operator]
+        report.note(
+            line,
+            "this item ends before it starts, shown as written: right only if it ends the next day",
+        )
+
+
+def says_sub(text: str) -> bool:
+    """Whether a line is meant as one of an item's: by what is before its colon (`price:`,
+    `**Price:**`), or by its first word in lowercase, as the template writes them. "Check-out:
+    11:00" is not. A price in any capitals is: read as a remark, its source would not be checked."""
+    name, colon, _ = text.partition(":")
+    words = re.sub(r"[^\w\s]|[\d_]", "", text).split() or [""]
+    named = bool(colon) and re.sub(r"[^\w-]|_", "", name).lower() in SUBS
+    joined = re.sub(r"[\W\d_]", "", name)
+    return named or joined in SUBS or words[0] in SUBS or words[0].lower() == Sub.PRICE
+
+
+# How to write a line that stops the run. None quotes it.
+LEFTOVER = (
+    "a '<...>' is still here, and maybe in the lines right below: fill it in, and write an address "
+    "without the '<' and '>'"
+)
+NOT_AN_ITEM = (
+    f"not read as an item, '- HH:MM [kind] <text>' (kinds: {', '.join(Kind)}). A line of the item "
+    "above needs two spaces before its '-'"
+)
+NOT_A_SUB = (
+    f"not read as a line of an item, '  - <name>: <text>' (names: {', '.join(Sub)}). Write a "
+    "remark as '  - note: <text>'"
+)
+NOT_READ = (
+    f"not read as a day, {DAY_FORM}, with a date that exists and nothing after it, nor as an item "
+    "or a line of one. Write a remark as '  - note: <text>' under its item"
+)
+ABOVE_THE_DAYS = f"above the first day only text is read: put it under a {DAY_FORM}"
+OTHER_INDENT = "the lines under an item start with the same number of spaces as the first one"
+OUTSIDE = (
+    f"a part of a day plan outside '## {SECTION_DAYS}', which ends at the next line with '#' or "
+    "'##': move it back, or take that heading out. To keep it as a note, write it as text: a "
+    "heading that does not start with a day or a date, no [kind], and no line that starts with "
+    f"'- {":', '- ".join(Sub)}:'"
+)
+
+
+def is_item(text: str) -> bool:
+    """Whether the text after a `- ` is an item, and not a day, a line of one or a mistyped one."""
+    start, _, kind, title = re.match(ITEM_HEAD, text).groups()  # type: ignore[union-attr]
+    if not title or says_sub(text):
+        return False
+    if (kind or "").strip().lower() in list(Kind):  # its title may have brackets of its own
+        return not misplaced_kind(IN_BRACKETS.sub("", title))
+    a_day = not start and (LIKE_A_DAY.match(title) or (kind is None and ISO_DATE.search(title)))
+    return not (a_day or kind == "" or STARTS_WITH_A_TIME.match(title) or misplaced_kind(text))
+
+
+def is_sub(text: str) -> bool:
+    """Whether the text after a `  - ` is a line of its item: a known name, or a remark that can be
+    nothing else."""
+    if keyed := SUB_KEYED.match(text):
+        return keyed[1].lower() in SUBS
+    a_day_or_item = A_DAY_OF_ITS_OWN.match(text) or STARTS_WITH_A_TIME.match(text)
+    return not (says_sub(text) or a_day_or_item or misplaced_kind(text))
+
+
+def why_unread(text: str, under_item: bool) -> str:
+    """How to write a line of the plan that is not a day and is not read, or "" if it is read."""
+    if PLACEHOLDER.search(text):
+        return LEFTOVER
+    if item := ITEM.match(text):
+        return "" if is_item(item[1]) else NOT_AN_ITEM
+    if sub := SUB_LINE.match(text):
+        return "" if under_item and is_sub(sub[2]) else NOT_A_SUB
+    return NOT_READ
+
+
+def parse_item(line: Line, subs: list[Line], report: Report) -> Item:
     start, end, kind_text, title = re.match(ITEM_HEAD, line.text).groups()  # type: ignore[union-attr]
     title = title.strip()
-    if not title or PLACEHOLDER.search(line.text):
-        return None
     kind = Kind.OTHER
     if kind_text is None:
         report.note(line.number, "no [kind] on this item, shown with the neutral icon")
@@ -397,6 +936,7 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
             kind = Kind(kind_text.strip().lower())
         except ValueError:
             report.note(line.number, f"unknown kind [{kind_text}], shown with the neutral icon")
+    report_time(line.number, start, end, report)
     price = link = place = checkout = None
     notes = []
     for sub in subs:
@@ -404,13 +944,8 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
         if not keyed:
             notes.append(sub)
             continue
-        value = Line(keyed.group(2).strip(), sub.number)
-        try:
-            key = Sub(keyed.group(1).lower())
-        except ValueError:
-            report.note(sub.number, f"unknown sub-line '{keyed.group(1)}:', not shown")
-            continue
-        if not clean(value.text):
+        key, value = Sub(keyed.group(1).lower()), Line(keyed.group(2).strip(), sub.number)
+        if not value.text:
             continue
         if key is Sub.PRICE:
             price = value
@@ -436,52 +971,113 @@ def parse_item(line: Line, subs: list[Line], report: Report) -> Item | None:
     )
 
 
-def parse_days(body: list[Line], report: Report) -> tuple[Day, ...]:
-    days: list[Day] = []
-    heading: tuple[int, str, str] | None = None
-    items: list[Item] = []
-    pending: tuple[Line, list[Line]] | None = None
+def day_heading(line: Line) -> Day | None:
+    """The day this line starts, with no items yet, or None if it is not written as one."""
+    match = DAY_HEADING.match(line.text)
+    label = (match.group(2) or "") if match else ""
+    when = parse_date(label) if ISO_DATE.fullmatch(label) else None
+    if not match or (when is None and re.search(r"[\d<]", label)):
+        return None
+    return Day(line.number, match.group(1), when, "" if when else label, ())
 
-    def close_item() -> None:
-        nonlocal pending
-        if pending:
-            item = parse_item(pending[0], pending[1], report)
-            if item:
-                items.append(item)
-        pending = None
 
-    def close_day() -> None:
-        nonlocal items
-        close_item()
-        if heading and items:
-            number, day_number, label = heading
-            when = parse_date(label)
-            days.append(Day(number, day_number, when, "" if when else clean(label), tuple(items)))
-        items = []
-
-    for line in body:
-        day = DAY_HEADING.match(line.text)
-        if day:
-            close_day()
-            heading = (line.number, day.group(1), day.group(2) or "")
+def outside_plan(lines: list[str], plan: list[Line], report: Report) -> list[Problem]:
+    """The lines that belong to the day plan and are not in it, each section of the template
+    written twice, and a mistyped heading of the plan. An item with no `[kind]` cannot be told from
+    a note, so a heading of the owner's right below the plan is always reported."""
+    inside = {line.number for line in plan}
+    problems = [
+        (heading.line, f"write it '## {SECTION_DAYS}'")
+        for heading in section_headings(lines)
+        if heading.meant == SECTION_DAYS
+    ]
+    first: dict[str, int] = {}
+    own = True  # whether the heading above is not one of the template's
+    end = max(inside, default=-1) + 1  # the line of the heading that ends the plan
+    cut = 0  # the same, if it is not one of the template's
+    for number, raw in enumerate(lines, start=1):
+        if SECTION_LOOSE.match(raw):
+            name = heading[1] if (heading := HEADING2.match(raw)) else ""
+            own = name not in SECTIONS
+            if not own and first.setdefault(name, number) != number:
+                problems.append((number, f"'## {name}' is also on line {first[name]}: leave one"))
+            cut = number if number == end and own else cut
+        if number in inside:
             continue
-        if heading is None:
-            continue
-        sub = SUB_LINE.match(line.text)
-        if sub and pending:
-            pending[1].append(Line(sub.group(1).strip(), line.number))
-            continue
-        item = ITEM.match(line.text)
-        if item:
-            close_item()
-            pending = (Line(item.group(1).strip(), line.number), [])
-    close_day()
-    return tuple(days)
+        item = ITEM_OUTSIDE.match(MD_LINK.sub("", raw))
+        is_item = item and (item["time"] or own) and closest(item["kind"], Kind)
+        if is_item or DAY_OUTSIDE.match(raw) or SUB_OUTSIDE.match(raw):
+            problems.append((number, OUTSIDE))
+    if cut and any(number > cut for number, _ in problems):
+        problems.append((cut, f"a heading that ends '## {SECTION_DAYS}', with lines of it below"))
+    elif cut:
+        why = f"'## {SECTION_DAYS}' ends at this heading: a day or an item below it is not read"
+        report.note(cut, why)
+    return problems
 
 
-def parse(text: str, report: Report) -> Trip:
+def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem]]:
+    """The days, and every line that makes the plan uncertain: with one, the days are not to be
+    used. The plan goes from its heading to the next `#` or `##`. What is read of it is what the
+    template writes: a day, an item, a line under an item."""
+    plan = [Line(x.text.rstrip(), x.number) for x in sections(lines).get(SECTION_DAYS, [])]
+    problems = outside_plan(lines, plan, report)
+    plan = [line for line in plan if not BLANK.fullmatch(line.text)]
+    start = next((at for at, line in enumerate(plan) if HEADING3.match(line.text)), len(plan))
+    if plan[start:] and all(line.text in TEMPLATE_DAY for line in plan[start:]):
+        report.note(plan[start].number, LEFTOVER)  # the template's own day: no plan yet
+        plan = plan[:start]
+
+    days: list[tuple[Day, list[tuple[Line, list[Line]]]]] = []  # each with its items, as written
+    seen: dict[str, int] = {}  # the days, their dates and the names under each item
+    indent = ""  # of the lines under the last item
+
+    def once(key: str, number: int, what: str) -> None:
+        if seen.setdefault(key, number) != number:
+            problems.append((number, f"{what} is also on line {seen[key]}: leave one"))
+
+    for text, number in ((line.text, line.number) for line in plan):
+        if day := day_heading(Line(text, number)):
+            days.append((day, []))
+            once(f"day {int(day.number)}", number, "this day's number")
+            once(f"date {day.when or number}", number, "this day's date")
+            continue
+        if not days:
+            if LIST_LINE.match(text) or is_row(text):
+                problems.append((number, ABOVE_THE_DAYS))
+            elif LIKE_A_DAY.match(text):
+                problems.append((number, NOT_READ))
+            continue
+        items = days[-1][1]
+        if why := why_unread(text, bool(items)):
+            problems.append((number, why))
+        item = ITEM.match(text)
+        if item or (why and not text[0].isspace()):  # the lines under one not read are its own
+            items.append((Line(item[1] if item else text, number), []))
+            indent = ""
+        elif not why and (sub := SUB_LINE.match(text)):
+            indent = indent or sub[1]
+            if sub[1] != indent:
+                problems.append((number, OTHER_INDENT))
+            if (keyed := SUB_KEYED.match(sub[2])) and (name := keyed[1].lower()) != Sub.NOTE:
+                once(f"{items[-1][0].number} {name}", number, f"this item's '{name}:'")
+            items[-1][1].append(Line(sub[2], number))
+    if problems:
+        return [], problems
+    return [replace(d, items=tuple(parse_item(*i, report) for i in items)) for d, items in days], []
+
+
+def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> Trip:
+    """The trip, and a report line for each thing in it that could not be read. `reads` is the
+    sections the caller shows or sends: of the others nothing is said. It raises `Unreadable` if
+    the day plan is not read whole."""
     lines = text.splitlines()
     parts = sections(lines)
+    check_sections(lines, reads, report)
+    for name, columns in TABLE_SECTIONS.items():
+        if name in reads:
+            for problem in check_tables(parts.get(name, []), columns, report):
+                report.note(*problem)
 
     title = updated = Line("", 0)
     for number, raw in enumerate(lines, start=1):
@@ -492,16 +1088,14 @@ def parse(text: str, report: Report) -> Trip:
         if raw.startswith("Last updated:"):
             updated = Line(clean(raw.split(":", 1)[1]), number)
 
-    basics: dict[str, Line] = {}
-    for line in parts.get(SECTION_BASICS, []):
-        match = BASIC.match(line.text)
-        if match:
-            basics[match.group(1)] = Line(clean(match.group(2)), line.number)
+    basics = read_basics(parts)
+    if SECTION_BASICS in parts:  # else its section is what is missing
+        basics.note(FIELD_DATES, "last", report)
 
     total = Line("", 0)
     for option in parse_table(parts.get(SECTION_BUDGET, [])):
-        if option.cells.get("Item", "").strip("* ").lower() == "total":
-            total = Line(option.cells.get("Estimate", "").strip("* "), option.line)
+        if option.cells.get(COL_ITEM, "").strip("* ").lower() == "total":
+            total = Line(option.cells.get(COL_ESTIMATE, "").strip("* "), option.line)
 
     comparisons = []
     for name, label in COMPARED_SECTIONS.items():
@@ -511,6 +1105,13 @@ def parse(text: str, report: Report) -> Trip:
             match = DECISION.match(line.text)
             if match:
                 decision = clean(match.group(1))
+                still_open = decision.strip(" .").lower() in OPEN_DECISIONS
+                if name in reads and not still_open and OPEN_AND_MORE.match(decision):
+                    report.note(
+                        line.number,
+                        "a decision that starts as open and has more text is read as decided: "
+                        "write only 'open' if it is not",
+                    )
         if name in parts and decision.strip(" .").lower() in OPEN_DECISIONS:
             comparisons.append(Comparison(label, tuple(without_site_columns(parse_table(body)))))
 
@@ -519,14 +1120,24 @@ def parse(text: str, report: Report) -> Trip:
         match = OPEN_QUESTION.match(line.text)
         if match and clean(match.group(1)):
             questions.append(Line(match.group(1).strip(), line.number))
+        elif not match and UNREAD_QUESTION.match(line.text) and SECTION_QUESTIONS in reads:
+            report.note(line.number, "an open question that is not written '- [ ] ...': left out")
+
+    dates = basics.last(FIELD_DATES)
+    when = read_dates(dates, report)
+    days, problems = read_plan(lines, report)
+    if problems:
+        raise Unreadable(problems)
+    check_days(days, when, report)
 
     return Trip(
         title=title,
         updated=updated,
-        dates=basics.get("Dates", Line("", 0)),
-        travellers=basics.get("Travellers", Line("", 0)),
+        dates=dates,
+        when=when,
+        travellers=basics.last(FIELD_TRAVELLERS),
         total=total,
-        days=parse_days(parts.get(SECTION_DAYS, []), report),
+        days=tuple(day for day in days if day.items),
         comparisons=tuple(comparisons),
         questions=tuple(questions),
     )
@@ -810,11 +1421,14 @@ def screen(trip: Trip, report: Report) -> Screened:
         if (kept := screen_text(question, "open question dropped", report))
     ]
 
+    dates = header(trip.dates, "Dates")
     return Screened(
         Trip(
             title=header(trip.title, "title"),
             updated=header(trip.updated, "Last updated"),
-            dates=header(trip.dates, "Dates"),
+            dates=dates,
+            # A line that is left out takes the dates read from it.
+            when=trip.when if dates.text else None,
             travellers=header(trip.travellers, "Travellers"),
             total=header(trip.total, "Budget total"),
             days=tuple(days),
@@ -831,6 +1445,19 @@ def screen(trip: Trip, report: Report) -> Screened:
 PRICE_LINE = re.compile(
     r"^(?P<amount>.+?)\s*\((?P<source>[^,()]+),\s*"
     r"(?:searched|read|buscado(?: el)?|le[ií]do(?: el)?)\s+(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
+    re.IGNORECASE,
+)
+# The two other price lines CLAUDE.md prescribes, exactly as it writes them: a price the owner
+# read on Booking.com, and a fuel price, whose search date is the day it was read. The offline
+# page shows both as written.
+OWNER_PRICE_LINE = re.compile(
+    r"^(?P<amount>.+?)\s*\((?P<source>Booking\.com),\s*read by the owner,\s*"
+    r"(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
+    re.IGNORECASE,
+)
+FUEL_PRICE_LINE = re.compile(
+    r"^(?P<amount>.+?)\s*\((?P<source>MIMIT open data),\s*"
+    r"prices of\s+\d{4}-\d{2}-\d{2}\s+at\s+08:00,\s*read\s+(?P<date>\d{4}-\d{2}-\d{2})\)\s*$",
     re.IGNORECASE,
 )
 AMOUNT = re.compile(rf"^(?P<number>\d[\d.,]*)\s*(?P<currency>{_CUR})\b")
@@ -862,6 +1489,11 @@ COUNTED_PART = re.compile(
 )
 
 
+def match_price(text: str) -> re.Match[str] | None:
+    """A price line's `amount`, `source` and `date`, in any of the forms CLAUDE.md prescribes."""
+    return PRICE_LINE.match(text) or OWNER_PRICE_LINE.match(text) or FUEL_PRICE_LINE.match(text)
+
+
 def long_date(day: date, year: bool = True) -> str:
     text = f"{day.day} de {MONTHS[day.month - 1]}"
     return f"{text} de {day.year}" if year else text
@@ -871,19 +1503,11 @@ def short_date(day: date) -> str:
     return f"{day.day} {MONTHS[day.month - 1][:3]} {day.year}"
 
 
-def date_range(text: str) -> str:
-    """'2027-03-12 to 2027-03-20 (fixed)' as '12 al 20 de marzo de 2027'. Else as written."""
-    found = []
-    for raw in ISO_DATE.findall(text):
-        try:
-            found.append(date.fromisoformat(raw))
-        except ValueError:
-            return text
-    if len(found) == 1:
-        return long_date(found[0])
-    if len(found) != 2:
-        return text
-    start, end = found
+def date_range(when: TripDates) -> str:
+    """The trip's dates as '12 al 20 de marzo de 2027'."""
+    start, end = when.start, when.end
+    if end is None:
+        return long_date(start)
     if (start.year, start.month) == (end.year, end.month):
         return f"{start.day} al {long_date(end)}"
     return f"{long_date(start, year=start.year != end.year)} al {long_date(end)}"
@@ -1048,9 +1672,14 @@ def inline(text: str) -> str:
     return "".join(out)
 
 
+NO_SOURCE = "no source and search date can be read from this price, shown as written"
+
+
 def price_html(price: Line, report: Report) -> str:
     match = PRICE_LINE.match(price.text)
     searched = parse_date(match.group("date")) if match else None
+    if not match_price(price.text):
+        report.note(price.number, NO_SOURCE)
     if match and searched is None:
         report.note(price.number, "the price line's date does not exist, shown as written")
     if not match or searched is None:
@@ -1094,7 +1723,7 @@ def day_html(day: Day, report: Report) -> str:
     )
 
 
-def option_html(option: Option) -> str:
+def option_html(option: Option, report: Report) -> str:
     cells = option.cells
     plain = [value for name, value in cells.items() if name not in SPECIAL_COLUMNS and value]
     body = []
@@ -1105,6 +1734,8 @@ def option_html(option: Option) -> str:
     if cells.get(COL_PRICE):
         source = cells.get(COL_SOURCE, "")
         searched = parse_date(cells.get(COL_SEARCHED, ""))
+        if not source or not searched:
+            report.note(option.line, NO_SOURCE)
         detail = " · ".join(
             part
             for part in (source, f"buscado el {short_date(searched)}" if searched else "")
@@ -1119,13 +1750,13 @@ def option_html(option: Option) -> str:
     return f'<div class="option">{"".join(body)}</div>'
 
 
-def todo_html(trip: Trip) -> str:
+def todo_html(trip: Trip, report: Report) -> str:
     parts = []
     for comparison in trip.comparisons:
         parts.append(f"<h3>{esc(comparison.label)}: falta elegir</h3>")
         if comparison.options:
             parts.append('<p class="lead">Estas son las opciones que estamos mirando:</p>')
-            parts += [option_html(option) for option in comparison.options]
+            parts += [option_html(option, report) for option in comparison.options]
         else:
             parts.append("<p>Todavía no hay opciones anotadas.</p>")
     if trip.questions:
@@ -1154,7 +1785,7 @@ def render(screened: Screened, report: Report) -> str:
         ("Estimado por persona", each or "A definir"),
     ]
     facts_html = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in facts)
-    when = date_range(trip.dates.text) if trip.dates.text else "Fechas a definir"
+    when = date_range(trip.when) if trip.when else trip.dates.text or "Fechas a definir"
     days = "".join(day_html(day, report) for day in trip.days) or (
         '<p class="empty">Todavía no armamos el plan día por día.</p>'
     )
@@ -1175,7 +1806,7 @@ def render(screened: Screened, report: Report) -> str:
         f'<header class="hero"><h1>{esc(title)}</h1><p class="when">{esc(when)}</p>'
         f'<dl class="facts">{facts_html}</dl></header>\n'
         f"<section><h2>Día por día</h2>{days}</section>\n"
-        f"{todo_html(trip)}\n"
+        f"{todo_html(trip, report)}\n"
         f"<footer>{footer_html}</footer>\n</main>\n</body>\n</html>\n"
     )
 
@@ -1183,6 +1814,10 @@ def render(screened: Screened, report: Report) -> str:
 def build(text: str) -> tuple[str, Report]:
     """The page for a trip file's text, and the run report."""
     report = Report()
+    basics = read_basics(sections(text.splitlines()))
+    # A missing `Travellers` is what the line about the total per person says.
+    if (problem := basics.problem(FIELD_TRAVELLERS)) and problem.fault is not FieldFault.MISSING:
+        basics.note(FIELD_TRAVELLERS, "last", report)
     screened = screen(parse(text, report), report)
     return render(screened, report), report
 
@@ -1227,6 +1862,13 @@ def output_refusal(path: Path) -> str | None:
     )
 
 
+def warn_old(outputs: Iterable[Path], script: str) -> None:
+    """After a run that wrote nothing: say which files an earlier one left, so none is shared."""
+    for out in outputs:
+        if out.exists():
+            print(f"{script}: {out} is from an earlier run: do not share it", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render a trip file as one offline HTML page.")
     parser.add_argument("trip", type=Path, help="the trip file, trips/<yyyy-mm>-<destination>.md")
@@ -1242,7 +1884,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"trip-page: refusing to write: {refusal}", file=sys.stderr)
         return 2
 
-    page, report = build(args.trip.read_text(encoding="utf-8"))
+    try:
+        page, report = build(args.trip.read_text(encoding="utf-8"))
+    except Unreadable as error:
+        print(f"trip-page: nothing written: {error}", file=sys.stderr)
+        warn_old([out], "trip-page")
+        return 2
     out.write_text(page, encoding="utf-8")
     print(f"trip-page: wrote {out}")
     print(report.text())

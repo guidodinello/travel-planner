@@ -1,6 +1,8 @@
 Left out for privacy: nothing.
-Notes (3):
+Notes (5):
   names checked for: Rocío, Tomás
+  line 59: a jump from the day above: a day may be missing between them
+  line 64: a jump from the day above: a day may be missing between them
   line 92: no country found for this stop: check its coordinates
   line 93: no country found for this stop: check its coordinates
 Check before sharing (1):

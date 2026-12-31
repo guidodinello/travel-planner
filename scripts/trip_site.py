@@ -27,7 +27,8 @@ Steps:
 
 1. parse   with scripts/trip_page.py's parser, plus the trip file's `## Page` section (its
            `### Vote <id>` subsections too), the `Page`, `Page note` and `Page id` columns of
-           "Flights", "Lodging" and each "Transport" leg, and the `## Tips` section.
+           "Flights", "Lodging" and each "Transport" leg, and the `## Tips` section. The day plan
+           and the "Stops" table are read whole, or the run ends with every line to fix.
 2. screen  every string with trip_page.py's privacy rules (`text_reason`, `link_reason`). A hit
            is left out and listed in the run report: the control fails closed. Coordinates are
            parsed strictly and rounded to 2 decimals; only projected positions are written.
@@ -40,10 +41,11 @@ Steps:
            public, or that has a bracket followed by what could be a date: it could name a
            second source. A link to viator, mozio or kombo is left out wherever it is in a
            link field; links to Google Maps pass, but a `Google Maps` row keeps only a
-           directions link, and only with no price. Two price lines CLAUDE.md prescribes are
-           not read yet and are left out (issue #67): "(Booking.com, read by the owner,
-           <date>)" and the fuel line, "(MIMIT open data, prices of <date> at 08:00, read
-           <date>)". Free text is not read for sources.
+           directions link, and only with no price. The two other price lines CLAUDE.md
+           prescribes are read and judged by the same table: the fuel line, "(MIMIT open data,
+           prices of <date> at 08:00, read <date>)", is shown with the date it was read, and
+           "(Booking.com, read by the owner, <date>)" is left out, since Booking.com is not
+           in the table. Free text is not read for sources.
 3. draw    the regional map and, when the trip has flights, the globe, from Natural Earth's
            data in the npm package world-atlas (countries-10m.json, land-110m.json).
 4. write   the JSON and the page, only where git ignores them (trips/) or outside the repo.
@@ -248,7 +250,6 @@ import json
 import math
 import re
 import sys
-import unicodedata
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -267,32 +268,47 @@ from trip_page import (
     COL_SEARCHED,
     COL_SOURCE,
     CURRENCIES,
+    EXPECTED_SECTIONS,
+    FIELD_TRAVELLERS,
     HEADING3,
-    ISO_DATE,
     LINK_PARAMETER_WORDS,
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
-    PRICE_LINE,
     TEXT_RULES,
     URL,
+    Columns,
+    FieldFault,
     Kind,
     Line,
     Option,
+    Problem,
     Report,
     Rule,
+    Unreadable,
+    check_sections,
+    check_tables,
     clean,
     first_url,
+    fold,
+    is_row,
+    is_rule,
     link_label,
+    match_price,
     output_refusal,
     parse,
     parse_subsections,
     parse_table,
+    read_basics,
+    read_plan,
+    read_tables,
+    row_cells,
     screen,
     screen_link,
     screen_text,
     sections,
     text_reason,
+    warn_old,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -314,6 +330,11 @@ ATTRIBUTION = (
 
 SECTION_PAGE = "Page"
 SUB_STOPS, SUB_WAYPOINTS, SUB_DECIDED, SUB_TO_DECIDE = "Stops", "Waypoints", "Decided", "To decide"
+# The columns of the two tables of "Page".
+PAGE_TABLES = {
+    SUB_STOPS: Columns(("Stop", "Arrive", "Coordinates"), ("Nights", "By", "Label")),
+    SUB_WAYPOINTS: Columns(("Place", "Coordinates", "Kind"), ("Between",)),
+}
 SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
 SECTION_TRIP_SITE = "Trip site"
 SECTION_TIPS = "Tips"
@@ -357,6 +378,12 @@ OPTION_SECTIONS = {
 }
 
 
+# The sections of the trip file the site is made from: what cannot be read of these is reported.
+SITE_SECTIONS = frozenset(
+    {*EXPECTED_SECTIONS, *OPTION_SECTIONS, SECTION_PAGE, SECTION_TIPS, SECTION_TRIP_SITE}
+)
+
+
 class WaypointKind(StrEnum):
     AIRPORT = "airport"
     VIA = "via"
@@ -388,6 +415,13 @@ class ChoiceStatus(StrEnum):
 
 class PageMissing(Exception):
     """The trip file has no `## Page` section, or no stop in it."""
+
+
+def stopped(message: str, report: Report) -> PageMissing:
+    """The error for a run that stops here: no report is printed after it, so it carries the
+    report's lines, where the cause is."""
+    said = report.omitted or report.notes or report.warnings
+    return PageMissing(f"{message}\n{report.text()}" if said else message)
 
 
 class AtlasMissing(Exception):
@@ -496,12 +530,6 @@ def public_link_reason(url: str) -> str | None:
     return None
 
 
-def fold(text: str) -> str:
-    """Lowercase without accents, for matching names and making ids."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
 # --------------------------------------------------------------------------------------
 # Which sources may be on the public site
 # --------------------------------------------------------------------------------------
@@ -546,6 +574,7 @@ def is_directions_link(url: str) -> bool:
 
 
 # A source that is not here is not published: a new one is added with the tool that reads it.
+FUEL_SOURCE = "MIMIT open data"
 SOURCES = (
     Source("Skiplagged", Publication.PUBLIC),
     Source("Kiwi", Publication.PUBLIC),
@@ -560,6 +589,10 @@ SOURCES = (
     Source("Transitous", Publication.PUBLIC),
     Source("Apify Actor polyglot-data", Publication.PUBLIC),
     Source("Apify Actor phantom-x64", Publication.PUBLIC),
+    # Open data: "Licenza: IODL 2.0", on the ministry's page of the dataset (read 2026-12-30),
+    # https://www.mimit.gov.it/it/open-data/elenco-dataset/carburanti-prezzi-praticati-e-anagrafica-degli-impianti
+    # It may be published naming the source, which the site shows next to every price.
+    Source(FUEL_SOURCE, Publication.PUBLIC),
     Source("Viator", Publication.NOT_PUBLIC, "its terms have not been read", ("viator",)),
     Source(
         "Mozio",
@@ -848,63 +881,45 @@ def stop_ids(names: list[str]) -> list[str]:
     return ids
 
 
-def parse_stops(rows: list[Option], screener: Screener) -> list[Stop]:
+def parse_stops(rows: list[Option], screener: Screener) -> tuple[list[Stop], list[Problem]]:
+    """The stops, and what is wrong with each row that is not one: with any, no site is built."""
     report = screener.report
-    kept: list[tuple[str, Option, Safe, date, int | None, Kind | None, tuple[float, float]]] = []
+    stops: list[Stop] = []
+    problems: list[Problem] = []
     names = [
-        screener.text(
-            Line(row.cells.get("Stop", ""), row.line), "a stop's name", "stop dropped (its name)"
-        )
+        screener.text(Line(row.cells.get("Stop", ""), row.line), "a stop's name", "not used")
         for row in rows
     ]
-    # Every row takes its id before any is dropped, so a dropped row moves no other id. A
-    # dropped name's id is never written; a kept one is a slug of the screened name.
-    ids = stop_ids(
-        [
-            name.text if name else row.cells.get("Stop", "")
-            for name, row in zip(names, rows, strict=True)
-        ]
-    )
+    ids = stop_ids([name.text if name else "" for name in names])
     for stop_id, row, name in zip(ids, rows, names, strict=True):
         cells = row.cells
-        if name is None:
-            if not cells.get("Stop", "").strip():
-                report.note(row.line, "stop dropped: it has no name")
-            continue
         arrive = parse_iso(cells.get("Arrive", ""))
-        if arrive is None:
-            report.note(row.line, "stop dropped: Arrive is not a yyyy-mm-dd date")
-            continue
         point = parse_coordinates(cells.get("Coordinates", ""))
-        if point is None:
-            report.note(row.line, "stop dropped: Coordinates is not 'lat, lon' in degrees")
-            continue
-        by_text = cells.get("By", "").strip().lower()
-        by = None
-        if by_text:
-            if by_text not in {kind.value for kind in TRANSPORT}:
-                report.note(row.line, f"stop dropped: unknown By '{by_text}'")
-                continue
-            by = Kind(by_text)
+        by = cells.get("By", "").strip().lower()
         nights_text = cells.get("Nights", "").strip()
         nights = int(nights_text) if NIGHTS.match(nights_text) else None
         if nights_text and nights is None:
             report.note(row.line, "Nights is not a whole number, left out")
-        kept.append((stop_id, row, name, arrive, nights, by, point))
-
-    stops = []
-    for stop_id, row, name, arrive, nights, by, (lat, lon) in kept:
-        label_text = row.cells.get("Label", "").strip().lower()
-        label = None
-        if label_text:
-            if label_text in {side.value for side in Side}:
-                label = Side(label_text)
-            else:
-                report.note(row.line, f"unknown Label '{label_text}', the side is chosen for it")
-        stops.append(
-            Stop(stop_id, name, fold(name.text), arrive, nights, by, lat, lon, label, row.line)
-        )
-    return stops
+        label_text = cells.get("Label", "").strip().lower()
+        label = Side(label_text) if label_text in list(Side) else None
+        if label_text and not label:
+            report.note(row.line, f"unknown Label '{label_text}', the side is chosen for it")
+        wrong = [
+            why
+            for ok, why in (
+                (name, "Stop is empty or refused by the privacy rules: write another name"),
+                (arrive, "Arrive is not a yyyy-mm-dd date"),
+                (not by or by in list(TRANSPORT), f"By is not one of {', '.join(TRANSPORT)}"),
+                (point, "Coordinates is not 'lat, lon' in degrees"),
+            )
+            if not ok
+        ]
+        if name and arrive and point and not wrong:
+            way = Kind(by) if by else None
+            stop = (stop_id, name, fold(name.text), arrive, nights, way, *point, label, row.line)
+            stops.append(Stop(*stop))
+        problems += [(row.line, f"a row of '### {SUB_STOPS}': {why}") for why in wrong]
+    return stops, problems
 
 
 def find_leg(stops: list[Stop], first: str, second: str) -> tuple[str, str] | None:
@@ -964,6 +979,7 @@ class Page:
     private_words: tuple[str, ...]
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
+    problems: list[Problem]  # of "Stops"
     waypoints: list[Option]
     decided: list[Line]
     to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
@@ -1072,12 +1088,32 @@ def read_currency(line: Line) -> str | None:
     return value
 
 
-def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
+def after_stops(lines: list[str], start: int) -> list[Problem]:
+    """Every heading inside "Stops", which starts at `start`: those above the next `|` lines, when
+    these have no `|---|` line under their first one. Such rows are of the table above, and would
+    be lost, with their days shown under the stop before. Below a second heading they can be
+    another section's bad table: there, only a row as wide as the stops' counts."""
+    body = [Line(raw, number) for number, raw in enumerate(lines[start:], start=start + 1)]
+    first = next((at for at, line in enumerate(body) if ANY_HEADING.match(line.text)), len(body))
+    row = next((at for at in range(first, len(body)) if is_row(body[at].text)), len(body))
+    under = body[row + 1 : row + 2]
+    if row == len(body) or any(is_row(line.text) and is_rule(line) for line in under):
+        return []
+    headings = [line for line in body[first:row] if ANY_HEADING.match(line.text)]
+    widths = {len(row_cells(line)) for line in body[:first] if is_row(line.text)}
+    if len(headings) > 1 and len(row_cells(body[row])) not in widths:
+        return []
+    why = f"a heading inside '### {SUB_STOPS}': move it below the table, under another one"
+    return [(line.number, why) for line in headings]
+
+
+def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) -> Page:
     body = parts.get(SECTION_PAGE)
     if body is None:
-        raise PageMissing(
+        raise stopped(
             "the trip file has no '## Page' section. Add one, with a '### Stops' table "
-            "(| Stop | Arrive | Nights | By | Coordinates | Label |), as trips/_template.md shows"
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), as trips/_template.md shows",
+            report,
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
@@ -1123,11 +1159,31 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
+    problems: list[Problem] = []
+    tables = [heading.number for heading, _ in subsections if heading.text == SUB_STOPS]
+    for number in tables:
+        problems += after_stops(lines, number)
+    for number in tables[1:]:
+        problems.append((number, f"'### {SUB_STOPS}' is also on line {tables[0]}: leave one"))
+    for name, columns in PAGE_TABLES.items():
+        lost = check_tables(subs.get(name, []), columns, report, quote=name != SUB_STOPS)
+        if name == SUB_STOPS:
+            problems += lost
+        else:
+            for problem in lost:
+                report.note(*problem)
     stops = parse_table(subs.get(SUB_STOPS, []))
-    if not stops:
-        raise PageMissing(
+    for table in read_tables(subs.get(SUB_STOPS, []))[0]:
+        absent = [name for name in PAGE_TABLES[SUB_STOPS].required if name not in table.header]
+        if absent:  # no row of it can be used: only its header is said
+            why = f"the table of '### {SUB_STOPS}' has no column named {', '.join(absent)}"
+            problems.append((table.line, why))
+            stops = []
+    if not stops and not problems:
+        raise stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
-            "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop"
+            "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
+            report,
         )
     # A `### To decide` holding nothing but the template's placeholder counts as absent.
     to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
@@ -1150,6 +1206,7 @@ def read_page(parts: dict[str, list[Line]], report: Report) -> Page:
         private,
         currency or DEFAULT_CURRENCY,
         stops,
+        problems,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
         bullets(subs.get(SUB_DECIDED, [])),
         to_decide,
@@ -1316,7 +1373,7 @@ class Converter:
     used: set[str] = field(default_factory=set)
     refused: bool = False  # a price in another currency was left as written
 
-    def convert(self, text: str, line: int) -> Safe | None:
+    def convert(self, text: str, line: int, source: str = "") -> Safe | None:
         match = LEADING_AMOUNT.match(text)
         currency = match.group("currency") if match else None
         if currency == self.base:
@@ -1339,6 +1396,8 @@ class Converter:
             reason = f"'{number}' is not clearly written as 1.234,56"
         elif doubt := unit_doubt(number, text[: match.start("number")], text[match.end() :]):
             reason = doubt
+        elif source_key(source) == source_key(FUEL_SOURCE):
+            reason = "a fuel price that does not say 'per litre' or 'per kg'"
         else:
             try:
                 amount = Decimal(number.replace(".", "").replace(",", "."))
@@ -1535,7 +1594,9 @@ def option_json(
         "price": price,
         "source": source,
         "searched": searched,
-        "converted": fx.convert(price.text, row.line) if fx and price else None,
+        "converted": fx.convert(price.text, row.line, source.text if source else "")
+        if fx and price
+        else None,
         "link": link,
         "link_label": label,
     }
@@ -1618,7 +1679,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
     safe = screener.text(value, "a price", "'price' sub-line dropped, its item stays")
     if safe is None:
         return None
-    match = PRICE_LINE.match(safe.text)
+    match = match_price(safe.text)
     refused = source_refusal(match.group("source").strip() if match else None)
     if match and not refused:
         # As written, addresses and all: the source's own bracket is the line's last.
@@ -1627,7 +1688,7 @@ def price_json(value: Line, screener: Screener, fx: Converter | None = None) -> 
         screener.report.note(value.number, f"'price' sub-line left out, its item stays: {refused}")
         return None
     assert match is not None  # with no match no source can be read, which is refused above
-    converted = fx.convert(safe.text, value.number) if fx else None
+    converted = fx.convert(safe.text, value.number, match.group("source")) if fx else None
     searched = parse_iso(match.group("date"))
     if searched is None:
         screener.report.note(value.number, "the price line's date does not exist, shown as written")
@@ -1659,7 +1720,7 @@ def days_json(
 ) -> tuple[list[dict], dict]:
     """The screened days, and the trip's screened header fields."""
     report = screener.report
-    parsed = parse(text, report)
+    parsed = parse(text, report, SITE_SECTIONS)
     # The comparisons are the offline page's; the site reads its options with `options_json`.
     trip = screen(replace(parsed, comparisons=()), report).trip
     raw_items = {item.line: item for day in parsed.days for item in day.items}
@@ -1712,21 +1773,15 @@ def days_json(
                     "items": items,
                 }
             )
-    # Only the dates themselves go out: the rest of the Dates line can hold private remarks.
-    found = [parse_iso(d) for d in ISO_DATE.findall(trip.dates.text)]
-    if None in found:
-        report.note(
-            trip.dates.number, "Dates holds a date that does not exist, start and end left out"
-        )
-        found = []
-    elif not found:
-        report.note(trip.dates.number, "Dates holds no yyyy-mm-dd date, the page shows none")
+    if parsed.dates.number and not parsed.dates.text:
+        report.note(parsed.dates.number, "Dates holds no yyyy-mm-dd date, the site shows none")
     header = {
         "title": again(trip.title, "the title"),
         "updated": parse_iso(trip.updated.text),
+        # Only the dates themselves go out: the rest of the line can hold private remarks.
         "dates": {
-            "start": found[0] if found else None,
-            "end": found[-1] if len(found) > 1 else None,
+            "start": trip.when.start if trip.when else None,
+            "end": trip.when.end if trip.when else None,
         },
         "questions": list(trip.questions),
     }
@@ -3040,34 +3095,51 @@ def build(
     report = Report()
     lines = text.splitlines()
     parts = sections(lines)
-    page = read_page(parts, report)
-    travellers = next(
-        (line for line in parts.get("Basics", []) if line.text.startswith("- **Travellers:**")),
-        None,
-    )
-    travellers_text = clean(travellers.text.split(":**", 1)[1]) if travellers else ""
+    if SECTION_PAGE not in parts:  # `read_page` stops the run, and says what these say
+        check_sections(lines, SITE_SECTIONS, report)
+    _, problems = read_plan(lines, Report())  # `days_json` reads it again, with the report
+    try:
+        page = read_page(lines, parts, report)
+    except (PageMissing, CurrencyUnknown) as error:
+        if problems:  # everything to fix is said in one run
+            raise Unreadable([*problems, (0, str(error))]) from error
+        raise
+    basics = read_basics(parts)
+    travellers = basics.fields[FIELD_TRAVELLERS]
     # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
     # written as a sentence it gives words that are not names, so then only without that list.
-    listed = traveller_names(travellers_text)
-    if not (";" in travellers_text or not page.private_words):
-        listed = ()
+    # Each line is read on its own: a `;` in one says nothing of the other.
+    listed = tuple(
+        name
+        for line in travellers
+        if ";" in line.text or not page.private_words
+        for name in traveller_names(line.text)
+    )
     names = tuple(dict.fromkeys(page.private_words + listed))
     if names:
         report.notes.append(f"names checked for: {', '.join(names)}")
-    else:
-        unnamed = (
-            "no traveller's name found in Travellers and Private words is empty, "
-            "so no text is checked for one"
-        )
-        if travellers:
-            report.warn(travellers.number, unnamed)
+    # A `Travellers` that is not read is approved by the owner, never passed over in silence:
+    # the check for names is weaker than it looks.
+    if problem := basics.problem(FIELD_TRAVELLERS):
+        said = f"{problem}: "
+        if problem.fault is FieldFault.REPEATED:
+            said += "the names of all are checked for" if names else "no name was found in them"
         else:
-            report.warnings.append(unnamed)
+            said += "no name is read from it"
+        if not names:
+            said += ", and Private words is empty, so no text is checked for a traveller's name"
+        report.warnings.append(f"line {problem.line}: {said}" if problem.line else said)
+    elif not names:
+        report.warn(
+            travellers[0].number,
+            "no traveller's name found in Travellers and Private words is empty, "
+            "so no text is checked for one",
+        )
     screener = Screener(report, names)
 
-    stops = parse_stops(page.stops, screener)
-    if not stops:
-        raise PageMissing("no stop in '### Stops' passed the checks: see the report")
+    stops, wrong_stops = parse_stops(page.stops, screener)
+    if problems := [*problems, *page.problems, *wrong_stops]:
+        raise Unreadable(problems)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None
     days, header = days_json(text, stops, screener, fx)
@@ -3276,8 +3348,10 @@ def main(argv: list[str] | None = None) -> int:
         VotesUnreadable,
         RatesUnreadable,
         CurrencyUnknown,
+        Unreadable,
     ) as error:
-        print(f"trip-site: {error}", file=sys.stderr)
+        print(f"trip-site: nothing written: {error}", file=sys.stderr)
+        warn_old((data_path, args.html_out or default_paths(args.trip)[0]), "trip-site")
         return 2
     try:
         outputs = [(data_path, document.encode("utf-8"))]

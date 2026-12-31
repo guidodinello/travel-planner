@@ -80,6 +80,11 @@ One line per item: an optional time, a kind in brackets (`flight`, `lodging`, `c
 puts an item with a `place:` on the map; every other item becomes a note on its day.
 `checkout:` goes on a `lodging` item with a `place:`: the day you leave it. The last stay needs
 it; the others end at the next stay unless it says otherwise.
+This section is read whole or nothing is made: a line written another way stops the scripts, and
+so does a part of a plan in any other section. A line with one or two hashes ends it. To keep a
+discarded plan (a "Plan B"), put it in another section as plain text: no heading that starts with
+a day or a date, no kind in brackets, and no line that starts with `- price:`, `- link:`,
+`- note:`, `- place:` or `- checkout:`.
 
 ### Day 1, <yyyy-mm-dd>
 
@@ -162,6 +167,8 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   `right`, `top` or `bottom` puts the name on that side instead of the automatic one. A stop's id
   on the site is its name in lowercase without accents (`sao-paulo`): renaming a stop changes it.
   It stays the same while the name is unique; a repeated name gets `-2`, `-3` in table order.
+  A row that cannot be used (no name, or a bad `Arrive`, `By` or `Coordinates`) stops the script,
+  and so does a heading inside the table: the days of that stop would show under another.
 - Waypoints: unnumbered dots. `Kind` is `airport`, `via` or `visit`. For an `airport`, `Between`
   names a flight (`ida`, `vuelta`): airports with the same name, in table order, make one flight
   on the globe. For a `via`, `Between` is `<stop> > <stop>`: the leg between those stops passes

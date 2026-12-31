@@ -4,6 +4,7 @@ Every trip here is invented. Nothing reaches the network: the server is a record
 """
 
 import json
+import re
 from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
@@ -1159,3 +1160,151 @@ def test_the_file_is_saved_as_uncertain_before_a_call_and_with_its_result_after(
     with suppress(SyncRefused):
         apply(plan, state, server, save, lambda _: None)
     assert [statuses[-1] for statuses in saved[-2:]] == [Sent.UNCERTAIN, result]
+
+
+# ---------------------------------------------------------------- what the trip file says and
+# the script cannot read
+
+ONE_DAY = "### Day 1, 2027-05-01\n- 10:00 [activity] Paseo\n"
+
+
+def test_a_mistyped_destination_field_is_named_when_the_sync_is_refused(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination**: Porto, Portugal\n"
+    trip.write_text(oporto("", basics=basics), encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    err = capsys.readouterr().err
+    assert "no destination for Wanderlog" in err
+    assert "line 8: not read: it looks like the 'Wanderlog destination' field" in err
+
+
+def test_a_destination_written_twice_is_reported_and_the_first_is_used():
+    report = Report()
+    basics = "- **Wanderlog destination:** Porto, Portugal\n- **Wanderlog destination:** Lisbon\n"
+
+    plan = build_plan(oporto("", basics=basics), report)
+
+    assert plan.create.arguments["destination"] == "Porto, Portugal"
+    [note] = [n for n in report.notes if "Wanderlog destination" in n]
+    assert note.startswith("line 9:") and note.endswith("the first one is used")
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "2027-05-01 or 2027-05-02 to 2027-05-06",
+        "2027-05-06 to 2027-05-01",
+        "2027-05-01 to 2027-05-32",
+        "2027-05-01",
+    ],
+)
+def test_dates_that_are_not_understood_are_refused(written):
+    text = oporto(ONE_DAY).replace("2027-05-01 to 2027-05-06 (fixed)", written)
+
+    with pytest.raises(SyncRefused, match="`Dates` under Basics needs two dates"):
+        build_plan(text, Report())
+
+
+def test_the_refusal_comes_with_the_line_that_says_what_is_wrong_with_the_dates(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    text = oporto(ONE_DAY, basics=basics).replace("2027-05-01 to", "2027-05-01 or 2027-05-02 to")
+    trip.write_text(text, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    assert "line 7: Dates is not understood" in capsys.readouterr().err
+
+
+def test_a_date_in_a_remark_changes_nothing_that_is_sent():
+    plain, remark = (
+        build_plan(oporto(ONE_DAY).replace("(fixed)", note), Report())
+        for note in ("(fixed)", "(fixed on 2026-12-01)")
+    )
+
+    assert plain == remark
+
+
+PASEO = "- 10:00 [activity] Paseo"
+UNREAD_DAY_PLANS = {
+    "a mistyped day": (PASEO, f"#### Day 2, 2027-05-02\n{PASEO}"),
+    "two hashes": (PASEO, f"## Day 2, 2027-05-02\n{PASEO}"),
+    "another bullet": (PASEO, "* 10:00 [activity] Paseo"),
+    "a mistyped sub-line": ("  - place: Mirador", "  * place: Mirador"),
+    "a remark": (PASEO, f"Una idea suelta.\n{PASEO}"),
+    "a placeholder": (PASEO, f"{PASEO} <a confirmar>"),
+    "no first day": ("### Day 1, 2027-05-01\n", ""),
+    "the section": ("## Day by day", "## Day by Day"),
+    "no section": ("## Day by day", "## Otra cosa"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("old, new", UNREAD_DAY_PLANS.values(), ids=UNREAD_DAY_PLANS)
+def test_a_synced_trip_with_a_line_that_cannot_be_read_sends_nothing(
+    tmp_path, monkeypatch, capsys, old, new
+):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    text = oporto(SYNCED_DAY, basics=basics)
+    assert old in text
+    trip.write_text(text.replace(old, new, 1), encoding="utf-8")
+    state = trip.with_suffix(".wanderlog.json")
+    state.write_text(SYNCED_STATE, encoding="utf-8")
+
+    def no_server():
+        raise AssertionError("the server was started")
+
+    monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
+
+    for options in ([], ["--apply"]):
+        assert main([str(trip), *options]) == 2
+        out, err = capsys.readouterr()
+        assert "refused, nothing sent" in err and out == ""  # no list of what to delete by hand
+        assert re.search(r"lines? \d+", err)
+    assert state.read_text(encoding="utf-8") == SYNCED_STATE
+
+
+def test_a_mistyped_day_is_what_is_said_and_not_the_checkout_it_hides(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    other = "- [lodging] Otro\n  - place: Hotel Inventado Dos\n"
+    days = f"{ONE_STAY}### Day 2, 2027-05-02\n- [bus] Uno\n### Day 3: 2027-05-03\n{other}"
+    trip.write_text(oporto(days), encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    err = capsys.readouterr().err
+    assert "line 15: not read as a day" in err and "the last stay needs" not in err
+
+
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_plan_that_is_still_the_templates_is_refused(tmp_path, capsys, synced):
+    template = (REPO / "trips" / "_template.md").read_text(encoding="utf-8")
+    day = template[template.index("### Day 1, <") : template.index("## Research notes")]
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    trip.write_text(oporto(day, basics=basics), encoding="utf-8")
+    if synced:
+        trip.with_suffix(".wanderlog.json").write_text(SYNCED_STATE, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    out, err = capsys.readouterr()
+    assert out == "" and "is still the template's" in err
+
+
+def test_a_file_with_no_day_plan_is_refused():
+    text = oporto(ONE_DAY)
+    text = text[: text.index("## Day by day")] + "## Research notes\n"
+
+    with pytest.raises(SyncRefused, match="the file has no '## Day by day' section"):
+        build_plan(text, Report())
+
+
+@pytest.mark.parametrize("heading", ["# Wanderlog", "##Tips"])
+def test_a_section_name_above_the_wanderlog_link_does_not_hide_the_trip_already_made(heading):
+    link = "- Link: https://wanderlog.com/view/inventado/oporto\n"
+    text = oporto(ONE_DAY) + f"\n## Wanderlog\n\n{heading}\n\n{link}"
+
+    assert linked_already(text) == "https://wanderlog.com/view/inventado/oporto"
