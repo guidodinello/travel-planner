@@ -270,13 +270,11 @@ from trip_page import (
     CURRENCIES,
     EXPECTED_SECTIONS,
     FIELD_TRAVELLERS,
-    HEADING2,
     HEADING3,
     LINK_PARAMETER_WORDS,
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
-    SECTIONS,
     TEXT_RULES,
     URL,
     Columns,
@@ -293,6 +291,8 @@ from trip_page import (
     clean,
     first_url,
     fold,
+    is_row,
+    is_rule,
     link_label,
     match_price,
     output_refusal,
@@ -302,6 +302,7 @@ from trip_page import (
     read_basics,
     read_plan,
     read_tables,
+    row_cells,
     screen,
     screen_link,
     screen_text,
@@ -1088,23 +1089,22 @@ def read_currency(line: Line) -> str | None:
 
 
 def after_stops(lines: list[str], start: int) -> list[Problem]:
-    """The heading right after "Stops", which starts at `start`, if the template does not have it
-    or it cuts the table: the rows under it would be lost, and their days would show under the
-    stop above."""
-    for number, raw in enumerate(lines[start:], start=start + 1):
-        if not ANY_HEADING.match(raw):
-            continue
-        section, sub = HEADING2.match(raw), HEADING3.match(raw)
-        known = (section and section[1] in SECTIONS) or (
-            sub and (sub[1] in PAGE_HEADINGS or SUB_VOTE.match(sub[1]))
-        )
-        below = [line for line in lines[number:] if line.strip()][:2]
-        cuts = bool(read_tables([Line(line, 0) for line in below])[1])  # rows with no header
-        if known and not cuts:
-            return []
-        why = f"a heading inside '### {SUB_STOPS}': move it below the table, under another one"
-        return [(number, why)]
-    return []
+    """Every heading inside "Stops", which starts at `start`: those above the next `|` lines, when
+    these have no `|---|` line under their first one. Such rows are of the table above, and would
+    be lost, with their days shown under the stop before. Below a second heading they can be
+    another section's bad table: there, only a row as wide as the stops' counts."""
+    body = [Line(raw, number) for number, raw in enumerate(lines[start:], start=start + 1)]
+    first = next((at for at, line in enumerate(body) if ANY_HEADING.match(line.text)), len(body))
+    row = next((at for at in range(first, len(body)) if is_row(body[at].text)), len(body))
+    under = body[row + 1 : row + 2]
+    if row == len(body) or any(is_row(line.text) and is_rule(line) for line in under):
+        return []
+    headings = [line for line in body[first:row] if ANY_HEADING.match(line.text)]
+    widths = {len(row_cells(line)) for line in body[:first] if is_row(line.text)}
+    if len(headings) > 1 and len(row_cells(body[row])) not in widths:
+        return []
+    why = f"a heading inside '### {SUB_STOPS}': move it below the table, under another one"
+    return [(line.number, why) for line in headings]
 
 
 def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) -> Page:
@@ -3351,7 +3351,7 @@ def main(argv: list[str] | None = None) -> int:
         Unreadable,
     ) as error:
         print(f"trip-site: nothing written: {error}", file=sys.stderr)
-        warn_old(filter(None, (data_path, page_path)), "trip-site")
+        warn_old((data_path, args.html_out or default_paths(args.trip)[0]), "trip-site")
         return 2
     try:
         outputs = [(data_path, document.encode("utf-8"))]

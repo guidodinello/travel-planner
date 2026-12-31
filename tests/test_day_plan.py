@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from trip_page import SECTIONS, Item, Report, Trip, Unreadable, build, main, parse
+from trip_page import SECTIONS, TEMPLATE_DAY, Item, Report, Trip, Unreadable, build, main, parse
 
 FIXTURES = [
     path
@@ -823,26 +823,49 @@ def test_the_untouched_template_gives_one_line_for_its_day():
     assert not [note for note in report.notes if "Day" in note or "first day" in note]
 
 
-TEMPLATE_DAY = "### Day 1, <yyyy-mm-dd>"
+TEMPLATE_HEADING = "### Day 1, <yyyy-mm-dd>"
+
+
+def test_the_templates_day_is_the_one_the_reader_knows():
+    template = (Path(__file__).parents[1] / "trips" / "_template.md").read_text(encoding="utf-8")
+    day = template[template.index(TEMPLATE_HEADING) : template.index("## Research notes")]
+
+    assert {line for line in day.splitlines() if line} == TEMPLATE_DAY
+
+
+@pytest.mark.parametrize(
+    "day",
+    [
+        "### Day 1, <2027-05-01>\n\n- <09:00> [flight] TP123\n  - price: <90 EUR>",
+        "### Day 1, <fecha>\n\n- <hora> [flight] TP123",
+        "### Day 1, <yyyy-mm-dd>\n\n- <09:00> [flight] TP123",
+        "### Day 1, <yyyy-mm-dd>\n\n- <HH:MM or HH:MM-HH:MM> [flight] TP123",
+        "### Day 1, <yyyy-mm-dd>\n\n- <HH:MM or HH:MM-HH:MM> [<kind>] TP123",
+    ],
+)
+def test_a_day_filled_in_and_left_in_brackets_is_not_the_templates(day):
+    text = PLAN[: PLAN.index("### Day 1")] + f"{day}\n\n## Flights\n"
+
+    assert number_of(text, day.splitlines()[0]) in refused(text)
 
 
 def test_a_day_of_the_template_half_filled_in_stops_the_run():
     template = (Path(__file__).parents[1] / "trips" / "_template.md").read_text(encoding="utf-8")
     item = "- <HH:MM or HH:MM-HH:MM> [<kind>] <what and where>"
-    assert TEMPLATE_DAY in template and item in template
+    assert TEMPLATE_HEADING in template and item in template
 
     filled = template.replace(item, "- 10:00 [bus] Traslado")
-    assert number_of(filled, TEMPLATE_DAY) in refused(filled)
-    loose = template.replace(TEMPLATE_DAY, "### Day 1, <fecha>").replace(
+    assert number_of(filled, TEMPLATE_HEADING) in refused(filled)
+    loose = template.replace(TEMPLATE_HEADING, "### Day 1, <fecha>").replace(
         item, "- 10:00 [flight] TP123 <confirmar>"
     )
     assert refused(loose)
-    dated = template.replace(TEMPLATE_DAY, "### Day 1, 2027-05-01")
+    dated = template.replace(TEMPLATE_HEADING, "### Day 1, 2027-05-01")
     assert refused(dated)[0] == number_of(dated, item)
     below = template.replace(
-        TEMPLATE_DAY, f"### Day 1, 2027-05-01\n\n- [bus] Uno\n\n{TEMPLATE_DAY}"
+        TEMPLATE_HEADING, f"### Day 1, 2027-05-01\n\n- [bus] Uno\n\n{TEMPLATE_HEADING}"
     )
-    assert number_of(below, TEMPLATE_DAY) in refused(below)
+    assert number_of(below, TEMPLATE_HEADING) in refused(below)
 
 
 @pytest.mark.parametrize(

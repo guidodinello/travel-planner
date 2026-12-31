@@ -407,8 +407,18 @@ ITEM_OUTSIDE = re.compile(
     r"\s*(?:[-*+]|#{1,2})\s*(?P<time>\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*)?\[(?P<kind>[^\[\]]*)\]"
 )
 SUB_OUTSIDE = re.compile(rf"(?:\s+-\s+|\s*#{{1,2}}(?!#)\W*)(?:{'|'.join(Sub)}):", re.IGNORECASE)
-# A line of the template's own day, not filled in yet.
-UNTOUCHED = re.compile(r"(?:### Day \d+, |- |  - \w+: )<")
+# The day of trips/_template.md, not filled in yet (a test compares them).
+TEMPLATE_DAY = frozenset(
+    {
+        "### Day 1, <yyyy-mm-dd>",
+        "- <HH:MM or HH:MM-HH:MM> [<kind>] <what and where>",
+        "  - price: <price line: amount, currency (source, searched yyyy-mm-dd)>",
+        "  - link: <source link>",
+        "  - place: <name of the place on the map, only if it is one>",
+        "  - checkout: <yyyy-mm-dd, on a lodging item: the day you leave>",
+        "  - note: <anything a reader should know>",
+    }
+)
 BLANK = re.compile(r"\s*(?:-{3,}\s*)?")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
 # A markdown link's address may hold one level of parentheses: .../wiki/Sintra_(Portugal).
@@ -694,6 +704,16 @@ class Table:
     rows: list[tuple[int, list[str]]]  # from the third line on: the line and its cells
 
 
+def row_cells(line: Line) -> list[str]:
+    # One `|` on each side and no more: `| a ||` ends in an empty cell.
+    inner = line.text.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in inner.split("|")]
+
+
+def is_rule(line: Line) -> bool:
+    return all(map(TABLE_RULE.match, row_cells(line)))
+
+
 NO_PIPE = (
     "a line with a '|' that does not start with one: the table that touches it is left out whole. "
     "Start a row with '|', and leave an empty line around a text"
@@ -709,15 +729,6 @@ def quotable(text: str) -> bool:
 def read_tables(body: list[Line], quote: bool = False) -> tuple[list[Table], list[Problem]]:
     """Every run of `|` lines in `body`, each with its own header row, and the lines left out:
     with `quote`, a row by its first cell."""
-
-    def cells(line: Line) -> list[str]:
-        # One `|` on each side and no more: `| a ||` ends in an empty cell.
-        inner = line.text.strip().removeprefix("|").removesuffix("|")
-        return [cell.strip() for cell in inner.split("|")]
-
-    def is_rule(line: Line) -> bool:
-        return all(map(TABLE_RULE.match, cells(line)))
-
     tables = []
     lost: list[Problem] = []
     for piped, lines in itertools.groupby(body, lambda line: "|" in line.text):
@@ -731,14 +742,14 @@ def read_tables(body: list[Line], quote: bool = False) -> tuple[list[Table], lis
             why = "a table with no header above its '|---|' line: left out whole"
             lost.append((run[0].number, why))
             continue
-        table = Table(run[0].number, cells(run[0]), [])
+        table = Table(run[0].number, row_cells(run[0]), [])
         if not any(map(is_rule, run[1:2])) and any(map(clean, table.header)):
             why = (
                 "a table with no '|---|' line under its header: its first row is not read. "
                 "An empty line inside a table also cuts it in two"
             )
             lost.append((table.line, why))
-        for number, row in ((line.number, cells(line)) for line in run[2:]):
+        for number, row in ((line.number, row_cells(line)) for line in run[2:]):
             if len(row) == len(table.header):
                 table.rows.append((number, row))
             elif any(row):
@@ -1013,7 +1024,7 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
     problems = outside_plan(lines, plan, report)
     plan = [line for line in plan if not BLANK.fullmatch(line.text)]
     start = next((at for at, line in enumerate(plan) if HEADING3.match(line.text)), len(plan))
-    if plan[start:] and all(UNTOUCHED.match(line.text) for line in plan[start:]):
+    if plan[start:] and all(line.text in TEMPLATE_DAY for line in plan[start:]):
         report.note(plan[start].number, LEFTOVER)  # the template's own day: no plan yet
         plan = plan[:start]
 

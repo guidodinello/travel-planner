@@ -3671,6 +3671,76 @@ def test_a_file_with_no_page_section_says_what_is_wrong_with_its_plan_too(atlas)
         build(text, atlas)
 
 
+WAYPOINT_TABLE = """| Place | Coordinates | Kind | Between |
+|---|---|---|---|
+| Belém | 38.69, -9.21 | visit | |
+"""
+
+
+@pytest.mark.parametrize(
+    "below",
+    [
+        "",
+        f"### Waypoints\n\nAeropuertos y visitas.\n\n{WAYPOINT_TABLE}",
+        f"### Waypoints\n\nUna línea.\nOtra: ida | vuelta\n\nY otra.\n\n{WAYPOINT_TABLE}",
+        "## Plan B (descartado)\n\nEl segundo día, el ferry de las diez.\n",
+        f"## Plan B (descartado)\n\nOtros lugares.\n\n{WAYPOINT_TABLE}",
+        "### Decided\n\n- auto\n- tren\n",
+        "## Lodging\n\nHotel.\n\n## Research notes\n\n| a | b | c |\n| 1 | 2 | 3 |\n",
+        "### Norte\n\nTexto.\n",
+    ],
+)
+def test_a_heading_below_the_whole_stops_table_never_stops_the_site(atlas, below):
+    text = trip(SIX_STOPS, days=IN_PORTO).partition("\n### Waypoints")[0]
+    data, _ = run(f"{text}\n{below}", atlas)
+
+    assert [stop["id"] for stop in data["stops"]] == ["lisboa", "sintra", "porto"]
+    assert data["days"][0]["stop"] == "porto"
+
+
+@pytest.mark.parametrize(
+    "heading", ["### Decided", "### Waypoints", "## Lodging", "## Plan B", "# X"]
+)
+@pytest.mark.parametrize(
+    "between", ["", "\n", "\n- auto\n- tren\n\n", "\nUna.\n\nDos.\n\nTres.\n\n"]
+)
+def test_a_heading_with_a_row_of_the_stops_below_it_stops_the_site(atlas, heading, between):
+    text = trip(SIX_STOPS, days=IN_PORTO).replace(PORTO, f"{heading}\n{between}{PORTO}")
+
+    number = text.splitlines().index(heading) + 1
+    with pytest.raises(Unreadable, match=f"line {number}: a heading inside '### Stops'"):
+        build(text, atlas)
+
+
+@pytest.mark.parametrize("text", ["", "Una línea.\n\n"])
+@pytest.mark.parametrize(
+    "headings", [("### Norte", "### Sur"), ("### Decided", "### Waypoints"), ("# X", "## Lodging")]
+)
+def test_every_heading_above_a_row_of_the_stops_is_named_in_one_run(atlas, headings, text):
+    between = "".join(f"{heading}\n\n{text}" for heading in headings)
+    text = trip(SIX_STOPS, days=IN_PORTO).replace(PORTO, f"{between}{PORTO}")
+
+    with pytest.raises(Unreadable) as error:
+        build(text, atlas)
+    lines = text.splitlines()
+    assert [number for number, _ in error.value.problems] == [lines.index(h) + 1 for h in headings]
+
+
+@pytest.mark.parametrize("options", [[], ["--json"], ["--check"], ["--check", "--json"]])
+def test_a_refused_run_names_every_file_of_an_earlier_one(atlas, tmp_path, capsys, options):
+    file = tmp_path / "x.md"
+    file.write_text(trip(LISBOA_STOP, days="* [bus] Otro\n"), encoding="utf-8")
+    page, data, *_ = default_paths(file)
+    for old in (page, data):
+        old.write_text("old", encoding="utf-8")
+
+    assert main([str(file), "--atlas", str(atlas), *options]) == 2
+
+    err = capsys.readouterr().err
+    for old in (page, data):
+        assert f"{old} is from an earlier run" in err and old.read_text(encoding="utf-8") == "old"
+
+
 @pytest.mark.parametrize("hashes", ["#", "##", "###", "####"])
 @pytest.mark.parametrize(
     "name", ["Norte", "Decided", "Waypoints", "Stops", "Vote norte", "Lodging", "Tips", "Page"]

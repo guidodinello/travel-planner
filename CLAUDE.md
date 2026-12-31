@@ -415,8 +415,9 @@ be written into a trip file. Its usage policy is linked in the registry.
   its link, never inside the text (the trip site removes addresses from free text). In "Day by
   day": a `note:` such as `Linea 1 Napoli P. Garibaldi 09:33 a Sorrento 10:45, EAV,
   2027-03-10 (Transitous, read 2026-12-16)` and a `link: https://transitous.org/sources/`
-  sub-line. In a "Transport" row: Source `Transitous`, the Searched date and that link in the
-  Link column.
+  sub-line. An item takes one `link:`: when the leg also has an offer's price and link, write two
+  items, one for each. In a "Transport" row: Source `Transitous`, the Searched date and that link
+  in the Link column.
 - Its policy allows open-source, non-commercial, low-volume use: one `find_place` per place and
   one `plan_journey` per question. Never a sweep over times, dates or places.
 - Send it places and a time, nothing about the traveller. Its User-Agent carries the project's
