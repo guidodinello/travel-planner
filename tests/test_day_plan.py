@@ -239,6 +239,13 @@ def test_the_last_item_with_no_kind_written_another_way_is_never_lost_unsaid(ite
                 assert content(trip) == whole or named or kept, start  # kept as a remark
 
 
+@pytest.mark.parametrize("mark", ["* ", "+ ", "-", "1. ", ""])
+def test_the_lines_under_an_item_that_is_not_read_are_not_named_as_the_item_aboves(mark):
+    text = PLAN.replace("- 18:00 [car] Vuelta", f"{mark}18:00 [car] Vuelta")
+
+    assert refused(text) == [number_of(text, f"{mark}18:00 [car] Vuelta")]
+
+
 def test_a_day_with_no_item_is_left_out_and_said():
     text = PLAN.replace("## Flights", "### Day 4, 2027-05-04\n\n## Flights")
     trip, report = read(text)

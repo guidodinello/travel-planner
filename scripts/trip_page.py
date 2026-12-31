@@ -1040,8 +1040,9 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
         items = days[-1][1]
         if why := why_unread(text, bool(items)):
             problems.append((number, why))
-        if item := ITEM.match(text):  # one that is not read has the lines under it all the same
-            items.append((Line(item[1], number), []))
+        item = ITEM.match(text)
+        if item or (why and not text[0].isspace()):  # the lines under one not read are its own
+            items.append((Line(item[1] if item else text, number), []))
             indent = ""
         elif not why and (sub := SUB_LINE.match(text)):
             indent = indent or sub[1]
