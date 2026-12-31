@@ -90,11 +90,14 @@ PRIVATE_MISSING = "no reading"
 # Every key a declaration file may hold. Any other stops the run: a typo in a key is
 # otherwise ignored, and a mistyped private flag writes what must not be stored.
 PRIVATE_FLAGS = ("price_private", "reading_private")
+# The keys only `extract` looks at: a source read by `values` would ignore them.
+PRICE_KEYS = frozenset(
+    {"results", "offers", "price", "price_is_text", "price_scale", "price_covers", "only"}
+    | {"answer_in", "item_currency", "root_currency", "stops", "stops_from_legs"}
+)
 # What `by_kind` may set for one kind of question; the top level also takes the last three.
-KIND_KEYS = frozenset(
-    {"server", "tool", "arguments", "translate", "then", "answer_in", "only", "values"}
-    | {"results", "offers", "price", "price_is_text", "price_scale", "price_covers"}
-    | {"item_currency", "root_currency", "stops", "stops_from_legs", *PRIVATE_FLAGS}
+KIND_KEYS = PRICE_KEYS | frozenset(
+    {"server", "tool", "arguments", "translate", "then", "values", *PRIVATE_FLAGS}
 )
 SOURCE_KEYS = KIND_KEYS | {"by_kind", "max_runs", "vendor_hosted"}
 VALUE_KEYS = frozenset({"path", "pattern", "answers", "scale", "digits", "unit"})
@@ -679,6 +682,9 @@ def render(
 
 def check_reading(where: str, spec: dict[str, Any]) -> None:
     """Check one of the ways a source is read (`read_as`)."""
+    if "values" in spec and (ignored := sorted(PRICE_KEYS & set(spec))):
+        names = ", ".join(f"`{key}`" for key in ignored)
+        raise BadDeclaration(f"{where}: read by `values`, which ignores {names}")
     for name, how in spec.get("values", {}).items():
         check_keys(f"{where}, values.{name}", how, VALUE_KEYS)
     if "only" in spec:
@@ -699,6 +705,12 @@ def check_reading(where: str, spec: dict[str, Any]) -> None:
         )
 
 
+def holds_private_flag(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(flag in value for flag in PRIVATE_FLAGS) or holds_private_flag([*value.values()])
+    return isinstance(value, list) and any(map(holds_private_flag, value))
+
+
 def check_source(where: str, spec: Any) -> None:
     check_keys(where, spec, SOURCE_KEYS)
     max_runs = spec.get("max_runs", DEFAULT_RUNS)
@@ -706,8 +718,43 @@ def check_source(where: str, spec: Any) -> None:
         raise BadDeclaration(f"{where}: `max_runs` must be a whole number, 1 or more")
     for kind, over in spec.get("by_kind", {}).items():
         check_keys(f"{where}, by_kind {kind}", over, KIND_KEYS)
+    kinds = {f", by_kind {kind}": over for kind, over in spec.get("by_kind", {}).items()}
+    for entry, keys in {"": spec, **kinds}.items():
+        for key, value in keys.items():
+            if key != "by_kind" and holds_private_flag(value):
+                raise BadDeclaration(
+                    f"{where}{entry}, `{key}`: a private flag is only read at the top of a "
+                    "source or of a `by_kind` entry"
+                )
     for kind, merged in read_as(spec).items():
         check_reading(where + kind, merged)
+
+
+def check_names(category: str, questions: list[dict], sources: dict[str, Any]) -> None:
+    """The names the sources and the questions share. One that matches nothing on the other
+    side is ignored: the source shows no result, or is sent the untranslated word."""
+    kinds = {question.get("kind") for question in questions}
+    fields = {field for question in questions for field in question}
+    expected = {name for question in questions for name in question.get("expect", {})}
+    read: set[str] = set()
+    for source, spec in sources.items():
+        ways = read_as(spec).values()
+        values = {name for way in ways for name in way.get("values", {})}
+        translated = {field for way in ways for field in way.get("translate", {})}
+        read |= values
+        for key, names, known, missing in (
+            ("by_kind", set(spec.get("by_kind", {})), kinds, "no question is of that kind"),
+            ("translate", translated, fields, "no question has that field"),
+            ("values", values, expected, "no question expects it"),
+        ):
+            for name in sorted(names - known):
+                raise BadDeclaration(
+                    f"eval/sources/{category}.json, {source}: `{key}` has {name!r}, but {missing}"
+                )
+    for name in sorted(expected - read):
+        raise BadDeclaration(
+            f"eval/questions, {category}: `expect` names {name!r}, which no source reads"
+        )
 
 
 def read_questions(category: str) -> dict[str, Any]:
@@ -736,6 +783,7 @@ def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str, list
     }
     for name, spec in sources.items():
         check_source(f"eval/sources/{category}.json, {name}", spec)
+    check_names(category, questions, sources)
     return (
         questions,
         sources,

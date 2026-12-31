@@ -37,24 +37,55 @@ def inner_run(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
 
 
+FAILED, ERROR = "1 failed", "1 error"  # as pytest's last line says it
+
+
 def one_test(line: str) -> str:
     return f"def test_it():\n    {line}\n"
 
 
 @pytest.mark.parametrize(
-    ("body", "named"),
+    ("body", "named", "outcome"),
     [
-        (one_test("quietly(lambda: socket.create_connection(('192.0.2.1', 80), 1))"), "192.0.2.1"),
-        (one_test("quietly(lambda: socket.socket().connect(('192.0.2.1', 80)))"), "192.0.2.1"),
-        (one_test("quietly(lambda: udp().sendto(b'x', ('192.0.2.1', 9)))"), "192.0.2.1"),
-        (one_test("quietly(lambda: socket.getaddrinfo('nowhere.invalid', 80))"), "nowhere.invalid"),
-        (one_test("quietly(lambda: socket.gethostbyname('nowhere.invalid'))"), "nowhere.invalid"),
-        (one_test("quietly(lambda: socket.gethostbyaddr('192.0.2.1'))"), "192.0.2.1"),
-        (one_test("quietly(lambda: socket.getnameinfo(('192.0.2.1', 80), 0))"), "192.0.2.1"),
-        (one_test("quietly(lambda: subprocess.run(['made-up-program']))"), "made-up-program"),
-        (one_test("quietly(lambda: subprocess.run('true', shell=True))"), "/bin/sh"),
-        (one_test("quietly(lambda: os.system('true'))"), "os.system"),
-        (one_test("quietly(lambda: os.execv('/made-up-program', ['x']))"), "made-up-program"),
+        (
+            one_test("quietly(lambda: socket.create_connection(('192.0.2.1', 80), 1))"),
+            "192.0.2.1",
+            FAILED,
+        ),
+        (
+            one_test("quietly(lambda: socket.socket().connect(('192.0.2.1', 80)))"),
+            "192.0.2.1",
+            FAILED,
+        ),
+        (one_test("quietly(lambda: udp().sendto(b'x', ('192.0.2.1', 9)))"), "192.0.2.1", FAILED),
+        (
+            one_test("quietly(lambda: socket.getaddrinfo('nowhere.invalid', 80))"),
+            "nowhere.invalid",
+            FAILED,
+        ),
+        (
+            one_test("quietly(lambda: socket.gethostbyname('nowhere.invalid'))"),
+            "nowhere.invalid",
+            FAILED,
+        ),
+        (one_test("quietly(lambda: socket.gethostbyaddr('192.0.2.1'))"), "192.0.2.1", FAILED),
+        (
+            one_test("quietly(lambda: socket.getnameinfo(('192.0.2.1', 80), 0))"),
+            "192.0.2.1",
+            FAILED,
+        ),
+        (
+            one_test("quietly(lambda: subprocess.run(['made-up-program']))"),
+            "made-up-program",
+            FAILED,
+        ),
+        (one_test("quietly(lambda: subprocess.run('true', shell=True))"), "/bin/sh", FAILED),
+        (one_test("quietly(lambda: os.system('true'))"), "os.system", FAILED),
+        (
+            one_test("quietly(lambda: os.execv('/made-up-program', ['x']))"),
+            "made-up-program",
+            FAILED,
+        ),
         (
             "def test_it():\n"
             "    reach = lambda: quietly(lambda: socket.gethostbyname('thread.invalid'))\n"
@@ -62,6 +93,7 @@ def one_test(line: str) -> str:
             "    thread.start()\n"
             "    thread.join()\n",
             "thread.invalid",
+            FAILED,
         ),
         (
             "@pytest.fixture(scope='module')\n"
@@ -71,6 +103,7 @@ def one_test(line: str) -> str:
             "def test_it(late):\n"
             "    pass\n",
             "teardown.invalid",
+            ERROR,
         ),
         (
             "@pytest.fixture\n"
@@ -79,9 +112,14 @@ def one_test(line: str) -> str:
             "def test_it(early):\n"
             "    pass\n",
             "setup.invalid",
+            ERROR,
         ),
         # No test to blame: the whole run fails.
-        ("quietly(lambda: socket.gethostbyname('import.invalid'))\n", "import.invalid"),
+        (
+            "quietly(lambda: socket.gethostbyname('import.invalid'))\n",
+            "import.invalid",
+            "no tests ran",
+        ),
     ],
     ids=[
         "http-style connection",
@@ -102,11 +140,12 @@ def one_test(line: str) -> str:
     ],
 )
 def test_a_test_that_reaches_outside_fails_and_names_what_it_reached_for(
-    tmp_path: Path, body: str, named: str
+    tmp_path: Path, body: str, named: str, outcome: str
 ) -> None:
     run = inner_run(tmp_path, body)
 
     assert run.returncode == 1, run.stdout
+    assert outcome in run.stdout.splitlines()[-1], run.stdout  # the test itself, not only the run
     said = run.stdout + run.stderr
     assert "reached outside this machine" in said
     assert named in said

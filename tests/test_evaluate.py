@@ -866,8 +866,12 @@ class Toy:
             "priced": {**common, "results": "flights", "price": "price"},
             "read": {**common, "values": {"minutes": {"path": "minutes"}}},
         }
-        self.question = {"id": "q1", "label": "Q", "origin": "LIS", "expect": {"minutes": [1, 9]}}
-        self.questions = {"intro": [], "questions": [self.question]}
+        shared = {"label": "Q", "origin": "LIS", "expect": {"minutes": [1, 9]}}
+        self.question = {"id": "q1", "kind": "a", **shared}
+        self.questions = {
+            "intro": [],
+            "questions": [self.question, {"id": "q2", "kind": "b", **shared}],
+        }
         self.opened: list[dict] = []
 
     @property
@@ -934,11 +938,6 @@ def test_a_declaration_without_a_typo_is_measured_and_written(toy: Toy) -> None:
         ("priced", {"price_private": ""}, "`price_private` must be true or false"),
         ("priced", {"reading_private": True}, "set `price_private`"),
         ("read", {"price_private": True}, "set `reading_private`"),
-        (
-            "priced",
-            {"reading_private": True, "by_kind": {"a": {"values": {}}, "b": {}}},
-            "by_kind b: declared private",
-        ),
         ("priced", {"by_kind": {"a": {"toool": "t"}}}, "by_kind a: unknown key 'toool'"),
         ("priced", {"by_kind": {"a": {"max_runs": 1}}}, "unknown key 'max_runs'"),
         ("priced", {"by_kind": {"a": {"vendor_hosted": True}}}, "unknown key 'vendor_hosted'"),
@@ -950,6 +949,29 @@ def test_a_declaration_without_a_typo_is_measured_and_written(toy: Toy) -> None:
         ("priced", {"answer_in": "txt"}, "`answer_in`"),
         ("priced", {"price_covers": "week"}, "`price_covers`"),
         ("priced", {"max_runs": 0}, "`max_runs`"),
+        ("read", {"arguments": {"reading_private": True}}, "`arguments`: a private flag"),
+        (
+            "read",
+            {"translate": {"origin": {"reading_private": True}}},
+            "`translate`: a private flag",
+        ),
+        ("read", {"values": {"minutes": {"reading_private": True}}}, "`values`: a private flag"),
+        (
+            "priced",
+            {"then": [{"tool": "t", "arguments": {"all": [{"price_private": True}]}}]},
+            "`then`: a private flag",
+        ),
+        (
+            "priced",
+            {"by_kind": {"a": {"arguments": {"price_private": True}}}},
+            "by_kind a, `arguments`: a private flag",
+        ),
+        ("read", {"values": {"minuts": {"path": "minutes"}}}, "`values` has 'minuts'"),
+        ("read", {"by_kind": {"rout": {}}}, "`by_kind` has 'rout'"),
+        ("read", {"translate": {"orign": {"LIS": "x"}}}, "`translate` has 'orign'"),
+        ("read", {"by_kind": {"a": {"translate": {"orign": {}}}}}, "`translate` has 'orign'"),
+        ("read", {"results": "flights"}, "read by `values`, which ignores `results`"),
+        ("read", {"price_scale": 0.01}, "read by `values`, which ignores `price_scale`"),
     ],
 )
 def test_a_typo_in_a_source_stops_the_run_before_any_call_or_write(
@@ -969,6 +991,7 @@ def test_a_typo_in_a_source_stops_the_run_before_any_call_or_write(
         ("questions", {"note": "x"}, "unknown key 'note'"),
         ("question", {"return_in_day": 3}, "unknown key 'return_in_day'"),
         ("question", {"expect": {"minutes": {"one_off": ["a"]}}}, "unknown key 'one_off'"),
+        ("question", {"expect": {"minuts": [1, 9]}}, "`expect` names 'minuts'"),
     ],
 )
 def test_a_typo_in_the_questions_stops_the_run_before_any_call_or_write(
@@ -979,6 +1002,26 @@ def test_a_typo_in_the_questions_stops_the_run_before_any_call_or_write(
     assert toy.run() == 2
 
     assert said in capsys.readouterr().err
+    toy.assert_nothing_happened()
+
+
+def test_a_kind_read_by_price_under_the_flag_for_readings_stops_the_run(
+    toy: Toy, capsys: pytest.CaptureFixture[str]
+) -> None:
+    toy.sources["priced"] = {
+        "server": "toy-server",
+        "tool": "search",
+        "arguments": {},
+        "reading_private": True,
+        "by_kind": {
+            "a": {"values": {"minutes": {"path": "minutes"}}},
+            "b": {"results": "flights", "price": "price"},
+        },
+    }
+
+    assert toy.run() == 2
+
+    assert "by_kind b: declared private" in capsys.readouterr().err
     toy.assert_nothing_happened()
 
 

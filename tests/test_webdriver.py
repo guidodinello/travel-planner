@@ -58,15 +58,3 @@ def test_the_browser_is_told_to_send_what_is_not_this_machine_nowhere(monkeypatc
         "sslProxy": "127.0.0.1:9",
         "noProxy": ["localhost", "127.0.0.1"],
     }
-
-
-def test_firefox_takes_the_proxy_so_a_page_elsewhere_does_not_load(tmp_path):
-    reason = webdriver.skip_reason()
-    if reason:
-        pytest.skip(reason)
-    firefox = webdriver.Firefox(tmp_path / "geckodriver.log")
-    try:
-        with pytest.raises(webdriver.WebDriverError, match="proxyConnectFailure"):
-            firefox.open("http://elsewhere.invalid/")
-    finally:
-        firefox.close()

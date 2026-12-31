@@ -95,6 +95,8 @@ def options_of(argv: list[str]) -> Options:
         if not (name and equals):
             # By position: what was typed there may be a secret.
             parser.error(f"--env number {number} is not KEY=VALUE")
+    if not args.dir.is_dir():
+        parser.error(f"--dir is not a directory: {args.dir}")
     return Options(
         staged=args.dir.resolve(),
         allow_hosts=tuple(args.allow_host),

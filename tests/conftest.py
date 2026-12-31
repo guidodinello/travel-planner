@@ -5,9 +5,15 @@ test that tried it fails, naming what it reached for: the scripts catch network 
 refusing alone would let such a test pass.
 
 The hook does not reach into another program, so a test may start only the ones in PROGRAMS
-and this Python. Not covered: what a started program does, and the name lookup Python makes
-inside `socket.connect` when it is handed a host name (the connection is still refused).
-Firefox is kept in by a proxy setting, in webdriver.py.
+and this Python. Firefox is kept in by a proxy setting, in webdriver.py.
+
+Not covered:
+- what a started program does, and a `multiprocessing` child under `spawn` or `forkserver`
+  (the defaults on macOS and Linux), which starts without the hook;
+- failing a test whose forked child reaches out, or a test marked `xfail`, which takes the
+  failure as the expected one. The call is refused in both;
+- the name lookup Python makes inside `socket.connect` when it is handed a host name. The
+  connection is still refused.
 """
 
 import ipaddress

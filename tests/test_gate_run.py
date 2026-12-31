@@ -74,3 +74,21 @@ def test_a_bad_argument_is_refused_before_anything_is_created_or_started(
     assert "made-up-secret" not in output.out + output.err
     assert gate.started == []
     assert not gate.recordings.exists()
+
+
+@pytest.mark.parametrize(
+    "make", [lambda path: None, lambda path: path.write_text("x")], ids=["missing", "a file"]
+)
+def test_a_dir_that_is_no_directory_is_refused_before_anything_is_created_or_started(
+    gate: GateRun, capsys: pytest.CaptureFixture[str], make
+) -> None:
+    gate.staged.rmdir()
+    make(gate.staged)
+
+    with pytest.raises(SystemExit) as stopped:
+        gate.run()
+
+    assert stopped.value.code == 2
+    assert "--dir is not a directory" in capsys.readouterr().err
+    assert gate.started == []
+    assert not gate.recordings.exists()
