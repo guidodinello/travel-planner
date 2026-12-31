@@ -562,7 +562,9 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> N
         own = heading.within in OWN_HEADINGS & reads
         if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
             continue
-        if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
+        # "Open questions" is said even where it is not read: under it, a section ends early.
+        cut = heading.cuts or heading.meant == SECTION_QUESTIONS
+        if heading.meant and (heading.meant in reads or (cut and heading.within in reads)):
             report.note(
                 heading.line,
                 f"a heading that is not read, what is under it is left out: it looks like "
@@ -909,7 +911,7 @@ NOT_READ = (
     f"not read as a day, {DAY_FORM}, with a date that exists and nothing after it, nor as an item "
     "or a line of one. Write a remark as '  - note: <text>' under its item"
 )
-ABOVE_THE_DAYS = f"above the first day only text is read: put it under a {DAY_FORM}"
+ABOVE_THE_DAYS = f"above the first day of '## Day by day' is not read: put it under a {DAY_FORM}"
 OTHER_INDENT = "the lines under an item start with the same number of spaces as the first one"
 OUTSIDE = (
     f"a part of a day plan outside '## {SECTION_DAYS}', which ends at the next line with '#' or "

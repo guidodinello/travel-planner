@@ -73,8 +73,8 @@ vote sent by WhatsApp carries a link back to its own subpage (`#votar-<id>`).
      each place visited on a day trip from a stop as a `visit` (a named dot, `Between` empty).
    - `Private words:` always: every traveller's name and any word the family would not want
      public. The report checks it, plus the names after the `;` of `Travellers` (or every
-     capitalised word of `Travellers` while `Private words:` is missing, empty or holds a `<...>`), and lists them all in one
-     line, `names checked for: ...`.
+     capitalised word of `Travellers`, after the `;` if there is one, while `Private words:` is
+     missing, empty or holds a `<...>`), and lists them all in one line, `names checked for: ...`.
    - `Total:`, "Decided", and "To decide" for the questions the family should see. Write them
      in plain Spanish. A leading bold part (`**Auto:** ...`) becomes the card's title.
    - A `Page` cell (and, if useful, `Page note`) on each option row the family should see.

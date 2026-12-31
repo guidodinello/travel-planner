@@ -852,7 +852,7 @@ def test_an_item_with_no_mark_above_the_first_day_stops_the_run(above):
     text = PLAN.replace("### Day 1,", f"{above}\n\n### Day 1,")
 
     assert refused(text) == [number_of(text, above)]
-    with pytest.raises(Unreadable, match="above the first day only text is read"):
+    with pytest.raises(Unreadable, match="above the first day of '## Day by day' is not read"):
         build(text)
 
 

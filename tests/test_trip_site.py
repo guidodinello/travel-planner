@@ -1175,7 +1175,9 @@ def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
 
 
 OWNERS_NOTE = "## Open questions\n\n- [ ] ¿Regalo sorpresa para Berta?\n\n## Page"
-NO_QUESTION = "the site shows no question for the family: write them under '### To decide'"
+NONE_SHOWN = "the site shows no question for the family: "
+NO_QUESTION = NONE_SHOWN + "write them under '### To decide'"
+ONLY_PLACEHOLDERS = "the only names checked for come from a '<...>' or follow a '<'"
 SHOWS_NO_QUESTION = f"{NO_QUESTION}. 'Open questions' are your notes and stay out of it"
 QUESTION_LEFT_OUT = (
     "an open question with a '<...>' in it: left out. Write an address without the '<' and '>'"
@@ -1216,8 +1218,8 @@ def test_the_site_never_reads_the_open_questions(atlas, written):
 
     assert document == without
     assert "sorpresa" not in document + render(document)
-    assert [note for note in report.notes if not note.startswith(NO_QUESTION)] == [
-        note for note in silent.notes if not note.startswith(NO_QUESTION)
+    assert [note for note in report.notes if not note.startswith(NONE_SHOWN)] == [
+        note for note in silent.notes if not note.startswith(NONE_SHOWN)
     ]
     assert report.omitted == silent.omitted and report.warnings == silent.warnings
 
@@ -1380,7 +1382,8 @@ def test_words_from_a_placeholder_are_checked_and_never_pass_for_names(
     _, _, report = public(text, atlas)
 
     assert f"names checked for: {checked}" in report.notes
-    assert "no traveller's name found" in warnings(report)
+    assert ONLY_PLACEHOLDERS in warnings(report)
+    assert "no text is checked" not in warnings(report)
 
 
 @pytest.mark.parametrize("private", ["", "Private words: Ana"])
@@ -4172,3 +4175,112 @@ def test_a_stops_table_with_no_separator_stops_the_page(atlas):
 
     with pytest.raises(Unreadable, match=r"a table with no '\|---\|' line"):
         build(text, atlas)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "## Open Questions\n\n- [ ] nota\n",
+        "## Flights\n\n## Open question\n\n- [ ] nota\n",
+        "## Tips\n\n## Open Questions\n\n- [ ] nota\n",
+    ],
+)
+def test_a_mistyped_open_questions_heading_that_cuts_a_section_is_reported(atlas, tail):
+    _, report = build(trip(LISBOA_STOP) + "\n" + tail, atlas)
+
+    assert [note for note in report.notes if "it looks like '## Open questions'" in note]
+
+
+def test_a_name_behind_a_semicolon_inside_a_placeholder_is_still_checked(atlas):
+    more = "Private words: <names or words, comma-separated>\n\n### Decided\n\n- Vamos con Ana.\n"
+    text = trip(LISBOA_STOP, more=more).replace("2 adultos; Ana y Luis", "<2 adultos; 40> Ana; Bea")
+
+    _, _, report = public(text, atlas)
+
+    assert "names checked for: Bea, Ana" in report.notes
+    assert "traveller's name" in warnings(report)
+
+
+@pytest.mark.parametrize(
+    "travellers", ["<Ana>", "2 adultos\n- **Travellers:** <Ana>"], ids=["once", "twice"]
+)
+def test_a_travellers_warning_never_says_nothing_is_checked_beside_a_checked_name(
+    atlas, travellers
+):
+    text = trip(LISBOA_STOP).replace("2 adultos; Ana y Luis", travellers)
+
+    _, _, report = public(text, atlas)
+
+    said = warnings(report)
+    assert ONLY_PLACEHOLDERS in said
+    assert "is checked for" not in said.replace(ONLY_PLACEHOLDERS, "")
+    assert "no name was found" not in said
+
+
+def test_a_checkbox_under_to_decide_is_a_question_without_its_box(atlas):
+    more = (
+        "### To decide\n\n- [ ] ¿Playa o monte?\n- [] ¿Tren o bus?\n"
+        "- [ ] **Auto:** ¿hace falta?\n- [ ]\n"
+    )
+
+    data, _, _ = public(trip(LISBOA_STOP, more=more), atlas)
+
+    assert data["questions"] == [
+        {"title": None, "text": "¿Playa o monte?"},
+        {"title": None, "text": "¿Tren o bus?"},
+        {"title": "Auto", "text": "¿hace falta?"},
+    ]
+
+
+@pytest.mark.parametrize("done", ["[x] ¿Ya resuelto?", "[X] ¿Ya resuelto?", "[x]"])
+def test_a_question_marked_done_is_left_out_and_said(atlas, done):
+    data, out, report = public(trip(LISBOA_STOP, more=f"### To decide\n\n- {done}\n"), atlas)
+
+    assert data["questions"] == []
+    assert "resuelto" not in out
+    assert [note for note in report.notes if "marked done" in note]
+    assert not [note for note in report.notes if "resuelto" in note]
+
+
+def test_a_link_at_the_start_of_a_question_is_not_a_box(atlas):
+    more = "### To decide\n\n- [x](https://ejemplo.test/) ¿o la otra?\n"
+
+    data, _, report = public(trip(LISBOA_STOP, more=more), atlas)
+
+    assert [card["text"] for card in data["questions"]] == ["x ¿o la otra?"]
+    assert not [note for note in report.notes if "marked done" in note]
+
+
+def test_questions_all_left_out_for_privacy_are_not_asked_to_be_written(atlas):
+    more = "### To decide\n\n- ¿Pagamos con 4111 1111 1111 1111?\n"
+
+    _, report = build(trip(LISBOA_STOP, more=more), atlas)
+
+    notes = "\n".join(report.notes)
+    assert "every one under '### To decide' is left out" in notes
+    assert "write them under" not in notes
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["**Open questions**", "Open questions:", "__Open question__", "**Research notes:**"],
+)
+def test_a_label_named_as_a_section_ends_the_questions_shown(atlas, label):
+    more = (
+        f"### To decide\n\n- ¿Playa o monte?\n\n{label}\n\n- preguntar a la tía\n\n"
+        "### To decide\n\n- ¿Tren o bus?\n"
+    )
+
+    data, out, report = public(trip(LISBOA_STOP, more=more), atlas)
+
+    assert [card["text"] for card in data["questions"]] == ["¿Playa o monte?", "¿Tren o bus?"]
+    assert "preguntar" not in out
+    assert len([note for note in report.notes if "a section's name" in note]) == 1
+
+
+def test_a_label_of_the_owners_own_keeps_the_questions_under_it(atlas):
+    more = "### To decide\n\nPara los chicos:\n\n- ¿Playa o monte?\n"
+
+    data, _, _ = public(trip(LISBOA_STOP, more=more), atlas)
+
+    assert [card["text"] for card in data["questions"]] == ["¿Playa o monte?"]

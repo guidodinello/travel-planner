@@ -238,7 +238,7 @@ one (`###Sintra`, `#### Sintra`) are left out and reported, never read as the st
 
 Names to flag are `Private words:` and the names after the `;` of Basics "Travellers". While a
 `Private words:` line is missing, empty or holds a `<...>`, every capitalised word of
-"Travellers" is one too.
+"Travellers" (after the `;`, if there is one) is one too.
 
 Land paths are clipped to the map's box, so their edges along the box are not coastline: fill
 them, do not stroke them. A label's box is estimated as len(name) x char_width by height, next
@@ -276,6 +276,7 @@ from trip_page import (
     MD_LINK,
     PLACEHOLDER,
     SECTION_QUESTIONS,
+    SECTIONS,
     TEXT_RULES,
     URL,
     Columns,
@@ -290,6 +291,7 @@ from trip_page import (
     check_sections,
     check_tables,
     clean,
+    closest,
     first_url,
     fold,
     is_row,
@@ -356,12 +358,16 @@ REPEATED_HEADINGS = {
     SUB_DECIDED: "both are read",
     SUB_TO_DECIDE: "both are read",
 }
+ONLY_PLACEHOLDERS = "the only names checked for come from a '<...>' or follow a '<'"
+NOBODY_NAMED = ", and Private words names none: no traveller's name is checked for"
 # What is between `<` and `>`, or after a `<` left open: a template's hint, or what the owner left.
 ANGLED = re.compile(r"<([^<>]*)(?:>|$)")
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
 CURRENCY_LINE = re.compile(r"^Currency:\s*(.*)$")
 BULLET = re.compile(r"^- (.*)$")
+# A task box at the start of a bullet, ticked or not. `[x](url)` is a link, not a box.
+CHECKBOX = re.compile(r"^\[\s*([xX])?\s*\](?:\s+|$)")
 COORDINATES = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
 BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
 FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -1015,21 +1021,39 @@ def page_list(
     """The bullets of every `### <name>` of "Page". A line that was written and can't be shown
     is reported."""
     shown: list[Line] = []
-    for line in (line for heading, lines in subsections if heading.text == name for line in lines):
-        if line.text.strip() == TEMPLATE_BULLETS[name]:
+    for heading, lines in subsections:
+        if heading.text != name:
             continue
-        bullet = BULLET.match(line.text)
-        if bullet and clean(bullet.group(1)):
-            shown.append(Line(bullet.group(1).strip(), line.number))
-        elif not any(character.isalnum() for character in line.text):
-            continue  # blank, a lone "-", a rule
-        elif bullet:
-            report.note(line.number, placeholder_left_out(what))
-        else:
-            report.note(
-                line.number,
-                f"a line under '### {name}' that is not read: write it as a bullet, '- ...'",
-            )
+        for line in lines:
+            if line.text.strip() == TEMPLATE_BULLETS[name]:
+                continue
+            bullet = BULLET.match(line.text)
+            text = bullet.group(1).strip() if bullet else ""
+            # "**Open questions**" alone: what follows is that section's, not the family's.
+            label = "" if bullet else line.text.strip(" *_`:")
+            if name == SUB_TO_DECIDE and closest(label, SECTIONS):
+                report.note(
+                    line.number,
+                    f"a line under '### {name}' that reads like a section's name: it and what is "
+                    "below it are left out",
+                )
+                break
+            if name == SUB_TO_DECIDE and (box := CHECKBOX.match(text)):
+                if box.group(1):
+                    report.note(line.number, f"a question under '### {name}' marked done: left out")
+                    continue
+                text = text[box.end() :]
+            if clean(text):
+                shown.append(Line(text, line.number))
+            elif not any(character.isalnum() for character in line.text):
+                continue  # blank, a lone "-", a rule
+            elif bullet:
+                report.note(line.number, placeholder_left_out(what))
+            else:
+                report.note(
+                    line.number,
+                    f"a line under '### {name}' that is not read: write it as a bullet, '- ...'",
+                )
     return shown
 
 
@@ -3172,7 +3196,8 @@ def build(
         if ";" in value or not page.private_filled:
             outside, inside = around_placeholders(value)
             listed += traveller_names(outside)
-            hinted += traveller_names(inside.replace(";", " "))
+            # The value as written too: a `;` inside a `<...>` moves where the names start.
+            hinted += traveller_names(inside.replace(";", " ")) + traveller_names(value)
     names = tuple(dict.fromkeys((*page.private_words, *listed)))
     checked = tuple(dict.fromkeys((*names, *page.private_hints, *hinted)))
     if checked:
@@ -3182,16 +3207,18 @@ def build(
     if problem := basics.problem(FIELD_TRAVELLERS):
         said = f"{problem}: "
         if problem.fault is FieldFault.REPEATED:
-            said += "the names of all are checked for" if names else "no name was found in them"
+            said += "the names of all are checked for" if checked else "no name was found in them"
         else:
             said += "no name is read from it"
         if not names:
-            said += ", and Private words names none: no traveller's name is checked for"
+            said += f", and {ONLY_PLACEHOLDERS}" if checked else NOBODY_NAMED
         report.warnings.append(f"line {problem.line}: {said}" if problem.line else said)
     elif not names:
         report.warn(
             travellers[0].number,
-            "no traveller's name found in Travellers and none in Private words, "
+            ONLY_PLACEHOLDERS
+            if checked
+            else "no traveller's name found in Travellers and none in Private words, "
             "so no text is checked for one",
         )
     screener = Screener(report, checked)
@@ -3218,7 +3245,11 @@ def build(
         if (card := titled(line, screener, "an open question", "open question dropped"))
     ]
     if not questions:
-        said = "the site shows no question for the family: write them under '### To decide'"
+        said = "the site shows no question for the family: " + (
+            "every one under '### To decide' is left out"
+            if page.to_decide
+            else "write them under '### To decide'"
+        )
         if header["has_open_questions"]:
             said += ". 'Open questions' are your notes and stay out of it"
         report.note(0, said)
