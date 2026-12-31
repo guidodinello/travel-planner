@@ -275,7 +275,7 @@ def test_a_redirect_is_refused_not_followed() -> None:
     elsewhere_hit: list[str] = []
 
     class Elsewhere(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             elsewhere_hit.append(self.path)
             self.send_response(200)
             self.end_headers()
@@ -286,7 +286,7 @@ def test_a_redirect_is_refused_not_followed() -> None:
     target = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
 
     class Redirecting(Elsewhere):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self.send_response(302)
             self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
             self.end_headers()

@@ -20,7 +20,9 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import gate_trace
 from mcpclient import McpFailure, StdioSession, call_tool, handshake
@@ -60,7 +62,19 @@ def judge(trace: Path, allow_hosts: list[str], allow_paths: list[str]) -> bool:
     return not problems
 
 
-def main() -> int:
+@dataclass(frozen=True, slots=True)
+class Options:
+    staged: Path
+    allow_hosts: tuple[str, ...]
+    allow_paths: tuple[str, ...]
+    env: tuple[str, ...]
+    tool: str | None
+    arguments: dict[str, Any]
+    command: tuple[str, ...]
+
+
+def options_of(argv: list[str]) -> Options:
+    """The command line, checked whole before anything is created or started."""
     parser = argparse.ArgumentParser(description="First sandboxed run of an MCP server.")
     parser.add_argument("--dir", type=Path, required=True, help="the staged directory")
     parser.add_argument("--allow-host", action="append", default=[], metavar="PATTERN")
@@ -69,12 +83,36 @@ def main() -> int:
     parser.add_argument("--tool", help="the tool to call in the run with the network")
     parser.add_argument("--args", default="{}", help="its arguments, as JSON")
     parser.add_argument("command", nargs="+", help="the server command, after --")
-    options = parser.parse_args()
+    args = parser.parse_args(argv)
+    try:
+        arguments = json.loads(args.args)
+    except ValueError as error:
+        parser.error(f"--args is not JSON: {error}")
+    if not isinstance(arguments, dict):
+        parser.error("--args must be a JSON object")
+    for number, pair in enumerate(args.env, start=1):
+        name, equals, _ = pair.partition("=")
+        if not (name and equals):
+            # By position: what was typed there may be a secret.
+            parser.error(f"--env number {number} is not KEY=VALUE")
+    if not args.dir.is_dir():
+        parser.error(f"--dir is not a directory: {args.dir}")
+    return Options(
+        staged=args.dir.resolve(),
+        allow_hosts=tuple(args.allow_host),
+        allow_paths=tuple(args.allow_path),
+        env=tuple(args.env),
+        tool=args.tool,
+        arguments=arguments,
+        command=tuple(args.command),
+    )
 
-    staged = options.dir.resolve()
+
+def main() -> int:
+    options = options_of(sys.argv[1:])
+    staged = options.staged
     out = staged.with_name(staged.name + ".gate")
     out.mkdir(exist_ok=True)
-    arguments = json.loads(options.args)
     env_flags = [flag for pair in options.env for flag in ("--env", pair)]
 
     passed = True
@@ -96,12 +134,12 @@ def main() -> int:
         ]
         print(f"=== Run: {label}")
         try:
-            print("Server answered: " + converse(command, tool, arguments))
+            print("Server answered: " + converse(command, tool, options.arguments))
         except McpFailure as failure:
             print(f"Server did not answer: {failure}")
             passed = False
         if trace.exists():
-            passed = judge(trace, options.allow_host, options.allow_path) and passed
+            passed = judge(trace, [*options.allow_hosts], [*options.allow_paths]) and passed
         else:
             print("No recording was written.")
             passed = False

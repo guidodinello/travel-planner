@@ -48,6 +48,23 @@ RATE_LIMIT_MAX_WAIT_S = 60
 HTTP_UNAUTHORIZED = 401
 
 
+class BadDeclaration(Exception):
+    """A declaration file (evaluation sources or questions, smoke cases) says something the
+    scripts would ignore. Not an McpFailure: it stops the run, it is not a measurement."""
+
+
+def check_keys(where: str, mapping: Any, known: frozenset[str]) -> None:
+    """Refuse a key that is not in `known`: a mistyped one would be ignored."""
+    if not isinstance(mapping, dict):
+        raise BadDeclaration(f"{where}: not an object")
+    unknown = sorted(set(mapping) - known)
+    if unknown:
+        raise BadDeclaration(
+            f"{where}: unknown key {', '.join(map(repr, unknown))}; "
+            f"known: {', '.join(sorted(known))}"
+        )
+
+
 class McpFailure(Exception):
     """A server could not be started or did not answer usefully. The message says why."""
 
@@ -396,6 +413,15 @@ def from_answer(template: Any, document: Any) -> Any:
     if whole:
         return lookup(document, whole[1])
     return ANSWER_TOKEN.sub(lambda match: str(lookup(document, match[1])), template)
+
+
+# The keys of one step under `then`, which `follow` reads.
+STEP_KEYS = frozenset({"tool", "arguments", "require"})
+
+
+def check_steps(where: str, steps: list[Any]) -> None:
+    for step in steps:
+        check_keys(f"{where}, then", step, STEP_KEYS)
 
 
 def follow(

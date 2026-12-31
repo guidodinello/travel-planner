@@ -9,6 +9,8 @@ each source is asked and where the results sit in its answer). Every server is s
 .mcp.json configures it. Calls go out one at a time with a pause between them: this is a
 handful of searches per site, never a crawl.
 
+A key or a `--only` name this script does not know stops the run before any call.
+
 Writes the raw measurements to eval/results/<category>-<date>.json and the table to
 docs/eval/<category>.md. It calls real services, so it runs on the owner's machine only.
 
@@ -49,8 +51,11 @@ from typing import Any
 from mcpclient import (
     MCP_CONFIG,
     ROOT,
+    BadDeclaration,
     McpFailure,
     call_tool_result,
+    check_keys,
+    check_steps,
     follow,
     handshake,
     lookup,
@@ -81,6 +86,32 @@ OMIT = object()
 PRIVATE_INSIDE = "inside the expected range, value not stored"
 PRIVATE_OUTSIDE = "value not stored"
 PRIVATE_MISSING = "no reading"
+
+# Every key a declaration file may hold. Any other stops the run: a typo in a key is
+# otherwise ignored, and a mistyped private flag writes what must not be stored.
+PRIVATE_FLAGS = ("price_private", "reading_private")
+# The keys only `extract` looks at: a source read by `values` would ignore them.
+PRICE_KEYS = frozenset(
+    {"results", "offers", "price", "price_is_text", "price_scale", "price_covers", "only"}
+    | {"answer_in", "item_currency", "root_currency", "stops", "stops_from_legs"}
+)
+# What `by_kind` may set for one kind of question; the top level also takes the last three.
+KIND_KEYS = PRICE_KEYS | frozenset(
+    {"server", "tool", "arguments", "translate", "then", "values", *PRIVATE_FLAGS}
+)
+SOURCE_KEYS = KIND_KEYS | {"by_kind", "max_runs", "vendor_hosted"}
+VALUE_KEYS = frozenset({"path", "pattern", "answers", "scale", "digits", "unit"})
+ONLY_KEYS = frozenset({"path", "matches"})
+QUESTIONS_KEYS = frozenset({"_readme", "intro", "notes", "questions", "questions_from"})
+ANSWER_KEYS = frozenset({"one_of"})
+# A new field in a question goes here too.
+QUESTION_FIELDS = frozenset(
+    {"id", "label", "kind", "expect", "adults", "amount", "city", "location", "place", "mode"}
+    | {"from", "to", "origin", "destination", "destination_three", "iata", "latitude"}
+    | {"longitude", "origin_station_it", "destination_station_it", "passport", "passport_three"}
+    | {"depart_in_days", "return_in_days", "checkin_in_days", "checkout_in_days"}
+    | {"pickup_in_days", "dropoff_in_days", "history_days"}
+)
 
 
 class AnswerIn(StrEnum):
@@ -225,6 +256,13 @@ def in_source_words(question: dict[str, Any], spec: dict[str, Any]) -> dict[str,
         field: words.get(field, {}).get(value, value) if isinstance(value, str) else value
         for field, value in question.items()
     }
+
+
+def read_as(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each way `measure` can read a source: as it is, or with one kind's keys over it."""
+    if "by_kind" not in spec:
+        return {"": spec}
+    return {f", by_kind {kind}": {**spec, **over} for kind, over in spec["by_kind"].items()}
 
 
 def for_question(spec: dict[str, Any], question: dict[str, Any]) -> dict[str, Any]:
@@ -642,16 +680,110 @@ def render(
     return "\n".join(lines) + "\n"
 
 
-def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
+def check_reading(where: str, spec: dict[str, Any]) -> None:
+    """Check one of the ways a source is read (`read_as`)."""
+    if "values" in spec and (ignored := sorted(PRICE_KEYS & set(spec))):
+        names = ", ".join(f"`{key}`" for key in ignored)
+        raise BadDeclaration(f"{where}: read by `values`, which ignores {names}")
+    for name, how in spec.get("values", {}).items():
+        check_keys(f"{where}, values.{name}", how, VALUE_KEYS)
+    if "only" in spec:
+        check_keys(f"{where}, only", spec["only"], ONLY_KEYS)
+    check_steps(where, spec.get("then", []))
+    for key, choices in (("answer_in", AnswerIn), ("price_covers", PriceCovers)):
+        if key in spec and spec[key] not in choices:
+            raise BadDeclaration(f"{where}: `{key}` is {spec[key]!r}, not one of {[*choices]}")
+    for flag in PRIVATE_FLAGS:
+        if not isinstance(spec.get(flag, False), bool):
+            raise BadDeclaration(f"{where}: `{flag}` must be true or false")
+    # `read_values` looks at one flag and `extract` at the other. A source declared private
+    # under the one its reader ignores would have its value written.
+    needed = "reading_private" if "values" in spec else "price_private"
+    if any(spec.get(flag) for flag in PRIVATE_FLAGS) and not spec.get(needed):
+        raise BadDeclaration(
+            f"{where}: declared private, but read by the other way: set `{needed}`"
+        )
+
+
+def holds_private_flag(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(flag in value for flag in PRIVATE_FLAGS) or holds_private_flag([*value.values()])
+    return isinstance(value, list) and any(map(holds_private_flag, value))
+
+
+def check_source(where: str, spec: Any) -> None:
+    check_keys(where, spec, SOURCE_KEYS)
+    max_runs = spec.get("max_runs", DEFAULT_RUNS)
+    if type(max_runs) is not int or max_runs < 1:
+        raise BadDeclaration(f"{where}: `max_runs` must be a whole number, 1 or more")
+    for kind, over in spec.get("by_kind", {}).items():
+        check_keys(f"{where}, by_kind {kind}", over, KIND_KEYS)
+    kinds = {f", by_kind {kind}": over for kind, over in spec.get("by_kind", {}).items()}
+    for entry, keys in {"": spec, **kinds}.items():
+        for key, value in keys.items():
+            if key != "by_kind" and holds_private_flag(value):
+                raise BadDeclaration(
+                    f"{where}{entry}, `{key}`: a private flag is only read at the top of a "
+                    "source or of a `by_kind` entry"
+                )
+    for kind, merged in read_as(spec).items():
+        check_reading(where + kind, merged)
+
+
+def check_names(category: str, questions: list[dict], sources: dict[str, Any]) -> None:
+    """The names the sources and the questions share. One that matches nothing on the other
+    side is ignored: the source shows no result, or is sent the untranslated word."""
+    kinds = {question.get("kind") for question in questions}
+    fields = {field for question in questions for field in question}
+    expected = {name for question in questions for name in question.get("expect", {})}
+    read: set[str] = set()
+    for source, spec in sources.items():
+        ways = read_as(spec).values()
+        values = {name for way in ways for name in way.get("values", {})}
+        translated = {field for way in ways for field in way.get("translate", {})}
+        read |= values
+        for key, names, known, missing in (
+            ("by_kind", set(spec.get("by_kind", {})), kinds, "no question is of that kind"),
+            ("translate", translated, fields, "no question has that field"),
+            ("values", values, expected, "no question expects it"),
+        ):
+            for name in sorted(names - known):
+                raise BadDeclaration(
+                    f"eval/sources/{category}.json, {source}: `{key}` has {name!r}, but {missing}"
+                )
+    for name in sorted(expected - read):
+        raise BadDeclaration(
+            f"eval/questions, {category}: `expect` names {name!r}, which no source reads"
+        )
+
+
+def read_questions(category: str) -> dict[str, Any]:
+    where = f"eval/questions/{category}.json"
     questions_file = json.loads((QUESTIONS_DIR / f"{category}.json").read_text())
+    check_keys(where, questions_file, QUESTIONS_KEYS)
+    for question in questions_file.get("questions", []):
+        here = f"{where}, question {question.get('id')}"
+        check_keys(here, question, QUESTION_FIELDS)
+        for name, expected in question.get("expect", {}).items():
+            if isinstance(expected, dict):
+                check_keys(f"{here}, expect.{name}", expected, ANSWER_KEYS)
+    return questions_file
+
+
+def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
+    """The questions, sources, notes and intro of a category, every key in them checked."""
+    questions_file = read_questions(category)
     # A category may ask another category's questions (`questions_from`) with its own wording.
     asked = questions_file.get("questions_from", category)
-    questions = json.loads((QUESTIONS_DIR / f"{asked}.json").read_text())["questions"]
+    questions = read_questions(asked)["questions"]
     sources = {
         name: spec
         for name, spec in json.loads((SOURCES_DIR / f"{category}.json").read_text()).items()
         if not name.startswith("_")
     }
+    for name, spec in sources.items():
+        check_source(f"eval/sources/{category}.json, {name}", spec)
+    check_names(category, questions, sources)
     return (
         questions,
         sources,
@@ -660,18 +792,51 @@ def load(category: str) -> tuple[list[dict[str, Any]], dict[str, Any], str, list
     )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Compare the sources of one category.")
-    parser.add_argument("category", help="a file name under eval/questions, without .json")
-    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="runs per question")
-    parser.add_argument("--only", nargs="*", default=[], help="only these sources")
-    options = parser.parse_args()
+@dataclass(frozen=True, slots=True)
+class Options:
+    category: str
+    runs: int
+    only: tuple[str, ...]
 
-    questions, sources, notes, intro = load(options.category)
+
+def options_of(argv: list[str]) -> Options:
+    parser = argparse.ArgumentParser(description="Compare the sources of one category.")
+    parser.add_argument(
+        "category",
+        choices=sorted(path.stem for path in QUESTIONS_DIR.glob("*.json")),
+        metavar="category",
+        help="a file name under eval/questions, without .json",
+    )
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="runs per question")
+    parser.add_argument("--only", nargs="+", default=[], help="only these sources")
+    args = parser.parse_args(argv)
+    if args.runs < 1:
+        parser.error("--runs must be 1 or more")
+    return Options(args.category, args.runs, tuple(args.only))
+
+
+def main() -> int:
+    options = options_of(sys.argv[1:])
+    try:
+        questions, sources, notes, intro = load(options.category)
+    except BadDeclaration as problem:
+        print(f"evaluate: {problem}", file=sys.stderr)
+        return 2
+    missing = ", ".join(f"`{name}`" for name in options.only if name not in sources)
+    if missing:
+        print(
+            f"evaluate: no source {missing} in {options.category}; it has: {', '.join(sources)}",
+            file=sys.stderr,
+        )
+        return 2
     if options.only:
         sources = {name: spec for name, spec in sources.items() if name in options.only}
     servers = json.loads(MCP_CONFIG.read_text())["mcpServers"]
-    unknown = [name for name, spec in sources.items() if spec["server"] not in servers]
+    unknown = [
+        name
+        for name, spec in sources.items()
+        if any(merged["server"] not in servers for merged in read_as(spec).values())
+    ]
     if unknown:
         print(f"evaluate: not configured in .mcp.json: {', '.join(unknown)}", file=sys.stderr)
         return 2

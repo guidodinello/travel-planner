@@ -146,6 +146,13 @@ The ranking rule is fixed in the script before any run: enough questions answere
 questions with results, then lowest price, then vendor-run before unofficial, then latency.
 Like the smoke check, it calls real services and never runs in CI.
 
+An unknown key in a source, a question or a smoke case stops the run before any call. So do an
+unknown category or `--only` name and, in the evaluation files, a private flag out of place, a
+price key next to `values`, and a name under `values`, `expect`, `by_kind` or `translate` that
+the questions or the sources do not share. A new key or question field is added to the lists
+at the top of `scripts/evaluate.py` or `scripts/smoke.py`, and a new key of a `then` step to
+`STEP_KEYS` in `scripts/mcpclient.py`.
+
 A category without prices (maps, weather, currency, visas) is answered with a reading:
 minutes, coordinates, a temperature, a rate, or what a passport needs. Each of its questions
 fixes beforehand the range a right answer falls in, or the few answers that are right; any

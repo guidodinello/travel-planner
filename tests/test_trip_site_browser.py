@@ -226,7 +226,7 @@ def server(tmp_path_factory):
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
@@ -236,6 +236,15 @@ def browser(tmp_path_factory):
     firefox.size(1280, 900)
     yield firefox
     firefox.close()
+
+
+def test_firefox_takes_the_proxy_so_a_page_elsewhere_does_not_load(tmp_path):
+    firefox = webdriver.Firefox(tmp_path / "geckodriver.log")  # its own: it ends on an error page
+    try:
+        with pytest.raises(webdriver.WebDriverError, match="proxyConnectFailure"):
+            firefox.open("http://elsewhere.invalid/")
+    finally:
+        firefox.close()
 
 
 # Headless Firefox keeps its window at least 500 px wide, so a phone is a 360 px iframe: inside

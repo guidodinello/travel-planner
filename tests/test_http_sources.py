@@ -38,14 +38,14 @@ class Quiet(http.server.BaseHTTPRequestHandler):
 class Dropping(Quiet):
     """Closes the connection without a word."""
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         return
 
 
 class CutShort(Quiet):
     """Promises more than it sends, then closes."""
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         self.send_response(200)
         self.send_header("Content-Length", "1000")
         self.end_headers()
@@ -53,7 +53,7 @@ class CutShort(Quiet):
 
 
 class Redirecting(Quiet):
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         self.send_response(302)
         self.send_header("Location", "http://127.0.0.1:1/elsewhere")
         self.end_headers()
@@ -62,7 +62,7 @@ class Redirecting(Quiet):
 class BadRedirect(Quiet):
     """A redirect whose target cannot be parsed: urllib raises before it can be refused."""
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         self.send_response(302)
         self.send_header("Location", "http://[bad")
         self.end_headers()
@@ -117,7 +117,7 @@ def test_a_body_that_stalls_is_an_error_naming_the_source_and_the_time_given(
     release = threading.Event()
 
     class Stalling(Quiet):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self.send_response(200)
             self.send_header("Content-Length", "1000")
             self.end_headers()
@@ -171,7 +171,7 @@ def test_a_contact_no_header_can_carry_is_an_error_that_does_not_repeat_it(
 @FILE_READERS
 def test_an_http_500_with_a_body_that_looks_like_data_is_an_error(reader: ModuleType) -> None:
     class Failing(Quiet):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             body = b"Estrazione del 2027-03-09\nidImpianto|descCarburante\n1|Benzina\n"
             self.send_response(500)
             self.send_header("Content-Length", str(len(body)))
@@ -202,7 +202,7 @@ def test_a_server_that_never_answers_is_an_error(reader: ModuleType) -> None:
     release = threading.Event()
 
     class Silent(Quiet):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             release.wait(SILENT_S)
 
     with serving(Silent) as url:

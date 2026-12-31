@@ -17,7 +17,8 @@ environment variable that has no value, or its case declares `"sign_in": "oauth"
 server answers 401. A skip means "not checked", so it never hides a broken source: a server
 that declares a sign-in and answers anything else fails.
 
-Exit status is 0 when no checked server fails. Standard library only.
+Exit status is 0 when no checked server fails, and 2, with nothing checked, when a case holds
+a key this script would ignore. Standard library only.
 """
 
 import argparse
@@ -35,9 +36,12 @@ from typing import Any
 from mcpclient import (
     MCP_CONFIG,
     ROOT,
+    BadDeclaration,
     MissingSecret,
     SignInRequired,
     call_tool_result,
+    check_keys,
+    check_steps,
     follow,
     handshake,
     lookup,
@@ -50,6 +54,13 @@ from mcpclient import McpFailure as SmokeFailure
 CASES_FILE = ROOT / "smoke" / "cases.json"
 
 DATE_TOKEN = re.compile(r"\{today([+-]\d+)\|([^}]+)\}")
+
+# Every key a case and its `expect` rules may hold. Any other stops the run: a rule with a
+# mistyped comparison would otherwise always pass.
+CASE_KEYS = frozenset({"tool", "arguments", "then", "expect", "show", "sign_in"})
+# A rule is `text_matches` alone, or a `path` with any of the comparisons.
+TEXT_RULE_KEYS = frozenset({"text_matches"})
+PATH_RULE_KEYS = frozenset({"path", "equals", "greater_than", "min_length"})
 
 
 class Status(StrEnum):
@@ -184,6 +195,35 @@ def judge(case: dict[str, Any], run: Callable[[], str]) -> tuple[Status, str]:
     return Status.PASS, detail
 
 
+def check_expectation(where: str, rule: Any) -> None:
+    if isinstance(rule, dict) and "text_matches" in rule:
+        check_keys(where, rule, TEXT_RULE_KEYS)
+        return
+    check_keys(where, rule, PATH_RULE_KEYS)
+    if "path" not in rule:
+        raise BadDeclaration(f"{where}: needs `path` or `text_matches`")
+
+
+def load_cases() -> dict[str, Any]:
+    """The smoke cases, every key in them checked."""
+    cases = {
+        name: case
+        for name, case in json.loads(CASES_FILE.read_text()).items()
+        if not name.startswith("_")
+    }
+    for name, case in cases.items():
+        where = f"smoke/cases.json, {name}"
+        check_keys(where, case, CASE_KEYS)
+        check_steps(where, case.get("then", []))
+        for rule in case.get("expect", []):
+            check_expectation(f"{where}, expect", rule)
+        if "sign_in" in case and case["sign_in"] not in SignIn:
+            raise BadDeclaration(
+                f"{where}: `sign_in` is {case['sign_in']!r}, not one of {[*SignIn]}"
+            )
+    return cases
+
+
 def check_server(name: str, servers: dict[str, Any], cases: dict[str, Any]) -> Outcome:
     started = time.monotonic()
     if name not in servers:
@@ -214,11 +254,11 @@ def main() -> int:
     selected = parser.parse_args().servers
 
     servers = json.loads(MCP_CONFIG.read_text())["mcpServers"]
-    cases = {
-        name: case
-        for name, case in json.loads(CASES_FILE.read_text()).items()
-        if not name.startswith("_")
-    }
+    try:
+        cases = load_cases()
+    except BadDeclaration as problem:
+        print(f"smoke: {problem}", file=sys.stderr)
+        return 2
     names = selected or sorted({*servers, *cases})
 
     outcomes = []
