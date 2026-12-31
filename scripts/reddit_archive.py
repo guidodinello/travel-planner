@@ -110,7 +110,9 @@ class Fetch:
     def run(self) -> None:
         try:
             self.outcome.put(self.read())
-        except Exception as error:
+        # Whatever it is goes to `http_fetch`, which raises it: an error that ended this thread
+        # instead would reach the caller as a timeout.
+        except Exception as error:  # noqa: BLE001
             self.outcome.put(error)
         finally:
             self.connection.close()
