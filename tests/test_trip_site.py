@@ -1175,10 +1175,8 @@ def test_with_no_valid_dates_the_page_gets_none_and_the_report_says_so(atlas):
 
 
 OWNERS_NOTE = "## Open questions\n\n- [ ] ¿Regalo sorpresa para Berta?\n\n## Page"
-SHOWS_NO_QUESTION = (
-    "the site shows no question for the family: write them under '### To decide'. "
-    "'Open questions' are your notes and stay out of it"
-)
+NO_QUESTION = "the site shows no question for the family: write them under '### To decide'"
+SHOWS_NO_QUESTION = f"{NO_QUESTION}. 'Open questions' are your notes and stay out of it"
 QUESTION_LEFT_OUT = (
     "an open question with a '<...>' in it: left out. Write an address without the '<' and '>'"
 )
@@ -1218,8 +1216,8 @@ def test_the_site_never_reads_the_open_questions(atlas, written):
 
     assert document == without
     assert "sorpresa" not in document + render(document)
-    assert [note for note in report.notes if note != SHOWS_NO_QUESTION] == [
-        note for note in silent.notes if note != SHOWS_NO_QUESTION
+    assert [note for note in report.notes if not note.startswith(NO_QUESTION)] == [
+        note for note in silent.notes if not note.startswith(NO_QUESTION)
     ]
     assert report.omitted == silent.omitted and report.warnings == silent.warnings
 
@@ -1239,14 +1237,21 @@ def test_a_site_with_no_question_says_the_open_questions_stay_out(atlas, written
     assert report.notes.count(SHOWS_NO_QUESTION) == 1
 
 
-def test_the_line_about_the_open_questions_needs_a_note_and_no_question(atlas):
+@pytest.mark.parametrize("written", ["", "## To decide\n\n- ¿Hotel o casa?\n"])
+def test_a_site_with_no_question_says_so_with_no_open_questions_either(atlas, written):
+    _, report = build(trip(LISBOA_STOP) + "\n" + written, atlas)
+
+    assert report.notes.count(NO_QUESTION) == 1
+    assert SHOWS_NO_QUESTION not in report.notes
+
+
+def test_a_site_with_a_question_says_nothing_of_it(atlas):
     listed = trip(LISBOA_STOP, more="### To decide\n\n- ¿Playa o montaña?\n")
 
     data, _, report = public(listed, atlas)
-    _, without_notes = build(trip(LISBOA_STOP), atlas)
 
     assert [card["text"] for card in data["questions"]] == ["¿Playa o montaña?"]
-    assert SHOWS_NO_QUESTION not in report.notes + without_notes.notes
+    assert not [note for note in report.notes if note.startswith(NO_QUESTION)]
 
 
 @pytest.mark.parametrize(

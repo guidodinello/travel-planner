@@ -3217,12 +3217,11 @@ def build(
         for line in page.to_decide
         if (card := titled(line, screener, "an open question", "open question dropped"))
     ]
-    if not questions and header["has_open_questions"]:
-        report.note(
-            0,
-            "the site shows no question for the family: write them under '### To decide'. "
-            "'Open questions' are your notes and stay out of it",
-        )
+    if not questions:
+        said = "the site shows no question for the family: write them under '### To decide'"
+        if header["has_open_questions"]:
+            said += ". 'Open questions' are your notes and stay out of it"
+        report.note(0, said)
     note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
     total_converted = fx.convert(total.text, page.total.number) if fx and total else None
