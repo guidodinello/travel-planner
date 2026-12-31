@@ -5,6 +5,7 @@ sockets on this machine. No test reaches a network.
 """
 
 import http.server
+import json
 import re
 import socket
 import threading
@@ -66,6 +67,21 @@ class BadRedirect(Quiet):
         self.send_response(302)
         self.send_header("Location", "http://[bad")
         self.end_headers()
+
+
+TRANSITOUS_SAID = "Unknown fromPlace: it_no_such_stop"
+
+
+class Refusing(Quiet):
+    """HTTP 400 with the JSON body Transitous sends for a request it cannot answer."""
+
+    def do_GET(self) -> None:
+        body = json.dumps({"error": TRANSITOUS_SAID}).encode()
+        self.send_response(400)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 @contextmanager
@@ -238,3 +254,13 @@ def test_the_fuel_tool_names_the_prices_and_the_address_when_the_connection_drop
         said = f"Fuel prices: the answer from {url}/"
         with pytest.raises(RuntimeError, match="^" + re.escape(said) + r".+\.csv broke off"):
             italy_fuel.fuel_prices("Siena")
+
+
+def test_the_transitous_tool_passes_on_what_the_body_of_an_error_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with serving(Refusing) as url:
+        monkeypatch.setattr(transitous, "API", url)
+        monkeypatch.setenv(transitous.CONTACT_VARIABLE, "https://example.com/contact")
+        with pytest.raises(RuntimeError, match="^Transitous: .*" + re.escape(TRANSITOUS_SAID)):
+            transitous.find_place("Roma Termini")

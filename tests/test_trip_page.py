@@ -8,7 +8,15 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from trip_page import SECTIONS, Unreadable, build, main, output_refusal, text_reason
+from trip_page import (
+    SECTIONS,
+    TEMPLATE_QUESTION,
+    Unreadable,
+    build,
+    main,
+    output_refusal,
+    text_reason,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 FIXTURE = REPO / "tests" / "fixtures" / "trip-page" / "2027-03-lisboa.md"
@@ -751,6 +759,43 @@ def test_a_missing_dates_line_is_reported_and_a_placeholder_is_not():
     assert not [n for n in placeholder.notes if "Dates" in n]
 
 
+def test_dates_with_only_the_remark_left_unfilled_are_read_and_the_remark_is_said():
+    written = "2027-03-12 to 2027-03-20 (<fixed | flexible by N days>)"
+    text = trip("- Paseo\n").replace("2027-03-12 to 2027-03-20 (fixed)", written)
+
+    page, report = build(text)
+
+    assert '<p class="when">12 al 20 de marzo de 2027</p>' in page
+    [entry] = lines_about(report, 5)
+    assert entry == (
+        "line 5: the remark after the dates is still a '<...>': fill it in or take it out"
+    )
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "2027-03-12 to <to>",
+        "<from> to 2027-03-20",
+        "2027-03-12 to <to> (fixed)",
+        "2027-03-12 <confirmar>",
+        "2027-02-30 (<fixed>)",
+        "2027-03-20 to 2027-03-12 (<fixed>)",
+    ],
+)
+def test_a_date_next_to_a_placeholder_shows_no_dates_and_is_said_once(written):
+    text = trip("- Paseo\n").replace("2027-03-12 to 2027-03-20 (fixed)", written)
+
+    page, report = build(text)
+
+    assert '<p class="when">Fechas a definir</p>' in page
+    [entry] = lines_about(report, 5)
+    assert entry == (
+        "line 5: Dates has a date and a '<...>', so no date is read from it: fill it in or "
+        "take it out"
+    )
+
+
 # What each output does with a `Dates` line: the page's header, or None for "as written".
 UNREAD_DATES = [
     "2027-03-12 or 2027-03-13 to 2027-03-20",
@@ -995,6 +1040,47 @@ def test_a_row_that_ends_in_an_empty_cell_written_with_no_space_is_read():
     assert not lines_about(report, 15) and not lines_about(report, 16)
 
 
+@pytest.mark.parametrize(
+    "question", ["¿Vamos? Ver <https://example.com/x>", "¿Cuánto sale? <a confirmar>"]
+)
+def test_an_open_question_with_a_placeholder_is_left_out_and_said(question):
+    text = trip() + f"\n## Open questions\n\n- [ ] {question}\n"
+
+    page, report = build(text)
+
+    assert question.split("?")[0] not in page
+    [entry] = lines_about(report, text.splitlines().index(f"- [ ] {question}") + 1)
+    assert "an open question with a '<...>' in it: left out" in entry
+    assert "example.com" not in entry and "Cuánto" not in entry
+
+
+def test_the_templates_question_is_left_out_unsaid_and_is_the_one_the_reader_knows():
+    template = (REPO / "trips" / "_template.md").read_text(encoding="utf-8")
+
+    _, report = build(template)
+
+    assert TEMPLATE_QUESTION in template.splitlines()
+    assert not [note for note in report.notes if "open question" in note]
+
+
+EMPTY_ROW = "| | | | | |\n"
+
+
+def test_a_row_under_a_blank_line_and_an_empty_row_is_not_lost_unsaid():
+    lost = GOOD_ROW.replace("900", "950")
+    page, report = build(with_flights(HEADER + RULE + GOOD_ROW + "\n" + EMPTY_ROW + lost))
+
+    assert "900 USD" in page and "950 USD" not in page
+    [entry] = lines_about(report, 17)
+    assert "no '|---|' line under its header" in entry
+
+
+def test_empty_rows_under_a_blank_line_are_not_reported():
+    _, report = build(with_flights(HEADER + RULE + GOOD_ROW + "\n" + EMPTY_ROW + EMPTY_ROW))
+
+    assert not lines_about(report, 17) and not lines_about(report, 18)
+
+
 def test_a_table_without_its_separator_line_is_reported_once():
     page, report = build(with_flights(HEADER + GOOD_ROW + GOOD_ROW.replace("900", "950")))
 
@@ -1152,6 +1238,21 @@ def test_a_table_without_its_columns_is_reported_in_one_line_and_its_own_columns
     [entry] = lines_about(report, 13)
     assert "no 'Price', 'Source', 'Searched' columns" in entry
     assert "Precio" not in entry and "Equipaje" not in entry
+
+
+def test_a_mistyped_column_of_the_lodging_table_is_named():
+    table = (
+        "| Place | Price | Sources | Searched |\n|---|---|---|---|\n"
+        "| Hotel Sol | 80 USD | Kiwi | 2026-12-16 |\n"
+    )
+    text = trip().replace("## Budget", f"## Lodging\n\n{table}\n## Budget")
+
+    _, report = build(text)
+
+    [entry] = lines_about(
+        report, text.splitlines().index("| Place | Price | Sources | Searched |") + 1
+    )
+    assert "a name almost like 'Source' column, not read as such" in entry
 
 
 def test_the_budget_table_has_columns_of_its_own():

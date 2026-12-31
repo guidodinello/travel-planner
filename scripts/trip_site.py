@@ -98,8 +98,7 @@ absent are null.
         }]
       }],
       "decided": [card],                # Page "### Decided" bullets
-      "questions": [card],              # Page "### To decide" bullets when there is one,
-                                        # else the unchecked "Open questions"
+      "questions": [card],              # Page "### To decide" bullets
       "options": [{                     # rows with a `Page` cell, in file order
         "id": str,                      # CONTRACT: the `Page id` cell, which votes point at;
                                         # null without one. Unique in the file, never "ninguna"
@@ -209,8 +208,8 @@ a comment goes with a "ninguna" vote only, goes through the same screen as a not
 in the report like one. Without a readable `as_of` none of its votes is counted.
 
 A vote of the trip file whose field is written twice with different values is held back, and so
-is one whose heading is mistyped (`### vote x`, `###Vote x`): both are reported. While a
-heading of `## Page` is not read, "Open questions" never stands in for an empty "To decide".
+is one whose heading is mistyped (`### vote x`, `###Vote x`): both are reported. "Open
+questions" is never read: it is the owner's notes, and the family's questions are "To decide".
 
 The rates file (`trips/<trip>.rates.json`, written by scripts/fx_rates.py) is {"source": str,
 "base": str, "rates": {<code>: {"rate": number, "date": date}}}: how many units of each
@@ -237,8 +236,9 @@ owner's rule). A tip that still holds a template placeholder is left out and rep
 nothing in it was filled in. A heading that names no stop is reported; the lines under a mistyped
 one (`###Sintra`, `#### Sintra`) are left out and reported, never read as the stop's above.
 
-Names to flag are `Private words:`. Only when it is empty are they the capitalised words of
-Basics "Travellers".
+Names to flag are `Private words:` and the names after the `;` of Basics "Travellers". While a
+`Private words:` line is missing, empty or holds a `<...>`, every capitalised word of
+"Travellers" (after the `;`, if there is one) is one too.
 
 Land paths are clipped to the map's box, so their edges along the box are not coastline: fill
 them, do not stroke them. A label's box is estimated as len(name) x char_width by height, next
@@ -275,6 +275,8 @@ from trip_page import (
     LINK_TARGET,
     MD_LINK,
     PLACEHOLDER,
+    SECTION_QUESTIONS,
+    SECTIONS,
     TEXT_RULES,
     URL,
     Columns,
@@ -289,6 +291,7 @@ from trip_page import (
     check_sections,
     check_tables,
     clean,
+    closest,
     first_url,
     fold,
     is_row,
@@ -299,6 +302,7 @@ from trip_page import (
     parse,
     parse_subsections,
     parse_table,
+    placeholder_left_out,
     read_basics,
     read_plan,
     read_tables,
@@ -339,10 +343,31 @@ SUB_VOTE = re.compile(r"^Vote\b\s*(.*)$")
 SECTION_TRIP_SITE = "Trip site"
 SECTION_TIPS = "Tips"
 
+# The template's own lines of "Page": they are nothing the owner wrote. A test compares them
+# with trips/_template.md.
+TEMPLATE_BULLETS = {
+    SUB_DECIDED: "- <decision already made, in Spanish>",
+    SUB_TO_DECIDE: "- <question for the family, in Spanish>",
+}
+TEMPLATE_PRIVATE_WORDS = "<names or words, comma-separated>"
+TEMPLATE_TOTAL = "<one line, e.g. unos 3600 USD para los tres>"
+# The subsections of "Page" that can be written twice with nothing else saying it: what is
+# done with them. A second "Stops" stops the run and a repeated vote id is reported.
+REPEATED_HEADINGS = {
+    SUB_WAYPOINTS: "only the last one is read",
+    SUB_DECIDED: "both are read",
+    SUB_TO_DECIDE: "both are read",
+}
+ONLY_PLACEHOLDERS = "the only names checked for come from a '<...>' or follow a '<'"
+NOBODY_NAMED = ", and Private words names none: no traveller's name is checked for"
+# What is between `<` and `>`, or after a `<` left open: a template's hint, or what the owner left.
+ANGLED = re.compile(r"<([^<>]*)(?:>|$)")
 TOTAL = re.compile(r"^Total:\s*(.*)$")
 PRIVATE_WORDS = re.compile(r"^Private words:\s*(.*)$")
 CURRENCY_LINE = re.compile(r"^Currency:\s*(.*)$")
 BULLET = re.compile(r"^- (.*)$")
+# A task box at the start of a bullet, ticked or not. `[x](url)` is a link, not a box.
+CHECKBOX = re.compile(r"^\[\s*([xX])?\s*\](?:\s+|$)")
 COORDINATES = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
 BETWEEN = re.compile(r"^(.+?)\s*>\s*(.+)$")
 FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -381,7 +406,7 @@ OPTION_SECTIONS = {
 # The sections of the trip file the site is made from: what cannot be read of these is reported.
 SITE_SECTIONS = frozenset(
     {*EXPECTED_SECTIONS, *OPTION_SECTIONS, SECTION_PAGE, SECTION_TIPS, SECTION_TRIP_SITE}
-)
+) - {SECTION_QUESTIONS}  # the owner's notes: the site never reads them
 
 
 class WaypointKind(StrEnum):
@@ -977,21 +1002,68 @@ def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -
 class Page:
     total: Line
     private_words: tuple[str, ...]
+    private_hints: tuple[str, ...]  # from inside a `<...>`: checked, and no name by itself
+    private_filled: bool  # every `Private words:` line, and at least one, is filled in
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
     problems: list[Problem]  # of "Stops"
     waypoints: list[Option]
     decided: list[Line]
-    to_decide: list[Line] | None  # None: no `### To decide` bullet, the site reads "Open questions"
+    to_decide: list[Line]
     votes: list[tuple[Line, list[Line]]]  # each `### Vote <id>`: its id and the lines under it
+    # The first wrong `Currency:` line, raised once the rows of "Stops" are checked too.
+    wrong_currency: CurrencyUnknown | None
 
 
-def bullets(lines: list[Line]) -> list[Line]:
-    return [
-        Line(match.group(1).strip(), line.number)
-        for line in lines
-        if (match := BULLET.match(line.text)) and clean(match.group(1))
-    ]
+def page_list(
+    name: str, subsections: list[tuple[Line, list[Line]]], what: str, report: Report
+) -> list[Line]:
+    """The bullets of every `### <name>` of "Page". A line that was written and can't be shown
+    is reported."""
+    shown: list[Line] = []
+    for heading, lines in subsections:
+        if heading.text != name:
+            continue
+        for line in lines:
+            if line.text.strip() == TEMPLATE_BULLETS[name]:
+                continue
+            bullet = BULLET.match(line.text)
+            text = bullet.group(1).strip() if bullet else ""
+            # "**Open questions**" alone: what follows is that section's, not the family's.
+            label = "" if bullet else line.text.strip(" *_`:")
+            if name == SUB_TO_DECIDE and closest(label, SECTIONS):
+                report.note(
+                    line.number,
+                    f"a line under '### {name}' that reads like a section's name: it and what is "
+                    "below it are left out",
+                )
+                break
+            if name == SUB_TO_DECIDE and (box := CHECKBOX.match(text)):
+                if box.group(1):
+                    report.note(line.number, f"a question under '### {name}' marked done: left out")
+                    continue
+                text = text[box.end() :]
+            if clean(text):
+                shown.append(Line(text, line.number))
+            elif not any(character.isalnum() for character in line.text):
+                continue  # blank, a lone "-", a rule
+            elif bullet:
+                report.note(line.number, placeholder_left_out(what))
+            else:
+                report.note(
+                    line.number,
+                    f"a line under '### {name}' that is not read: write it as a bullet, '- ...'",
+                )
+    return shown
+
+
+def listed_words(text: str) -> tuple[str, ...]:
+    return tuple(word.strip() for word in re.split(r"[,<>]", text) if word.strip())
+
+
+def around_placeholders(text: str) -> tuple[str, str]:
+    """`text` without its `<...>`, and what was inside them."""
+    return ANGLED.sub(" , ", text), " , ".join(ANGLED.findall(text))
 
 
 # However far it is indented, and quoted (`> ### Sintra`) too.
@@ -1014,27 +1086,23 @@ def mark_headings(body: list[Line]) -> tuple[list[Line], set[int]]:
     return marked, mistyped
 
 
-def page_subsections(
-    body: list[Line], report: Report
-) -> tuple[list[tuple[Line, list[Line]]], list[int]]:
-    """The `###` subsections of `## Page` that are read, and the line of every other heading
-    (`### vote x`, `###Vote x`, `#### Vote x`): those are reported and the lines under them are
-    left out, never counted as lines of the subsection above."""
+def page_subsections(body: list[Line], report: Report) -> list[tuple[Line, list[Line]]]:
+    """The `###` subsections of `## Page` that are read. Every other heading (`### vote x`,
+    `###Vote x`, `#### Vote x`) is reported and the lines under it are left out, never counted
+    as lines of the subsection above."""
     marked, _ = mark_headings(body)
     found = []
-    unread = []
     for heading, lines in parse_subsections(marked):
         vote = SUB_VOTE.match(heading.text)
         if heading.text in PAGE_HEADINGS or (vote and clean(vote.group(1))):
             found.append((heading, lines))
         elif not (vote and vote.group(1)):  # `### Vote <id>`, the template's placeholder
-            unread.append(heading.number)
             report.note(
                 heading.number,
                 "a heading of '## Page' that is not read, the lines under it are left out: "
                 "a vote's is '### Vote <id>'",
             )
-    return found, unread
+    return found
 
 
 # `Currency:` as someone could write it by mistake: a bullet, a number, a quote, bold, code marks,
@@ -1117,13 +1185,18 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()
+    filled: list[bool] = []  # for each `Private words:` line
     currency: str | None = None
+    wrong: CurrencyUnknown | None = None
     # The fields at the top end at the first `###`. A lesser heading among them (`# nota`) does
     # not end them: a private word or a wrong currency below it would go unnoticed.
     top = next((i for i, line in enumerate(body) if line.text.startswith("###")), len(body))
-    unread = []
     for number, line in enumerate(body):
-        value = read_currency(line)
+        try:
+            value = read_currency(line)
+        except CurrencyUnknown as error:
+            value, wrong = None, wrong or error
         if CURRENCY_NO_COLON.match(line.text):
             report.note(
                 line.number,
@@ -1132,10 +1205,11 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             )
         if value:
             if currency not in (None, value):
-                raise CurrencyUnknown(
+                wrong = wrong or CurrencyUnknown(
                     f"line {line.number}: a second Currency: line says {value}, the first says "
                     f"{currency}. Leave only one"
                 )
+                continue
             if currency == value:
                 report.note(line.number, "Currency: is written twice, with the same value")
             if number >= top:
@@ -1146,7 +1220,6 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             currency = value
     for line in body[:top]:
         if ANY_HEADING.match(line.text):
-            unread.append(line.number)
             report.note(
                 line.number,
                 "a heading of '## Page' that is not read: under it only Total:, Currency: and "
@@ -1154,11 +1227,23 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             )
         elif match := TOTAL.match(line.text):
             total = Line(clean(match.group(1)), line.number)
+            if not total.text and match.group(1).strip() not in ("", TEMPLATE_TOTAL):
+                report.note(line.number, placeholder_left_out("'Total:'"))
         elif match := PRIVATE_WORDS.match(line.text):
-            private = tuple(w.strip() for w in clean(match.group(1)).split(",") if w.strip())
-    subsections, others = page_subsections(body[top:], report)
-    unread += others
+            words = match.group(1).strip()
+            filled.append("<" not in words and bool(listed_words(words)))
+            if words != TEMPLATE_PRIVATE_WORDS:
+                # A `<...>` never empties the list: what is in it is checked for too.
+                outside, inside = around_placeholders(words)
+                private += listed_words(outside)
+                hints += listed_words(inside)
+    subsections = page_subsections(body[top:], report)
     subs = {heading.text: lines for heading, lines in subsections}
+    seen: dict[str, int] = {}
+    for heading, _ in subsections:
+        first = seen.setdefault(heading.text, heading.number)
+        if first != heading.number and (done := REPEATED_HEADINGS.get(heading.text)):
+            report.note(heading.number, f"'### {heading.text}' is also on line {first}: {done}")
     problems: list[Problem] = []
     tables = [heading.number for heading, _ in subsections if heading.text == SUB_STOPS]
     for number in tables:
@@ -1180,22 +1265,13 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             problems.append((table.line, why))
             stops = []
     if not stops and not problems:
-        raise stopped(
+        raise wrong or stopped(
             "the '## Page' section has no stop. Fill its '### Stops' table "
             "(| Stop | Arrive | Nights | By | Coordinates | Label |), one row per stop",
             report,
         )
-    # A `### To decide` holding nothing but the template's placeholder counts as absent.
-    to_decide = bullets(subs.get(SUB_TO_DECIDE, [])) or None
-    if to_decide is None and unread:
-        # The heading not read can be the list's own, mistyped, or have cut it short: the
-        # owner's notes in "Open questions" never go out in its place.
-        to_decide = []
-        report.warn(
-            unread[0],
-            "'Open questions' is not shown in place of 'To decide', which has no bullet: this "
-            "heading of '## Page' is not read, and the list may be under it",
-        )
+    decided = page_list(SUB_DECIDED, subsections, "a decision", report)
+    to_decide = page_list(SUB_TO_DECIDE, subsections, "an open question", report)
     votes = [
         (Line(clean(match.group(1)), heading.number), lines)
         for heading, lines in subsections
@@ -1204,13 +1280,16 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
     return Page(
         total,
         private,
+        hints,
+        bool(filled) and all(filled),
         currency or DEFAULT_CURRENCY,
         stops,
         problems,
         parse_table(subs.get(SUB_WAYPOINTS, [])),
-        bullets(subs.get(SUB_DECIDED, [])),
+        decided,
         to_decide,
         votes,
+        wrong,
     )
 
 
@@ -1229,7 +1308,7 @@ def traveller_names(travellers: str) -> tuple[str, ...]:
     """Every capitalised word of the names in Basics' Travellers (after the ';' if there is
     one), so a first name alone is matched too. Ages, counts, short particles and words in
     lowercase are not names. Used when the line has the ';' form or `Private words:` is
-    empty."""
+    not filled in."""
     names = travellers.split(";", 1)[1] if ";" in travellers else travellers
     words = (word for word in WORD.findall(names) if len(word) > 2 and word[0].isupper())
     return tuple(dict.fromkeys(w for w in words if fold(w) not in NOT_NAMES))
@@ -1722,7 +1801,7 @@ def days_json(
     report = screener.report
     parsed = parse(text, report, SITE_SECTIONS)
     # The comparisons are the offline page's; the site reads its options with `options_json`.
-    trip = screen(replace(parsed, comparisons=()), report).trip
+    trip = screen(replace(parsed, comparisons=(), questions=()), report).trip
     raw_items = {item.line: item for day in parsed.days for item in day.items}
 
     def again(value: Line, what: str) -> Safe | None:
@@ -1783,7 +1862,7 @@ def days_json(
             "start": trip.when.start if trip.when else None,
             "end": trip.when.end if trip.when else None,
         },
-        "questions": list(trip.questions),
+        "has_open_questions": bool(parsed.questions),  # the owner's notes, never shown
     }
     return days, header
 
@@ -3108,37 +3187,49 @@ def build(
     travellers = basics.fields[FIELD_TRAVELLERS]
     # `Private words:` is the reliable list. Travellers in its "count; names" form is read too;
     # written as a sentence it gives words that are not names, so then only without that list.
-    # Each line is read on its own: a `;` in one says nothing of the other.
-    listed = tuple(
-        name
-        for line in travellers
-        if ";" in line.text or not page.private_words
-        for name in traveller_names(line.text)
-    )
-    names = tuple(dict.fromkeys(page.private_words + listed))
-    if names:
-        report.notes.append(f"names checked for: {', '.join(names)}")
+    # Each line is read on its own, as written: a `;` in one says nothing of the other, and
+    # `read_basics` empties a value with a `<...>`, whose names would go with it.
+    listed: list[str] = []
+    hinted: list[str] = []  # from inside a `<...>`
+    for line in travellers:
+        value = lines[line.number - 1].partition(":**")[2]
+        if ";" in value or not page.private_filled:
+            outside, inside = around_placeholders(value)
+            listed += traveller_names(outside)
+            # The value as written too: a `;` inside a `<...>` moves where the names start.
+            hinted += traveller_names(inside.replace(";", " ")) + traveller_names(value)
+    names = tuple(dict.fromkeys((*page.private_words, *listed)))
+    checked = tuple(dict.fromkeys((*names, *page.private_hints, *hinted)))
+    if checked:
+        report.notes.append(f"names checked for: {', '.join(checked)}")
     # A `Travellers` that is not read is approved by the owner, never passed over in silence:
     # the check for names is weaker than it looks.
     if problem := basics.problem(FIELD_TRAVELLERS):
         said = f"{problem}: "
         if problem.fault is FieldFault.REPEATED:
-            said += "the names of all are checked for" if names else "no name was found in them"
+            said += "the names of all are checked for" if checked else "no name was found in them"
         else:
             said += "no name is read from it"
         if not names:
-            said += ", and Private words is empty, so no text is checked for a traveller's name"
+            said += f", and {ONLY_PLACEHOLDERS}" if checked else NOBODY_NAMED
         report.warnings.append(f"line {problem.line}: {said}" if problem.line else said)
     elif not names:
         report.warn(
             travellers[0].number,
-            "no traveller's name found in Travellers and Private words is empty, "
+            ONLY_PLACEHOLDERS
+            if checked
+            else "no traveller's name found in Travellers and none in Private words, "
             "so no text is checked for one",
         )
-    screener = Screener(report, names)
+    screener = Screener(report, checked)
 
     stops, wrong_stops = parse_stops(page.stops, screener)
-    if problems := [*problems, *page.problems, *wrong_stops]:
+    problems = [*problems, *page.problems, *wrong_stops]
+    if error := page.wrong_currency:
+        if problems:
+            raise Unreadable([*problems, (0, str(error))]) from error
+        raise error
+    if problems:
         raise Unreadable(problems)
     waypoints = parse_waypoints(page.waypoints, stops, screener)
     fx = read_rates(rates, screener, page.currency) if rates is not None else None
@@ -3148,12 +3239,20 @@ def build(
         for line in page.decided
         if (card := titled(line, screener, "a decision", "decision dropped"))
     ]
-    asked = header["questions"] if page.to_decide is None else page.to_decide
     questions = [
         card
-        for line in asked
+        for line in page.to_decide
         if (card := titled(line, screener, "an open question", "open question dropped"))
     ]
+    if not questions:
+        said = "the site shows no question for the family: " + (
+            "every one under '### To decide' is left out"
+            if page.to_decide
+            else "write them under '### To decide'"
+        )
+        if header["has_open_questions"]:
+            said += ". 'Open questions' are your notes and stay out of it"
+        report.note(0, said)
     note_copies = notes_json(notes, {s.id for s in stops}, screener) if notes else []
     total = screener.text(page.total, "the total", "'Total' dropped")
     total_converted = fx.convert(total.text, page.total.number) if fx and total else None
@@ -3284,7 +3383,31 @@ def replace_file(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def main(argv: list[str] | None = None) -> int:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InputCopy:
+    """One of the copies a run reads next to the trip file."""
+
+    path: Path
+    named: bool  # on the command line: then it must be there
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunOptions:
+    """What the command line asks of a run, with the paths it leaves to their place."""
+
+    trip: Path
+    data: Path  # the JSON
+    page: Path | None  # None: `--json`, no page is written
+    notes: InputCopy
+    votes: InputCopy
+    rates: InputCopy
+    atlas: Path
+    check: bool
+    earlier: tuple[Path, ...]  # what an earlier run may have left: said when this one is refused
+
+
+def options_of(argv: list[str] | None) -> RunOptions:
+    """The command line, read."""
     parser = argparse.ArgumentParser(
         description="Write a trip file's trip site: the page and its JSON."
     )
@@ -3306,26 +3429,47 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--atlas", type=Path, default=ATLAS, help="the world-atlas folder")
     args = parser.parse_args(argv)
+    # "", "." and "/" have no name to build on. `main` refuses them, as it does any folder.
+    named = args.trip if args.trip.name else args.trip / "_"
+    page, data, notes, votes, rates = default_paths(named)
+    data = args.out or data
+    page = args.html_out or page
 
-    if not args.trip.is_file():
-        print(f"trip-site: no such trip file: {args.trip}", file=sys.stderr)
+    def copy_at(given: Path | None, default: Path) -> InputCopy:
+        return InputCopy(path=given or default, named=given is not None)
+
+    return RunOptions(
+        trip=args.trip,
+        data=data,
+        page=None if args.json else page,
+        notes=copy_at(args.notes, notes),
+        votes=copy_at(args.votes, votes),
+        rates=copy_at(args.rates, rates),
+        atlas=args.atlas,
+        check=args.check,
+        earlier=(data, page),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    options = options_of(argv)
+    if not options.trip.is_file():
+        print(f"trip-site: no such trip file: {options.trip}", file=sys.stderr)
         return 2
-    page_path, data_path, notes_path, votes_path, rates_path = default_paths(args.trip)
-    data_path = args.out or data_path
-    page_path = None if args.json else (args.html_out or page_path)
+    data_path, page_path = options.data, options.page
     for out in (data_path, page_path):
         refusal = out and output_refusal(out)
         if refusal:
             print(f"trip-site: refusing to write: {refusal}", file=sys.stderr)
             return 2
     copies: dict[str, str | None] = {}
-    for what, given, default in (
-        ("notes", args.notes, notes_path),
-        ("votes", args.votes, votes_path),
-        ("rates", args.rates, rates_path),
+    for what, copy in (
+        ("notes", options.notes),
+        ("votes", options.votes),
+        ("rates", options.rates),
     ):
-        path = given or default
-        if given and not path.is_file():
+        path = copy.path
+        if copy.named and not path.is_file():
             print(f"trip-site: no such {what} file: {path}", file=sys.stderr)
             return 2
         try:
@@ -3333,13 +3477,10 @@ def main(argv: list[str] | None = None) -> int:
         except UnicodeDecodeError:
             print(f"trip-site: the {what} file is not UTF-8 text: {path}", file=sys.stderr)
             return 2
-    notes_path = args.notes or notes_path
-    votes_path = args.votes or votes_path
-    rates_path = args.rates or rates_path
     notes, votes, rates = copies["notes"], copies["votes"], copies["rates"]
     try:
         document, report = build(
-            args.trip.read_text(encoding="utf-8"), args.atlas, notes, votes, rates
+            options.trip.read_text(encoding="utf-8"), options.atlas, notes, votes, rates
         )
     except (
         PageMissing,
@@ -3351,7 +3492,7 @@ def main(argv: list[str] | None = None) -> int:
         Unreadable,
     ) as error:
         print(f"trip-site: nothing written: {error}", file=sys.stderr)
-        warn_old((data_path, args.html_out or default_paths(args.trip)[0]), "trip-site")
+        warn_old(options.earlier, "trip-site")
         return 2
     try:
         outputs = [(data_path, document.encode("utf-8"))]
@@ -3365,7 +3506,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     stale = []
     for out, data in outputs:
-        if not args.check:
+        if not options.check:
             replace_file(out, data)
             print(f"trip-site: wrote {out}")
         elif not out.is_file() or out.read_bytes() != data:
@@ -3374,11 +3515,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"trip-site: up to date: {out}")
     if notes is not None:
-        print(f"trip-site: read the notes copy {notes_path}")
+        print(f"trip-site: read the notes copy {options.notes.path}")
     if votes is not None:
-        print(f"trip-site: read the votes copy {votes_path}")
+        print(f"trip-site: read the votes copy {options.votes.path}")
     if rates is not None:
-        print(f"trip-site: read the rates copy {rates_path}")
+        print(f"trip-site: read the rates copy {options.rates.path}")
     print(report.text())
     return 1 if stale else 0
 

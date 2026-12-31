@@ -430,3 +430,20 @@ def test_the_tool_asks_kombo_for_the_direction_date_and_hours_given(monkeypatch)
     ]
     assert found["count"] == 1
     assert session.closed
+
+
+class Gone:
+    """A session with a server that stopped answering. The failure does not name it."""
+
+    def call(self, message: dict[str, object], timeout: float) -> dict[str, object]:
+        raise McpFailure("the connection was closed")
+
+    def close(self) -> None:
+        pass
+
+
+def test_the_tool_names_kombo_when_its_server_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(kombo_trains, "open_session", lambda config: Gone())
+
+    with pytest.raises(RuntimeError, match="^Kombo: the connection was closed$"):
+        kombo_trains.search_trips("Rome", "Naples", "2027-01-09")

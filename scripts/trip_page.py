@@ -386,6 +386,9 @@ HEADING_ANYHOW = re.compile(
 DECISION = re.compile(r"^\*\*Decision:\*\*\s*(.*)$")
 UNREAD_QUESTION = re.compile(r"^\W*(?:\d+\W*)?\[\s*\]")
 OPEN_QUESTION = re.compile(r"^- \[ \]\s+(.*)$")
+TEMPLATE = Path(__file__).resolve().parent.parent / "trips" / "_template.md"
+# The question of trips/_template.md, not filled in yet (a test compares them).
+TEMPLATE_QUESTION = "- [ ] <question, and who answers it>"
 # A decision that starts as open and goes on: "abierta, falta la valija", not "Open jaw".
 OPEN_AND_MORE = re.compile(
     rf"^(?:{'|'.join(sorted(OPEN_DECISIONS - {''}))})(?:\s*[,;:.(/]|\s+[-–—])", re.IGNORECASE
@@ -403,9 +406,11 @@ LIST_LINE = re.compile(r"\s*(?:[-+•–]|\*\s|\d+[.)]\s)")
 # What outside the plan can only be a part of it: a day's heading, an item with its `[kind]`, and
 # a line of an item. With a `#` or `##` for its mark, it is what ends the plan.
 DAY_OUTSIDE = re.compile(rf"[\s>]*#+\W*(?:{SAYS_A_DAY.pattern})", re.IGNORECASE)
-ITEM_OUTSIDE = re.compile(
-    r"\s*(?:[-*+]|#{1,2})\s*(?P<time>\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*)?\[(?P<kind>[^\[\]]*)\]"
-)
+_TAG = r"\s*(?P<time>\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*)?\[(?P<kind>[^\[\]]*)\]"
+ITEM_OUTSIDE = re.compile(rf"\s*(?:[-*+]|#{{1,2}}){_TAG}")
+# An item with no `-`. Read as one only above the first day, where a time and a `[kind]` can mean
+# nothing else: in another section it is text.
+ITEM_NO_MARK = re.compile(_TAG)
 SUB_OUTSIDE = re.compile(rf"(?:\s+-\s+|\s*#{{1,2}}(?!#)\W*)(?:{'|'.join(Sub)}):", re.IGNORECASE)
 # The day of trips/_template.md, not filled in yet (a test compares them).
 TEMPLATE_DAY = frozenset(
@@ -430,6 +435,11 @@ def clean(text: str) -> str:
     """The text, or nothing if it is still a placeholder from the template."""
     text = text.strip()
     return "" if PLACEHOLDER.search(text) else text
+
+
+def placeholder_left_out(what: str) -> str:
+    """The report's words for a line `clean` emptied that the owner did write."""
+    return f"{what} with a '<...>' in it: left out. Write an address without the '<' and '>'"
 
 
 def fold(text: str) -> str:
@@ -552,7 +562,9 @@ def check_sections(lines: list[str], reads: frozenset[str], report: Report) -> N
         own = heading.within in OWN_HEADINGS & reads
         if own and not heading.exact and (heading.meant != "Page" or "Page" in exact):
             continue
-        if heading.meant and (heading.meant in reads or (heading.cuts and heading.within in reads)):
+        # "Open questions" is said even where it is not read: under it, a section ends early.
+        cut = heading.cuts or heading.meant == SECTION_QUESTIONS
+        if heading.meant and (heading.meant in reads or (cut and heading.within in reads)):
             report.note(
                 heading.line,
                 f"a heading that is not read, what is under it is left out: it looks like "
@@ -581,14 +593,26 @@ TRIP_DATES = re.compile(rf"{_DATE}(?:\s+(?:to|al)\s+{_DATE})?", re.IGNORECASE)
 
 def read_dates(written: Line, report: Report) -> TripDates | None:
     """The one reader of the `Dates` line: one date, or two in order, each with an optional remark
-    in brackets. Anything else is reported and gives nothing; a line that is empty or a
-    placeholder gives nothing."""
+    in brackets. Anything else is reported and gives nothing. An empty line gives nothing, and so
+    does one with a `<...>` and no date in it: the template's."""
     if not written.text:
         return None
+    unfilled = PLACEHOLDER.search(written.text)
     if match := TRIP_DATES.fullmatch(written.text):
         start, end = parse_date(match[1]), parse_date(match[2] or match[1])
         if start and end and start <= end:
+            if unfilled:
+                why = "the remark after the dates is still a '<...>': fill it in or take it out"
+                report.note(written.number, why)
             return TripDates(start, end if match[2] else None)
+    if unfilled:
+        if ISO_DATE.search(written.text):
+            report.note(
+                written.number,
+                "Dates has a date and a '<...>', so no date is read from it: fill it in or take "
+                "it out",
+            )
+        return None
     report.note(
         written.number,
         "Dates is not understood: the offline page shows it as written, the trip site shows no "
@@ -673,7 +697,8 @@ class Basics:
 
 def read_basics(parts: dict[str, list[Line]]) -> Basics:
     """The one reader of "Basics". A field still holding its `<placeholder>` is read as empty,
-    not as missing. `Wanderlog destination` is optional, and read in any case."""
+    not as missing, but for `Dates`: that one is kept as written, and `read_dates` says what a
+    `<...>` in it leaves. `Wanderlog destination` is optional, and read in any case."""
     found: dict[str, list[Line]] = {name: [] for name in BASIC_FIELDS}
     problems = []
     for line in parts.get(SECTION_BASICS, []):
@@ -682,7 +707,8 @@ def read_basics(parts: dict[str, list[Line]]) -> Basics:
         if name.strip().lower() == FIELD_DESTINATION.lower():
             name = FIELD_DESTINATION
         if match and name in found:
-            found[name].append(Line(clean(match.group(2)), line.number))
+            value = match.group(2).strip() if name == FIELD_DATES else clean(match.group(2))
+            found[name].append(Line(value, line.number))
         elif loose := BASIC_LOOSE.match(line.text):
             meant = closest(loose.group("name"), BASIC_FIELDS)
             if meant:
@@ -743,7 +769,8 @@ def read_tables(body: list[Line], quote: bool = False) -> tuple[list[Table], lis
             lost.append((run[0].number, why))
             continue
         table = Table(run[0].number, row_cells(run[0]), [])
-        if not any(map(is_rule, run[1:2])) and any(map(clean, table.header)):
+        said = any(clean(cell) for line in run[:2] for cell in row_cells(line))
+        if not any(map(is_rule, run[1:2])) and said:
             why = (
                 "a table with no '|---|' line under its header: its first row is not read. "
                 "An empty line inside a table also cuts it in two"
@@ -884,7 +911,7 @@ NOT_READ = (
     f"not read as a day, {DAY_FORM}, with a date that exists and nothing after it, nor as an item "
     "or a line of one. Write a remark as '  - note: <text>' under its item"
 )
-ABOVE_THE_DAYS = f"above the first day only text is read: put it under a {DAY_FORM}"
+ABOVE_THE_DAYS = f"above the first day of '## Day by day' is not read: put it under a {DAY_FORM}"
 OTHER_INDENT = "the lines under an item start with the same number of spaces as the first one"
 OUTSIDE = (
     f"a part of a day plan outside '## {SECTION_DAYS}', which ends at the next line with '#' or "
@@ -985,10 +1012,13 @@ def outside_plan(lines: list[str], plan: list[Line], report: Report) -> list[Pro
     """The lines that belong to the day plan and are not in it, each section of the template
     written twice, and a mistyped heading of the plan. An item with no `[kind]` cannot be told from
     a note, so a heading of the owner's right below the plan is always reported."""
-    inside = {line.number for line in plan}
+    headings = section_headings(lines)
+    # The plan's own heading is part of it, so that an empty plan has an end too.
+    own_heading = {h.line for h in headings if h.exact and h.name == SECTION_DAYS}
+    inside = own_heading | {line.number for line in plan}
     problems = [
         (heading.line, f"write it '## {SECTION_DAYS}'")
-        for heading in section_headings(lines)
+        for heading in headings
         if heading.meant == SECTION_DAYS
     ]
     first: dict[str, int] = {}
@@ -1016,6 +1046,17 @@ def outside_plan(lines: list[str], plan: list[Line], report: Report) -> list[Pro
     return problems
 
 
+def template_plan_lines() -> frozenset[str]:
+    """The lines of the template's "Day by day", its own explanation among them. With no
+    template to read, none."""
+    try:
+        template = TEMPLATE.read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    body = sections(template.splitlines()).get(SECTION_DAYS, [])
+    return frozenset(line.text.rstrip() for line in body)
+
+
 def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem]]:
     """The days, and every line that makes the plan uncertain: with one, the days are not to be
     used. The plan goes from its heading to the next `#` or `##`. What is read of it is what the
@@ -1031,6 +1072,7 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
     days: list[tuple[Day, list[tuple[Line, list[Line]]]]] = []  # each with its items, as written
     seen: dict[str, int] = {}  # the days, their dates and the names under each item
     indent = ""  # of the lines under the last item
+    above: list[Line] = []  # text above the first day, which is in no day
 
     def once(key: str, number: int, what: str) -> None:
         if seen.setdefault(key, number) != number:
@@ -1043,10 +1085,14 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
             once(f"date {day.when or number}", number, "this day's date")
             continue
         if not days:
-            if LIST_LINE.match(text) or is_row(text):
+            item = ITEM_NO_MARK.match(MD_LINK.sub("", text))
+            timed = item and item["time"] and closest(item["kind"], Kind)
+            if timed or LIST_LINE.match(text) or is_row(text):
                 problems.append((number, ABOVE_THE_DAYS))
             elif LIKE_A_DAY.match(text):
                 problems.append((number, NOT_READ))
+            else:
+                above.append(Line(text, number))
             continue
         items = days[-1][1]
         if why := why_unread(text, bool(items)):
@@ -1062,6 +1108,13 @@ def read_plan(lines: list[str], report: Report) -> tuple[list[Day], list[Problem
             if (keyed := SUB_KEYED.match(sub[2])) and (name := keyed[1].lower()) != Sub.NOTE:
                 once(f"{items[-1][0].number} {name}", number, f"this item's '{name}:'")
             items[-1][1].append(Line(sub[2], number))
+    own = template_plan_lines() if above else frozenset()
+    if unread := [str(line.number) for line in above if line.text not in own]:
+        report.note(
+            0,
+            f"text above the first day of '## {SECTION_DAYS}' is not read: "
+            f"line{'s' if len(unread) > 1 else ''} {', '.join(unread)}",
+        )
     if problems:
         return [], problems
     return [replace(d, items=tuple(parse_item(*i, report) for i in items)) for d, items in days], []
@@ -1120,11 +1173,19 @@ def parse(text: str, report: Report, reads: frozenset[str] = PAGE_SECTIONS) -> T
         match = OPEN_QUESTION.match(line.text)
         if match and clean(match.group(1)):
             questions.append(Line(match.group(1).strip(), line.number))
-        elif not match and UNREAD_QUESTION.match(line.text) and SECTION_QUESTIONS in reads:
+        elif SECTION_QUESTIONS not in reads or line.text.strip() == TEMPLATE_QUESTION:
+            continue
+        elif match and PLACEHOLDER.search(match.group(1)):
+            report.note(line.number, placeholder_left_out("an open question"))
+        elif not match and UNREAD_QUESTION.match(line.text):
             report.note(line.number, "an open question that is not written '- [ ] ...': left out")
 
     dates = basics.last(FIELD_DATES)
     when = read_dates(dates, report)
+    if when is None and PLACEHOLDER.search(dates.text):
+        # Nothing of it is shown. With a date in it `read_dates` has said why, so the line number
+        # goes too: the site would add that the line holds no date.
+        dates = Line("", 0 if ISO_DATE.search(dates.text) else dates.number)
     days, problems = read_plan(lines, report)
     if problems:
         raise Unreadable(problems)

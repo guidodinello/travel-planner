@@ -854,6 +854,41 @@ def test_a_run_that_dies_midway_is_resumed_from_the_file_and_nothing_is_sent_twi
     assert set(saved_statuses(synced_trip)) == {"sent"}
 
 
+def test_resending_without_applying_is_refused_and_nothing_is_touched(
+    synced_trip, command, capsys, monkeypatch
+):
+    assert command(synced_trip, Server()) == 0  # creates the trip
+    state = synced_trip.with_suffix(".wanderlog.json")
+    before = state.read_bytes()
+    capsys.readouterr()
+
+    def no_server():
+        raise AssertionError("a refused command line must not start the server")
+
+    monkeypatch.setattr("wanderlog_sync.live_caller", no_server)
+    with pytest.raises(SystemExit) as error:
+        main([str(synced_trip), "--resend-uncertain"])
+
+    assert error.value.code == 2 and state.read_bytes() == before
+    said = capsys.readouterr()
+    assert "--resend-uncertain only works with --apply" in said.err and said.out == ""
+
+
+def test_resending_without_applying_is_refused_before_any_file_is_read(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main([str(tmp_path / "no-such-trip.md"), "--resend-uncertain"])
+
+    err = capsys.readouterr().err
+    assert "only works with --apply" in err and "no such trip file" not in err
+
+
+@pytest.mark.parametrize("trip", ["", ".", "/"])
+def test_a_folder_given_as_the_trip_is_no_such_trip_file(trip, capsys):
+    assert main([trip]) == 2
+
+    assert "no such trip file" in capsys.readouterr().err
+
+
 def test_a_trip_creation_with_no_answer_is_not_sent_again_by_the_next_run(
     synced_trip, command, capsys
 ):
@@ -1225,6 +1260,28 @@ def test_a_date_in_a_remark_changes_nothing_that_is_sent():
     )
 
     assert plain == remark
+
+
+def test_a_remark_left_unfilled_after_the_dates_syncs_and_is_said():
+    report = Report()
+    text = oporto(ONE_DAY).replace("(fixed)", "(<fixed | flexible by N days>)")
+
+    plan = build_plan(text, report)
+
+    assert plan.create.arguments["start_date"] == "2027-05-01"
+    assert plan.create.arguments["end_date"] == "2027-05-06"
+    assert [note for note in report.notes if "remark after the dates" in note]
+
+
+def test_half_filled_dates_are_refused_with_the_line_that_says_why(tmp_path, capsys):
+    trip = tmp_path / "2027-05-oporto.md"
+    basics = "- **Wanderlog destination:** Porto, Portugal\n"
+    text = oporto(ONE_DAY, basics=basics).replace("2027-05-06 (fixed)", "<to>")
+    trip.write_text(text, encoding="utf-8")
+
+    assert main([str(trip)]) == 2
+
+    assert "line 7: Dates has a date and a '<...>'" in capsys.readouterr().err
 
 
 PASEO = "- 10:00 [activity] Paseo"
