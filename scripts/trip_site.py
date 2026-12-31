@@ -988,6 +988,7 @@ def parse_waypoints(rows: list[Option], stops: list[Stop], screener: Screener) -
 class Page:
     total: Line
     private_words: tuple[str, ...]
+    private_unfilled: bool  # a `<...>` is left in the list, so it may not be the whole of it
     currency: str  # a key of PAGE_CURRENCIES: what the page converts prices to
     stops: list[Option]
     problems: list[Problem]  # of "Stops"
@@ -1165,6 +1166,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
         )
     total = Line("", 0)
     private: tuple[str, ...] = ()
+    private_unfilled = False
     currency: str | None = None
     wrong: CurrencyUnknown | None = None
     # The fields at the top end at the first `###`. A lesser heading among them (`# nota`) does
@@ -1212,6 +1214,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
             if words != TEMPLATE_PRIVATE_WORDS:
                 # A `<...>` never empties the list: what is in it is checked for too.
                 private += tuple(w.strip() for w in re.split(r"[,<>]", words) if w.strip())
+                private_unfilled = private_unfilled or bool(PLACEHOLDER.search(words))
     subsections, others = page_subsections(body[top:], report)
     unread += others
     subs = {heading.text: lines for heading, lines in subsections}
@@ -1264,6 +1267,7 @@ def read_page(lines: list[str], parts: dict[str, list[Line]], report: Report) ->
     return Page(
         total,
         private,
+        private_unfilled,
         currency or DEFAULT_CURRENCY,
         stops,
         problems,
@@ -3172,10 +3176,11 @@ def build(
     # Each line is read on its own: a `;` in one says nothing of the other.
     # As written: `read_basics` empties a value with a `<...>`, and its names would go with it.
     as_written = [lines[line.number - 1].partition(":**")[2] for line in travellers]
+    reliable = bool(page.private_words) and not page.private_unfilled
     listed = tuple(
         name
         for value in as_written
-        if ";" in value or not page.private_words
+        if ";" in value or not reliable
         for name in traveller_names(value)
     )
     names = tuple(dict.fromkeys(page.private_words + listed))

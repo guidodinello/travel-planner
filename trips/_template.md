@@ -158,8 +158,9 @@ the offline page; a traveller's name or a private word is flagged in the run rep
   the page stays in USD. Write it above the first `###`. The rates
   copy must be made against it (`scripts/fx_rates.py <trip> --base EUR ...`).
 - `Private words:` names or words to flag, separated by commas. Never shown. Fill it: it is the
-  reliable list. Only when it is empty does the script guess names from the capitalised words of
-  `Travellers`, which misses a name written in lowercase and flags words that are not names.
+  reliable list. Only when it is empty, or still holds a `<...>`, does the script guess names
+  from the capitalised words of `Travellers`, which misses a name written in lowercase and
+  flags words that are not names.
 - Stops: in the trip's order. `Arrive` is `yyyy-mm-dd`; each day of "Day by day" goes to the last
   stop that arrived on or before it. `Nights` is optional. `By` is how you get there: `flight`,
   `train`, `bus`, `car` or `ferry`. `Coordinates` is `lat, lon` in decimal degrees, rounded to 2

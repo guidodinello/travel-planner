@@ -1341,6 +1341,24 @@ def test_a_placeholder_never_empties_the_check_for_a_travellers_name(atlas, priv
     assert "Zafiro" in warnings(report)
 
 
+@pytest.mark.parametrize(
+    "private",
+    [
+        "Private words: <apellidos>",
+        "Private words: Ana, <apellidos>",
+        "Private words: <apellidos>\nPrivate words: Ana",
+        "Private words: <names or words, comma-separated>",
+    ],
+)
+def test_a_list_of_private_words_still_to_fill_leaves_the_travellers_read(atlas, private):
+    more = f"{private}\n\n### Decided\n\n- Vamos con Zafiro.\n"
+    text = trip(LISBOA_STOP, more=more).replace("2 adultos; Ana y Luis", "Zafiro, Luis")
+
+    _, _, report = public(text, atlas)
+
+    assert "Zafiro" in warnings(report)
+
+
 def test_the_templates_travellers_line_still_gives_no_names(atlas):
     written = "<how many adults, children; first names only>"
     text = trip(LISBOA_STOP).replace("2 adultos; Ana y Luis", written)
