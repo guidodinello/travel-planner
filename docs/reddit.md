@@ -123,7 +123,7 @@ independent archives for historical data. Both are in the options below.
 | An app that already had API access before 2026-10-31, read through `reddit-mcp-buddy` (read-only tools) | Only with existing credentials; the owner has none | Yes | Yes | Free, 100 QPM | First choice if an approved app ever appears; access ends March 2027 |
 | Devvit app + External Endpoint | In principle | Yes | Yes, but gated | Free | Only if Reddit becomes central; too heavy for a personal reader |
 | Arctic Shift (DuckDuckGo for discovery was tried and removed) | Yes, verified | No: independent archive | Needed the owner's exception to the no-mirror rule, given on 2026-12-16 | Free | **Chosen**: wired as `reddit-archive` |
-| Reddinbox, a third-party gateway with an MCP server | By its docs; see its status in [tools.md](tools.md) | No: it does not say where its Reddit data comes from | Needed the owner's second exception, to the no-gateway rule, given on 2027-01-01 | Free trial of 200,000 tokens a month; paid plans from 39 USD a month, not used | **Chosen as the second source**: wired as `reddinbox` |
+| Reddinbox, a third-party gateway with an MCP server | Yes, verified 2027-01-01 | No: it does not say where its Reddit data comes from | Needed the owner's second exception, to the no-gateway rule, given on 2027-01-01 | Free trial of 200,000 tokens a month; paid plans from 39 USD a month, not used | **Chosen as the second source**: wired as `reddinbox` |
 | Other paid scraping APIs (AlterLab, SocialCrawl, `web2md`) | Yes | No | No: defeats the block, third-party gateway, against the repo's rule | Paid | Rejected; the Reddinbox exception does not cover them |
 | Owner pastes a thread | Yes | n/a | Yes | Free | Fallback until a source is wired |
 

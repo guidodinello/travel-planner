@@ -2,9 +2,8 @@
 for Reddinbox; no test leaves it.
 
 The fixtures are invented: names, ids, subreddits and text do not come from Reddit. Their fields
-are the documented ones (https://reddinbox.com/mcp, read 2027-01-01), plus three counts that are
-not documented (`num_comments`, `comments_returned`, `truncated`; docs/tools.md says what is
-still to be confirmed live).
+are those of two live answers on 2027-01-01 (one search, one thread); docs/tools.md lists the
+ones its docs leave out.
 """
 
 import asyncio
@@ -157,7 +156,7 @@ def test_only_two_read_only_tools_are_offered() -> None:
 def test_a_search_asks_for_reddit_and_one_subreddit_only(gateway: Gateway) -> None:
     gateway.answers({"posts": [found()]})
 
-    call("search_threads", query=" tram ", subreddit="r/SampleTravel", time="month")
+    call("search_threads", query=" tram ", subreddit="r/SampleTravel", time="all")
 
     assert gateway.asked == [
         {
@@ -166,7 +165,7 @@ def test_a_search_asks_for_reddit_and_one_subreddit_only(gateway: Gateway) -> No
                 "query": "tram",
                 "platforms": ["reddit"],
                 "community": "SampleTravel",
-                "time": "month",
+                "time": "all",
                 "limit": 10,
             },
         }

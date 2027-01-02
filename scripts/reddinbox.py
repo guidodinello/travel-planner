@@ -68,7 +68,7 @@ FORMAT = "its format may have changed"
 # No space, control character or ${...}: an HTTP library quotes a header it refuses.
 KEY = re.compile(r"[A-Za-z0-9_\-.~+/=]+")
 
-Time = Literal["day", "week", "month", "year"]
+Time = Literal["day", "week", "month", "year", "all"]
 
 
 # --- asking Reddinbox -------------------------------------------------------------------------
@@ -162,7 +162,7 @@ def too_many_unreadable(unreadable: int, total: int, what: str) -> None:
 
 
 def created(row: dict[str, Any]) -> float | None:
-    """When it was written, in seconds: the docs show an ISO 8601 time, a number is read too."""
+    """When it was written, in seconds: it sends an ISO 8601 time, a number is read too."""
     stamp = row.get("created_at")
     number = seconds(stamp)
     if number is not None or not isinstance(stamp, str):
@@ -254,7 +254,7 @@ def search(query: str, subreddit: str, time: Time = "year") -> dict[str, Any]:
         notes.append(f"{elsewhere} of {len(rows)} rows were not from r/{subreddit}: not shown")
     if not results:
         notes.append(
-            f"nothing to show from this search in r/{subreddit} for the last {time}: "
+            f"nothing to show from this search in r/{subreddit} (time: {time}): "
             "not proof that no threads exist"
         )
     return {
@@ -276,7 +276,8 @@ def flattened(comments: list[Any]) -> tuple[list[dict[str, Any]], int]:
     """Every comment of the nested answer, each before its replies, as `conversation` reads
     them, and how many entries could not be read.
 
-    Reddinbox documents no comment id, so each gets a number of this server's.
+    Each gets a number of this server's: nothing promises that Reddinbox's own ids are there and
+    differ, and the order is rebuilt from them.
     """
     flat: list[dict[str, Any]] = []
     unreadable = 0
@@ -433,7 +434,7 @@ def run(work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 def search_threads(query: str, subreddit: str, time: Time = "year") -> dict[str, Any]:
     """Find Reddit threads in one subreddit through Reddinbox, a third-party gateway.
 
-    Up to 10 threads with URL, title and date, from the last `time`. Use `reddit-archive` first;
+    Up to 10 threads with URL, title and date, from the last `time` ("all" for any date). Use `reddit-archive` first;
     this one spends a small monthly budget. `subreddit` is required ("ItalyTravel"). Put only the
     place and the topic in `query`, never a name, a date or a booking: Reddinbox keeps queries
     and may train its models on them. An empty `results` is not proof that no threads exist.
