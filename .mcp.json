@@ -186,6 +186,23 @@
       },
       "timeout": 120000
     },
+    "reddinbox": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "python",
+        "${CLAUDE_PROJECT_DIR:-.}/scripts/reddinbox.py"
+      ],
+      "env": {
+        "FASTMCP_CHECK_FOR_UPDATES": "off",
+        "FASTMCP_ENV_FILE": "/dev/null",
+        "REDDINBOX_API_KEY": "${REDDINBOX_API_KEY}"
+      },
+      "timeout": 120000
+    },
     "transitous": {
       "command": "uv",
       "args": [
