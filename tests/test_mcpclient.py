@@ -16,7 +16,16 @@ from pathlib import Path
 
 import mcpclient
 import pytest
-from mcpclient import HttpSession, McpFailure, call_tool, handshake, open_session, request
+from mcpclient import (
+    ERROR_BODY_BYTES,
+    HttpFailure,
+    HttpSession,
+    McpFailure,
+    call_tool,
+    handshake,
+    open_session,
+    request,
+)
 
 import smoke
 
@@ -273,3 +282,63 @@ def test_a_server_that_gives_no_waiting_time_is_not_asked_again(serve, clock):
 
     assert clock.waits == []
     assert len(server.received) == 1
+
+
+def test_a_session_told_not_to_retry_asks_once_and_passes_on_the_whole_wait(serve, clock):
+    server = serve(too_many("Retry-After: 3600"))
+    session = HttpSession(server.url, {}, rate_limit_retries=0)
+
+    with pytest.raises(HttpFailure, match="^HTTP 429 from ") as caught:
+        session.call(request(1, "tools/list"), 5)
+
+    assert (caught.value.status, caught.value.retry_after) == (429, 3600.0)
+    assert clock.waits == []
+    assert len(server.received) == 1
+
+
+@pytest.mark.parametrize("header", ["Wed, 21 Oct 2026 07:28:00 GMT", "-5", "nan", "inf", ""])
+def test_a_wait_that_is_not_a_number_of_seconds_is_no_wait(serve, clock, header):
+    with pytest.raises(HttpFailure) as caught:
+        HttpSession(serve(too_many(f"Retry-After: {header}")).url, {}).call(
+            request(1, "tools/list"), 5
+        )
+
+    assert caught.value.retry_after is None
+    assert clock.waits == []
+
+
+def test_an_http_error_keeps_the_start_of_what_the_server_said(serve):
+    said = "no budget left " * 1000
+    reply = f"HTTP/1.1 402 No\r\nContent-Length: {len(said)}\r\nConnection: close\r\n\r\n{said}"
+
+    with pytest.raises(HttpFailure, match="^HTTP 402 from ") as caught:
+        HttpSession(serve(sends(reply)).url, {}).call(request(1, "tools/list"), 5)
+
+    assert caught.value.body == said[:ERROR_BODY_BYTES]
+
+
+@pytest.mark.parametrize(
+    ("options", "name"), [({}, "travel-planner"), ({"client_name": "mcp-client"}, "mcp-client")]
+)
+def test_the_client_gives_the_name_it_is_told_to(serve, options, name):
+    server = serve(mcp_server)
+
+    assert handshake(HttpSession(server.url, {}), **options) == ["ping"]
+
+    first = json.loads(server.received[0].split(b"\r\n\r\n", 1)[1])
+    assert first["params"]["clientInfo"]["name"] == name
+
+
+def test_every_step_of_a_handshake_keeps_to_its_time_limit(serve):
+    """The notification too: it has its own limit, and a server that stalls on it is a failure."""
+
+    def stalls_on_the_notification(connection: socket.socket, received: bytes) -> None:
+        if b"notifications/initialized" in received:
+            time.sleep(1)
+        else:
+            mcp_server(connection, received)
+
+    session = HttpSession(serve(stalls_on_the_notification).url, {}, send_timeout_s=0.1)
+
+    with pytest.raises(McpFailure, match="timed out"):
+        handshake(session, timeout_s=5)

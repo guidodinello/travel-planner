@@ -46,6 +46,8 @@ ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT_S = 60
 HTTP_UNAUTHORIZED = 401
+ERROR_BODY_BYTES = 4000
+CLIENT_NAME = "travel-planner"
 
 
 class BadDeclaration(Exception):
@@ -67,6 +69,17 @@ def check_keys(where: str, mapping: Any, known: frozenset[str]) -> None:
 
 class McpFailure(Exception):
     """A server could not be started or did not answer usefully. The message says why."""
+
+
+class HttpFailure(McpFailure):
+    """A remote server answered with an HTTP error. `retry_after` is the wait it asked for in
+    seconds, None when it gave none that can be read; `body` is the start of what it said."""
+
+    def __init__(self, url: str, status: int, retry_after: float | None, body: str) -> None:
+        super().__init__(f"HTTP {status} from {url}")
+        self.status = status
+        self.retry_after = retry_after
+        self.body = body
 
 
 class ToolError(McpFailure):
@@ -117,11 +130,14 @@ def request(request_id: int, method: str, params: dict[str, Any] | None = None) 
     return message
 
 
-INITIALIZE_PARAMS = {
-    "protocolVersion": PROTOCOL_VERSION,
-    "capabilities": {},
-    "clientInfo": {"name": "travel-planner", "version": "1"},
-}
+def initialize_params(client_name: str) -> dict[str, Any]:
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": {"name": client_name, "version": "1"},
+    }
+
+
 INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 
 
@@ -211,10 +227,23 @@ OPENER = urllib.request.build_opener(_RefuseRedirects())
 
 
 class HttpSession:
-    """One remote MCP server, spoken to over streamable HTTP."""
+    """One remote MCP server, spoken to over streamable HTTP.
 
-    def __init__(self, url: str, headers: dict[str, str]) -> None:
+    `rate_limit_retries` is how many times a "too many requests" is waited out and asked again;
+    `send_timeout_s` is the time limit of a message that wants no answer.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        headers: dict[str, str],
+        *,
+        rate_limit_retries: int = RATE_LIMIT_RETRIES,
+        send_timeout_s: float = STARTUP_TIMEOUT_S,
+    ) -> None:
         self._url = url
+        self._rate_limit_retries = rate_limit_retries
+        self._send_timeout_s = send_timeout_s
         self._headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -224,7 +253,7 @@ class HttpSession:
         }
 
     def send(self, message: dict[str, Any]) -> None:
-        self._post(message, timeout_s=STARTUP_TIMEOUT_S)
+        self._post(message, self._send_timeout_s)
 
     def call(self, message: dict[str, Any], timeout_s: float) -> dict[str, Any]:
         body = self._post(message, timeout_s)
@@ -237,7 +266,7 @@ class HttpSession:
         http_request = urllib.request.Request(
             self._url, data=json.dumps(message).encode(), headers=self._headers, method="POST"
         )
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
+        for attempt in range(self._rate_limit_retries + 1):
             try:
                 with OPENER.open(http_request, timeout=timeout_s) as response:
                     session_id = response.headers.get("Mcp-Session-Id")
@@ -251,9 +280,12 @@ class HttpSession:
                     raise McpFailure(
                         f"HTTP {error.code} from {self._url}: a redirect, which is not followed"
                     ) from error
-                wait_s = retry_after_seconds(error.code, error.headers.get("Retry-After"))
-                if wait_s is None or attempt == RATE_LIMIT_RETRIES:
-                    raise McpFailure(f"HTTP {error.code} from {self._url}") from error
+                header = error.headers.get("Retry-After")
+                wait_s = retry_after_seconds(error.code, header)
+                if wait_s is None or attempt == self._rate_limit_retries:
+                    raise HttpFailure(
+                        self._url, error.code, seconds_in(header), error_body(error)
+                    ) from error
                 time.sleep(wait_s)
             except (urllib.error.URLError, TimeoutError) as error:
                 raise McpFailure(f"could not reach {self._url}: {error}") from error
@@ -296,6 +328,14 @@ def read_body(response: Any) -> str:
         return cut_short.partial.decode()
 
 
+def error_body(error: urllib.error.HTTPError) -> str:
+    """The start of what came with an HTTP error, or nothing: the error stands without it."""
+    try:
+        return error.read(ERROR_BODY_BYTES).decode(errors="replace")
+    except OSError, http.client.HTTPException:
+        return ""
+
+
 def open_session(config: dict[str, Any]) -> StdioSession | HttpSession:
     env = {**os.environ, "CLAUDE_PROJECT_DIR": os.environ.get("CLAUDE_PROJECT_DIR", str(ROOT))}
     missing: set[str] = set()
@@ -320,35 +360,48 @@ def lookup(document: Any, path: str) -> Any:
     return current
 
 
-def retry_after_seconds(status: int, header: str | None) -> float | None:
-    """How long to wait before retrying, or None when the request should not be retried."""
-    if status != 429 or header is None:
-        return None
+def seconds_in(header: str | None) -> float | None:
+    """The seconds a `Retry-After` header names, or None: no header, a date, or no real wait."""
     try:
-        seconds = float(header)
+        seconds = float(header or "")
     except ValueError:
         return None
-    if seconds < 0 or seconds > RATE_LIMIT_MAX_WAIT_S:
+    return seconds if 0 <= seconds < float("inf") else None
+
+
+def retry_after_seconds(status: int, header: str | None) -> float | None:
+    """How long to wait before retrying, or None when the request should not be retried."""
+    seconds = seconds_in(header)
+    if status != 429 or seconds is None or seconds > RATE_LIMIT_MAX_WAIT_S:
         return None
     return seconds + 1
 
 
-def handshake(session: StdioSession | HttpSession) -> list[str]:
+def handshake(
+    session: StdioSession | HttpSession,
+    *,
+    client_name: str = CLIENT_NAME,
+    timeout_s: float = STARTUP_TIMEOUT_S,
+) -> list[str]:
     """Initialize the session and return the names of the tools the server offers."""
-    reply = session.call(request(1, "initialize", INITIALIZE_PARAMS), STARTUP_TIMEOUT_S)
+    reply = session.call(request(1, "initialize", initialize_params(client_name)), timeout_s)
     if "result" not in reply:
         raise McpFailure(f"initialize failed: {reply.get('error')}")
     session.send(INITIALIZED)
-    reply = session.call(request(2, "tools/list"), STARTUP_TIMEOUT_S)
+    reply = session.call(request(2, "tools/list"), timeout_s)
     return [tool["name"] for tool in reply.get("result", {}).get("tools", [])]
 
 
 def call_tool_result(
-    session: StdioSession | HttpSession, tool: str, arguments: dict[str, Any]
+    session: StdioSession | HttpSession,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    timeout_s: float = CALL_TIMEOUT_S,
 ) -> dict[str, Any]:
     """Call one tool and return its result object. An error answer raises McpFailure."""
     reply = session.call(
-        request(3, "tools/call", {"name": tool, "arguments": arguments}), CALL_TIMEOUT_S
+        request(3, "tools/call", {"name": tool, "arguments": arguments}), timeout_s
     )
     if "result" not in reply:
         raise McpFailure(f"call failed: {reply.get('error')}")
