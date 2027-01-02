@@ -18,7 +18,11 @@ available; the owner approved the archive route the same day (see "Decision").
   worked yet.
 - Not used: DuckDuckGo. It was the first discovery path and was removed the same day (see
   "Decision").
-- Not wired: live Reddit, the official API, Devvit, PullPush, paid scrapers, any proxy.
+- Also wired since 2027-01-01, by the owner's decision: `reddinbox` (`scripts/reddinbox.py`), in
+  front of Reddinbox, a third-party gateway. It is the second source, for when the archive does
+  not answer. Its status is in [tools.md](tools.md).
+- Not wired: live Reddit, the official API, Devvit, PullPush, any other paid scraper or
+  gateway, any proxy.
 - What it cannot catch: content deleted or removed on Reddit **after the archive last looked
   at it**. The archive reads a post when it is made and again about 36 hours later
   (`retrieved_on`, `_meta.retrieved_2nd_on`); a deletion after that is not in the archive, so
@@ -109,8 +113,8 @@ page got "You've been blocked by network security."
 There is no free, official, live Reddit API for a new agent in December 2026. The standard used
 to be an OAuth app (PRAW and every Reddit MCP server tested are built on it); Reddit is retiring
 that for external apps in favour of Devvit. What remains in common use is licensed or paid
-scraping, which this repo rejects, and independent archives for historical data, which is the
-option below.
+scraping, which this repo rejects (with one exception since 2027-01-01, Reddinbox), and
+independent archives for historical data. Both are in the options below.
 
 ## Options
 
@@ -119,7 +123,8 @@ option below.
 | An app that already had API access before 2026-10-31, read through `reddit-mcp-buddy` (read-only tools) | Only with existing credentials; the owner has none | Yes | Yes | Free, 100 QPM | First choice if an approved app ever appears; access ends March 2027 |
 | Devvit app + External Endpoint | In principle | Yes | Yes, but gated | Free | Only if Reddit becomes central; too heavy for a personal reader |
 | Arctic Shift (DuckDuckGo for discovery was tried and removed) | Yes, verified | No: independent archive | Needed the owner's exception to the no-mirror rule, given on 2026-12-16 | Free | **Chosen**: wired as `reddit-archive` |
-| Paid scraping APIs (AlterLab, SocialCrawl, `web2md`) | Yes | No | No: defeats the block, third-party gateway, against the repo's rule | Paid | Rejected |
+| Reddinbox, a third-party gateway with an MCP server | By its docs; see its status in [tools.md](tools.md) | No: it does not say where its Reddit data comes from | Needed the owner's second exception, to the no-gateway rule, given on 2027-01-01 | Free trial of 200,000 tokens a month; paid plans from 39 USD a month, not used | **Chosen as the second source**: wired as `reddinbox` |
+| Other paid scraping APIs (AlterLab, SocialCrawl, `web2md`) | Yes | No | No: defeats the block, third-party gateway, against the repo's rule | Paid | Rejected; the Reddinbox exception does not cover them |
 | Owner pastes a thread | Yes | n/a | Yes | Free | Fallback until a source is wired |
 
 ## Decision
@@ -151,6 +156,32 @@ option below.
   slow down a bit" at once; a post whose row cannot be read has an unknown deletion status,
   so its title and text are withheld and only its comments that pass the filter are shown;
   adult threads are dropped from a search; and the archive's scores are never shown.
+- **2027-01-01, Reddinbox:** the owner approved a second exception, for Reddinbox alone, to the
+  rule against third-party gateways and mirrors. The rest of the rule stands: no proxy, no
+  disguised client, no login, no request to reddit.com, and no other gateway or paid scraper.
+  - Context: the archive's keyword search has not answered one live search, and the archive
+    itself was down on 2026-12-27 and again on 2027-01-01 (HTTP 500, "Technical difficulties",
+    on two calls), so the only other way to a thread was the owner pasting it. Reddinbox
+    documents an MCP endpoint made for assistants, with a key and a free trial, so nothing has
+    to be worked around.
+  - The risks the owner accepted, from its pages read that day:
+    - It is run by neither Reddit nor the archive, and does not say where its Reddit data comes
+      from.
+    - Its [privacy policy](https://reddinbox.com/privacy) (2025-11-11) says search queries may be
+      used to improve its AI models, and describes no opt-out from that. So a query holds a
+      place and a topic, nothing personal.
+    - Its [terms](https://reddinbox.com/terms) (2026-04-08) forbid using "automated systems to
+      scrape or harvest data" and do not mention the MCP server. Its robots.txt disallows
+      `/api/`, which is also where the MCP server is. So only the documented MCP endpoint is
+      used, for single questions, and never its website or another `/api/` address.
+    - Its answers carry usernames and votes. `scripts/reddinbox.py` takes them out.
+    - The free trial's 200,000 tokens a month are shared with the account's web chat, and a key
+      allows 30 calls a minute. Nobody upgrades or pays.
+    - It may stop when Reddit ends public API access in March 2027.
+  - Three of its five tools are not offered here: `summarize_feedback`, `list_briefs` and
+    `run_research`. They spend the budget on work the assistant does itself.
+  - What it cannot catch: a deletion it does not mark. A `[deleted]` or missing author and a
+    `[removed]` text are dropped; its docs show no other mark, and none for adult threads.
 
 ## Probes while building (2026-12-16)
 
@@ -183,3 +214,6 @@ option below.
 - Arctic Shift API docs:
   <https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md>
 - PullPush: <https://api.pullpush.io>
+- Reddinbox, read 2027-01-01: [MCP docs](https://reddinbox.com/mcp),
+  [terms](https://reddinbox.com/terms), [privacy](https://reddinbox.com/privacy),
+  [pricing](https://reddinbox.com/pricing)

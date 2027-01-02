@@ -532,6 +532,32 @@
       "trips.0.currency"
     ]
   },
+  "reddinbox": {
+    "tool": "get_thread",
+    "arguments": {
+      "url": "https://www.reddit.com/r/AI_Agents/comments/1jfwasu/",
+      "max_comments": 10
+    },
+    "expect": [
+      {
+        "path": "post_status",
+        "equals": "ok"
+      },
+      {
+        "path": "title",
+        "min_length": 1
+      },
+      {
+        "path": "comments",
+        "min_length": 1
+      }
+    ],
+    "show": [
+      "post_status",
+      "post_date",
+      "dropped_comments"
+    ]
+  },
   "reddit-archive": {
     "tool": "get_thread",
     "arguments": {

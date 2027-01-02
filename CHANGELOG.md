@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reddinbox`, a second Reddit source for when the archive does not answer: a thin server of this
+  repo's (`scripts/reddinbox.py`) in front of a third-party gateway, without usernames or scores.
+  It needs the optional `REDDINBOX_API_KEY`
 - Initial project bootstrap with dev-standards baseline
 - `plan-trip` skill: from a vague idea to a plan in phases (discovery, route options, transport
   leg by leg with a cheap scan before the full check, lodging, day by day); the template gains
